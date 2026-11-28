@@ -76,8 +76,10 @@ function addLine() {
                            placeholder="السعر" step="0.01" min="0" required
                            id="price_${salesLineIndex}" data-index="${salesLineIndex}" data-sales-recalc
                            title="سعر الوحدة بالعملة الأساسية">
-                    ${/* ai-sales.js binds #unit_price_<n>; keep a valued alias in sync so both
-                          scripts write the same price without either owning the DOM. */""}
+                    ${
+											/* ai-sales.js binds #unit_price_<n>; keep a valued alias in sync so both
+                          scripts write the same price without either owning the DOM. */ ""
+										}
                     <input type="hidden" id="unit_price_${salesLineIndex}" data-price-alias-for="${salesLineIndex}" aria-hidden="true">
                     <small class="text-muted">${window._CURRENCY_SYMBOL || "₪"}/وحدة</small>
                 </div>
@@ -115,7 +117,7 @@ function addLine() {
             </div>
             <div class="row mt-2">
                 <div class="col-12">
-                    ${/* ai-sales.js renders its stock alert and market comparison here. */""}
+                    ${/* ai-sales.js renders its stock alert and market comparison here. */ ""}
                     <div id="stock_alert_${salesLineIndex}" class="ai-stock-alert"></div>
                     <div id="market_info_${salesLineIndex}" class="ai-market-info"></div>
                 </div>
@@ -292,7 +294,9 @@ function _removeLine(index) {
 		.removeClass("product-line")
 		.addClass("d-none")
 		.attr("id", `line_${index}_removed`)
-		.append($('<select class="product-select" disabled tabindex="-1" aria-hidden="true"></select>'));
+		.append(
+			$('<select class="product-select" disabled tabindex="-1" aria-hidden="true"></select>'),
+		);
 	_serialStore.delete(index);
 	if (_serialModalLine === index) _serialModalLine = null;
 	void calculateTotals();
@@ -613,9 +617,8 @@ async function calculateTotals() {
 		const rawTax = $('[name="tax_rate"]').val();
 		// Blank means "let the server pick the statutory/default rate"; sending
 		// 0 here used to suppress VAT in the preview but not on the invoice.
-		const tax_rate = rawTax === "" || rawTax === null || rawTax === undefined
-			? null
-			: parseFloat(rawTax) || 0;
+		const tax_rate =
+			rawTax === "" || rawTax === null || rawTax === undefined ? null : parseFloat(rawTax) || 0;
 		const prices_include_vat =
 			$("#prices_include_vat").val() === "true" || $("#prices_include_vat").is(":checked");
 

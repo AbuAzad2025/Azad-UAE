@@ -1104,3 +1104,19 @@ class TestPRD56ImportJobs:
         db_session.expire_all()
         after = db_session.query(Product).filter_by(tenant_id=sample_tenant.id).count()
         assert after == before, f"a dry run created {after - before} products"
+
+
+class TestPRD68ImportJobSurface:
+    """PRD-68..70. Import jobs are a write path with no undo."""
+
+    def test_cancelling_a_job_needs_a_session(self, anonymous_route_guard):
+        """PRD-68. A cancel leaves the import in a terminal state."""
+        anonymous_route_guard("POST", "/products/import/jobs/98765432/cancel")
+
+    def test_retrying_a_job_needs_a_session(self, anonymous_route_guard):
+        """PRD-69. A retry re-enters the write path."""
+        anonymous_route_guard("POST", "/products/import/jobs/98765432/retry")
+
+    def test_the_job_list_needs_a_session(self, anonymous_route_guard):
+        """PRD-70. Import history is tenant product data."""
+        anonymous_route_guard("GET", "/products/import/jobs")

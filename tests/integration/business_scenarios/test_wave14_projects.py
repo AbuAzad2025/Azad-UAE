@@ -501,3 +501,51 @@ class TestPRJ24TimesheetsAndMembers:
         assert [s["id"] for s in data["stages"]] == [s.id for s in stages]
         assert [t["id"] for t in data["tasks"]] == [task.id]
         assert data["tasks"][0]["planned_hours"] == 8.0
+
+
+class TestPRJ22LifecycleAndTimesheets:
+    """PRJ-22..32. Project state and logged hours stay behind a session."""
+
+    def test_archiving_a_project_needs_a_session(self, anonymous_route_guard):
+        """PRJ-22. Archiving takes a project off the active list."""
+        anonymous_route_guard("POST", "/projects/98765432/archive")
+
+    def test_restoring_a_project_needs_a_session(self, anonymous_route_guard):
+        """PRJ-23. Restoring is the inverse lifecycle verb."""
+        anonymous_route_guard("POST", "/projects/98765432/restore")
+
+    def test_approving_a_timesheet_needs_a_session(self, anonymous_route_guard):
+        """PRJ-24. Only an approved timesheet counts towards effective hours."""
+        anonymous_route_guard("POST", "/projects/api/timesheet/98765432/approve")
+
+    def test_rejecting_a_timesheet_needs_a_session(self, anonymous_route_guard):
+        """PRJ-25. Rejecting logged hours changes billing."""
+        anonymous_route_guard("POST", "/projects/api/timesheet/98765432/reject")
+
+    def test_correcting_a_timesheet_needs_a_session(self, anonymous_route_guard):
+        """PRJ-26. Correcting hours changes the same billing figure."""
+        anonymous_route_guard("POST", "/projects/api/timesheet/98765432/correct")
+
+    def test_removing_a_member_needs_a_session(self, anonymous_route_guard):
+        """PRJ-27. Membership controls who may log against a project."""
+        anonymous_route_guard("POST", "/projects/98765432/members/98765432/remove")
+
+    def test_changing_a_member_role_needs_a_session(self, anonymous_route_guard):
+        """PRJ-28. A role change is a privilege change on the project."""
+        anonymous_route_guard("POST", "/projects/98765432/members/98765432/role")
+
+    def test_the_project_list_needs_a_session(self, anonymous_route_guard):
+        """PRJ-29. Projects are tenant delivery records."""
+        anonymous_route_guard("GET", "/projects/")
+
+    def test_the_create_form_needs_a_session(self, anonymous_route_guard):
+        """PRJ-30. Creating a project is a tenant write."""
+        anonymous_route_guard("GET", "/projects/create")
+
+    def test_the_gantt_needs_a_session(self, anonymous_route_guard):
+        """PRJ-31. The schedule is project data, not a public page."""
+        anonymous_route_guard("GET", "/projects/98765432/gantt")
+
+    def test_a_project_detail_needs_a_session(self, anonymous_route_guard):
+        """PRJ-32. Project detail is tenant data."""
+        anonymous_route_guard("GET", "/projects/98765432")

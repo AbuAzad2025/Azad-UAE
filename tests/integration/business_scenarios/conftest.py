@@ -446,3 +446,32 @@ def scenario_customer(client, db_session, demo_tenant):
         customer.is_active = True
         db_session.flush()
     return customer
+
+
+@pytest.fixture
+def anonymous_route_guard(app):
+    """Assert a route exists and refuses a caller with no session.
+
+    The authorise facet of a screen is as much a scenario as its happy path:
+    an admin write that answers 200 to a GET with no cookie is a breach, and a
+    route that has quietly gone missing is coverage that reports green while
+    testing nothing. A fresh test client is used so a previous scenario's
+    session cannot make an anonymous call look authenticated.
+    """
+
+    def _check(method, path):
+        from werkzeug.exceptions import MethodNotAllowed, NotFound
+
+        verb = method.upper()
+        adapter = app.url_map.bind("localhost")
+        try:
+            adapter.match(path, method=verb)
+        except (NotFound, MethodNotAllowed) as exc:
+            raise AssertionError(f"{verb} {path} is not in the live url map") from exc
+        with app.test_client() as fresh_client:
+            resp = fresh_client.open(path, method=verb, follow_redirects=False)
+        assert resp.status_code != 200, f"an anonymous caller reached {verb} {path}"
+        assert resp.status_code != 500, f"{verb} {path} crashed for an anonymous caller"
+        return resp
+
+    return _check

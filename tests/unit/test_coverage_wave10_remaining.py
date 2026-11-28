@@ -592,7 +592,10 @@ class TestSystemInitWave10:
 
     def test_owner_user_skips_email_update_for_system_email(self, clean_app):
         role = MagicMock()
-        owner = MagicMock(username="owner", is_owner=True, role=role, email="legacy@example.com", id=1)
+        # The platform owner is tenantless by definition. system_init refuses a
+        # tenant-scoped is_owner user, so the mock must not leave tenant_id as an
+        # auto-created MagicMock attribute.
+        owner = MagicMock(username="owner", is_owner=True, role=role, email="legacy@example.com", id=1, tenant_id=None)
         user_query = MagicMock()
         user_query.filter_by.return_value.first.return_value = owner
         clean_app.config["OWNER_EMAIL"] = "owner@system.local"
@@ -608,7 +611,7 @@ class TestSystemInitWave10:
 
     def test_owner_user_email_already_equal_skips_update(self, clean_app):
         role = MagicMock()
-        owner = MagicMock(username="owner", is_owner=True, role=role, email="owner@example.com", id=1)
+        owner = MagicMock(username="owner", is_owner=True, role=role, email="owner@example.com", id=1, tenant_id=None)
         user_query = MagicMock()
         user_query.filter_by.return_value.first.return_value = owner
         with (

@@ -341,8 +341,7 @@
 						(qtyInput && qtyInput.getAttribute("data-product-id")) ||
 						row.getAttribute("data-product-id") ||
 						row.querySelector("[data-product-id]")?.getAttribute("data-product-id");
-					const name =
-						row.querySelector(".ps-card-body strong, strong, .ps-cart-item-name");
+					const name = row.querySelector(".ps-card-body strong, strong, .ps-cart-item-name");
 					const price = row.querySelector(".ps-price, .ps-cart-item-price");
 					items.push({
 						pid: pid,

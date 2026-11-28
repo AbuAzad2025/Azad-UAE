@@ -39,7 +39,6 @@ def test_no_duplicate_dist_script_between_partial_and_page_templates() -> None:
         "products/create.html": "js/products/category-controls.js",
         "products/edit.html": "js/products/industry-fields.js",
         "products/categories.html": "js/products/category-controls.js",
-        "partials/print_handlers.html": "js/print-handlers.js",
     }
     offenders = []
     for rel, src in fixed.items():
@@ -47,6 +46,17 @@ def test_no_duplicate_dist_script_between_partial_and_page_templates() -> None:
         if re.search(r'<script[^>]*src="\{\{ dist_url\(\'' + re.escape(src), source):
             offenders.append(f"{rel}: {src}")
     assert not offenders, offenders
+
+    # The partial is the single source of print-handler JS for standalone
+    # print pages (they do not load partials/scripts.html). It must load the
+    # script exactly once, and the pages that include it must not repeat it.
+    partial_source = (TEMPLATES / "partials" / "print_handlers.html").read_text(encoding="utf-8")
+    script_tag = re.compile(r"<script[^>]*src=\"\{\{ dist_url\('js/print-handlers\.js'\)\s*\}\}\"")
+    assert len(script_tag.findall(partial_source)) == 1
+    for rel in ("payroll/slip.html", "shop/order_invoice.html", "payments/print_receipt.html"):
+        source = (TEMPLATES / rel).read_text(encoding="utf-8", errors="ignore")
+        assert "{% include 'partials/print_handlers.html' %}" in source
+        assert not script_tag.search(source), rel
 
 
 def test_pos_page_loads_its_own_scripts_through_base_pos_layout() -> None:

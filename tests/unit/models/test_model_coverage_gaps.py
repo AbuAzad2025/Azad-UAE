@@ -215,12 +215,17 @@ class TestProductImportJob:
 
     def test_to_dict_without_details(self):
         job = self._job(errors=[{"row": 1, "error": "x"}], warnings=[{"row": 2}])
-        data = job.to_dict()
+        with patch.object(ProductImportJob, "has_rollback", new_callable=PropertyMock, return_value=False):
+            data = job.to_dict()
+            # can_rollback is derived from the job state as a bool, not from
+            # the list of products the job created.
+            assert data["can_rollback"] is True
+            pending = self._job(status=ProductImportJobStatus.PENDING)
+            assert pending.to_dict()["can_rollback"] is False
         assert "errors" not in data
         assert "warnings" not in data
         assert data["status"] == "completed"
         assert data["progress_percent"] == 50.0
-        assert data["can_rollback"] == [1, 2]
         assert data["started_at"] is None
         assert data["created_at"] == "2026-01-01T00:00:00+00:00"
 

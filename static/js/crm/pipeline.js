@@ -8,8 +8,7 @@
 
 	function notifyError(message) {
 		const text =
-			message ||
-			(window.t ? window.t("تعذر نقل العميل المتوقع") : "تعذر نقل العميل المتوقع");
+			message || (window.t ? window.t("تعذر نقل العميل المتوقع") : "تعذر نقل العميل المتوقع");
 		if (window.toastr && typeof toastr.error === "function") {
 			toastr.error(text);
 		} else if (window.Swal) {

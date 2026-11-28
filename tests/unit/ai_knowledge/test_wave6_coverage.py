@@ -11,6 +11,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
+from tests.ai_confirmation import ai_confirmation
+
 
 @pytest.fixture
 def knowledge_path(tmp_path):
@@ -194,10 +196,11 @@ class TestActionDispatcherWave6:
             sess.flush.side_effect = RuntimeError("db")
             ad._log_ai_error("t", "msg")
 
-    def test_tenant_guard_blocks_create(self, mock_ai_user):
+    def test_tenant_guard_blocks_create(self, mock_ai_user, app):
         from ai_knowledge.action_dispatcher import action_dispatcher
 
         with (
+            ai_confirmation(app) as confirmed,
             patch(
                 "ai_knowledge.action_dispatcher._get_active_tenant_id",
                 return_value=None,
@@ -205,93 +208,86 @@ class TestActionDispatcherWave6:
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
         ):
             for action, args in (
-                ("create_customer", {"name": "Ali", "confirmed": True}),
-                ("create_product", {"name": "Bolt", "confirmed": True}),
-                ("add_expense", {"description": "x", "amount": 10, "confirmed": True}),
-                ("create_supplier", {"name": "Sup", "confirmed": True}),
-                ("create_user", {"username": "user1", "password": "secret6", "confirmed": True}),
+                ("create_customer", {"name": "Ali"}),
+                ("create_product", {"name": "Bolt"}),
+                ("add_expense", {"description": "x", "amount": 10}),
+                ("create_supplier", {"name": "Sup"}),
+                ("create_user", {"username": "user1", "password": "secret6"}),
             ):
-                r = action_dispatcher.dispatch(action, args)
+                # A model-supplied `confirmed` flag is never a token.
+                unconfirmed = action_dispatcher.dispatch(action, {**args, "confirmed": True})
+                assert unconfirmed.success is False and unconfirmed.needs_confirmation is True
+                r = action_dispatcher.dispatch(action, confirmed(action, args))
                 assert r.success is False
                 # create_user is gated by platform authority before the tenant
                 # guard; the rest are blocked by the missing tenant context.
                 assert "المالك" in r.message if action == "create_user" else "تينانت" in r.message
 
-    def test_remaining_handler_branches(self, mock_ai_user):
+    def test_remaining_handler_branches(self, mock_ai_user, app):
         from ai_knowledge.action_dispatcher import action_dispatcher
 
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
             patch("services.ai_executor.AIExecutor") as Ex,
         ):
             ex = Ex.return_value
+            sale_args = {
+                "customer_name": "A",
+                "product_name": "P",
+                "quantity": 2,
+                "unit_price": 25,
+            }
+            refused = action_dispatcher.dispatch("create_sale", {**sale_args, "confirmed": True})
+            assert refused.success is False and refused.needs_confirmation is True
             ex.create_sale.return_value = {
                 "success": True,
                 "message": "ok",
                 "sale_id": 1,
                 "total": 50,
             }
-            r = action_dispatcher.dispatch(
-                "create_sale",
-                {
-                    "customer_name": "A",
-                    "product_name": "P",
-                    "quantity": 2,
-                    "unit_price": 25,
-                    "confirmed": True,
-                },
-            )
+            r = action_dispatcher.dispatch("create_sale", confirmed("create_sale", sale_args))
             assert r.success is True
+            payment_args = {"customer_name": "A", "amount": 50}
             ex.receive_payment.return_value = {"success": False, "message": "no"}
             assert (
-                action_dispatcher.dispatch(
-                    "receive_payment",
-                    {
-                        "customer_name": "A",
-                        "amount": 50,
-                        "confirmed": True,
-                    },
-                ).success
+                action_dispatcher.dispatch("receive_payment", confirmed("receive_payment", payment_args)).success
                 is False
             )
+            employee_args = {"name": "E"}
             ex.create_employee.return_value = {"success": False, "message": "fail"}
-            assert action_dispatcher.dispatch("create_employee", {"name": "E", "confirmed": True}).success is False
+            assert (
+                action_dispatcher.dispatch("create_employee", confirmed("create_employee", employee_args)).success
+                is False
+            )
             ex.create_employee.side_effect = RuntimeError("x")
-            assert action_dispatcher.dispatch("create_employee", {"name": "E", "confirmed": True}).success is False
+            assert (
+                action_dispatcher.dispatch("create_employee", confirmed("create_employee", employee_args)).success
+                is False
+            )
+            purchase_args = {
+                "supplier_name": "S",
+                "product_name": "P",
+                "quantity": 2,
+                "unit_cost": 10,
+            }
             ex.create_purchase.return_value = {
                 "success": True,
                 "message": "ok",
                 "purchase_id": 3,
             }
             assert (
-                action_dispatcher.dispatch(
-                    "create_purchase",
-                    {
-                        "supplier_name": "S",
-                        "product_name": "P",
-                        "quantity": 2,
-                        "unit_cost": 10,
-                        "confirmed": True,
-                    },
-                ).success
+                action_dispatcher.dispatch("create_purchase", confirmed("create_purchase", purchase_args)).success
                 is True
             )
             ex.create_purchase.side_effect = RuntimeError("x")
             assert (
-                action_dispatcher.dispatch(
-                    "create_purchase",
-                    {
-                        "supplier_name": "S",
-                        "product_name": "P",
-                        "quantity": 2,
-                        "unit_cost": 10,
-                        "confirmed": True,
-                    },
-                ).success
+                action_dispatcher.dispatch("create_purchase", confirmed("create_purchase", purchase_args)).success
                 is False
             )
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
             patch("ai_knowledge.action_dispatcher._is_owner", return_value=True),
@@ -300,8 +296,12 @@ class TestActionDispatcherWave6:
         ):
             Supplier.return_value = MagicMock(id=1)
             sess.flush.side_effect = RuntimeError("fail")
-            assert action_dispatcher.dispatch("create_supplier", {"name": "S", "confirmed": True}).success is False
+            assert (
+                action_dispatcher.dispatch("create_supplier", confirmed("create_supplier", {"name": "S"})).success
+                is False
+            )
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
             patch("ai_knowledge.action_dispatcher._is_owner", return_value=True),
@@ -312,17 +312,8 @@ class TestActionDispatcherWave6:
             Role.query.filter_by.return_value.first.return_value = MagicMock(id=1)
             User.return_value = MagicMock(id=2)
             sess.flush.side_effect = RuntimeError("fail")
-            assert (
-                action_dispatcher.dispatch(
-                    "create_user",
-                    {
-                        "username": "u",
-                        "password": "p",
-                        "confirmed": True,
-                    },
-                ).success
-                is False
-            )
+            user_args = {"username": "user1", "password": "secret6"}
+            assert action_dispatcher.dispatch("create_user", confirmed("create_user", user_args)).success is False
         reg = action_dispatcher._registry["create_customer"]
         with patch.object(reg["handler"], "__call__", side_effect=RuntimeError("boom")):
             pass

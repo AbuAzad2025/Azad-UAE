@@ -184,15 +184,22 @@ def test_advanced_journal_manager_lines(app, db_session, sample_tenant):
     )
     db_session.add(entry)
     db_session.flush()
+    # The manager now resolves the entry through the active tenant only; a
+    # context-free caller has to supply the tenant explicitly (routes do).
     with suppress(ValueError):
         AdvancedJournalEntryManager.update_entry(
             entry.id,
             updates={"lines": [{"debit": 100, "credit": 50}]},
             updated_by=42,
+            tenant_id=sample_tenant.id,
         )
     with suppress(Exception):
         AdvancedJournalEntryManager.reverse_entry_advanced(
-            entry.id, reversed_by=42, reason="test reverse", create_reversal_entry=False
+            entry.id,
+            reversed_by=42,
+            reason="test reverse",
+            create_reversal_entry=False,
+            tenant_id=sample_tenant.id,
         )
 
 

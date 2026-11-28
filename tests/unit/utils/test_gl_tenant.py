@@ -31,9 +31,21 @@ class TestScopeGlAccounts:
         assert result is q.filter.return_value
 
     def test_returns_query_when_no_tenant(self):
+        # Fail closed: with no tenant context the scoped query must carry the
+        # ``tenant_id < 0`` sentinel, never an unfiltered cross-tenant query.
         q = MagicMock()
-        with patch("utils.gl_tenant.active_tenant_id", return_value=None):
-            assert gt.scope_gl_accounts(q) is q
+        model = MagicMock()
+        model.tenant_id = MagicMock(name="tenant_id")
+        sentinel = object()
+        model.tenant_id.__lt__.return_value = sentinel
+        with (
+            patch("models.GLAccount", model),
+            patch("utils.gl_tenant.active_tenant_id", return_value=None),
+        ):
+            result = gt.scope_gl_accounts(q)
+        model.tenant_id.__lt__.assert_called_once_with(0)
+        q.filter.assert_called_once_with(sentinel)
+        assert result is q.filter.return_value
 
 
 class TestScopeJournalEntries:
@@ -45,9 +57,21 @@ class TestScopeJournalEntries:
         q.filter.assert_called_once()
 
     def test_returns_query_when_no_tenant(self):
+        # Fail closed: with no tenant context the scoped query must carry the
+        # ``tenant_id < 0`` sentinel, never an unfiltered cross-tenant query.
         q = MagicMock()
-        with patch("utils.gl_tenant.active_tenant_id", return_value=None):
-            assert gt.scope_journal_entries(q) is q
+        model = MagicMock()
+        model.tenant_id = MagicMock(name="tenant_id")
+        sentinel = object()
+        model.tenant_id.__lt__.return_value = sentinel
+        with (
+            patch("models.GLJournalEntry", model, create=True),
+            patch("utils.gl_tenant.active_tenant_id", return_value=None),
+        ):
+            result = gt.scope_journal_entries(q)
+        model.tenant_id.__lt__.assert_called_once_with(0)
+        q.filter.assert_called_once_with(sentinel)
+        assert result is q.filter.return_value
 
 
 class TestGetGlAccountByCode:

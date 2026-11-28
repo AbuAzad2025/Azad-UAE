@@ -25,7 +25,11 @@ def plan_near_limit(usage):
     warning could appear three times. Every surface now reads this one view.
     """
     best = None
-    for key, row in (usage or {}).items():
+    if not isinstance(usage, dict):
+        # Route context may carry the legacy list of usage rows; normalise it
+        # once so the dashboard never crashes on a shape mismatch.
+        usage = {row.get("key"): row for row in (usage or []) if isinstance(row, dict) and row.get("key")}
+    for key, row in usage.items():
         if not isinstance(row, dict):
             continue
         try:

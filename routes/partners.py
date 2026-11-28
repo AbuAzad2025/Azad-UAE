@@ -38,6 +38,7 @@ from utils.api_response import success_response
 from utils.auth_helpers import is_global_owner_user
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
+from utils.error_messages import ErrorCategory, refuse
 from utils.feature_guards import install_feature_gate
 from utils.tenanting import get_active_tenant_id, tenant_query
 
@@ -244,7 +245,7 @@ def create():
                 start_date = _parse_optional_date(request.form.get("start_date")) or datetime.now(UTC).date()
                 end_date = _parse_optional_date(request.form.get("end_date"))
             except ValueError as exc:
-                flash(str(exc), "danger")
+                refuse(exc, context="partners.create", category=ErrorCategory.VALIDATION)
                 return render_template("partners/create.html", branches=branches, warehouses=warehouses)
             if end_date and end_date < start_date:
                 flash(gettext("❌ تاريخ نهاية الشراكة قبل تاريخ بدايتها."), "danger")
@@ -351,7 +352,7 @@ def edit(**kwargs):
                 start_date = _parse_optional_date(request.form.get("start_date")) or partner.start_date
                 end_date = _parse_optional_date(request.form.get("end_date"))
             except ValueError as exc:
-                flash(str(exc), "danger")
+                refuse(exc, context="partners.edit", category=ErrorCategory.VALIDATION)
                 return render_template("partners/edit.html", partner=partner, branches=branches, warehouses=warehouses)
             if end_date and start_date and end_date < start_date:
                 flash(gettext("❌ تاريخ نهاية الشراكة قبل تاريخ بدايتها."), "danger")

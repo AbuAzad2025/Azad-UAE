@@ -63,7 +63,7 @@
   a list of GLAccount objects (its owner is migrating it to the same builder);
   GLAccount.get_balance() already normalizes credit-normal revenue to positive,
   so the compatibility rows below use that single sign convention — never
-  abs() — and the same renderer stays honest for both pages.
+  an absolute-value helper — and the same renderer stays honest for both pages.
 #}
 {% if revenues is mapping %}
   {% set revenue_rows = revenues.items() %}

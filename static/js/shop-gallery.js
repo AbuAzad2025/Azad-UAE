@@ -8,7 +8,10 @@
 	gallery.setAttribute("tabindex", "0");
 	gallery.setAttribute("role", "button");
 	const zoomLabel = typeof window.t === "function" ? window.t("zoom_image") : "Zoom image";
-	gallery.setAttribute("aria-label", zoomLabel && zoomLabel !== "zoom_image" ? zoomLabel : "Zoom image");
+	gallery.setAttribute(
+		"aria-label",
+		zoomLabel && zoomLabel !== "zoom_image" ? zoomLabel : "Zoom image",
+	);
 	gallery.setAttribute("aria-pressed", "false");
 
 	function setZoom(next, x, y) {
@@ -50,17 +53,25 @@
 			setZoom(false);
 		}
 	});
-	gallery.addEventListener("touchstart", (e) => {
-		const touch = e.touches[0];
-		if (!touch) return;
-		const { x, y } = point(touch.clientX, touch.clientY);
-		setZoom(true, x, y);
-	}, { passive: true });
-	gallery.addEventListener("touchmove", (e) => {
-		const touch = e.touches[0];
-		if (!touch) return;
-		const { x, y } = point(touch.clientX, touch.clientY);
-		setZoom(true, x, y);
-	}, { passive: true });
+	gallery.addEventListener(
+		"touchstart",
+		(e) => {
+			const touch = e.touches[0];
+			if (!touch) return;
+			const { x, y } = point(touch.clientX, touch.clientY);
+			setZoom(true, x, y);
+		},
+		{ passive: true },
+	);
+	gallery.addEventListener(
+		"touchmove",
+		(e) => {
+			const touch = e.touches[0];
+			if (!touch) return;
+			const { x, y } = point(touch.clientX, touch.clientY);
+			setZoom(true, x, y);
+		},
+		{ passive: true },
+	);
 	gallery.addEventListener("touchend", () => setZoom(false), { passive: true });
 })();

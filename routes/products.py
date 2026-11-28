@@ -1829,7 +1829,10 @@ def import_job_rollback(job_id: int):
         with atomic_transaction("import_job_rollback_create"):
             rollback_job = ImportJobService.create_rollback_job(job.id, current_user.id, reason)
     except ValueError as exc:
-        flash(gettext("لا يمكن التراجع: ") + str(exc), "danger")
+        flash(
+            gettext("لا يمكن التراجع: {ref}").format(ref=safe_error(exc, context="products.import_job_rollback")),
+            "danger",
+        )
         return redirect(url_for("products.import_job_detail", job_id=job.id))
 
     # Queue rollback task only after the rollback job is committed, so the

@@ -425,8 +425,14 @@ class TestBranchingCoverageBoost:
     def test_is_global_user_owner_true(self):
         from utils.branching import is_global_user
 
-        user = MagicMock(is_authenticated=True, is_owner=True, role=MagicMock(slug="cashier"))
+        user = MagicMock(is_authenticated=True, is_owner=True, tenant_id=None, role=MagicMock(slug="cashier"))
         assert is_global_user(user) is True
+
+    def test_is_global_user_tenant_bound_owner_is_not_global(self):
+        from utils.branching import is_global_user
+
+        user = MagicMock(is_authenticated=True, is_owner=True, tenant_id=7, role=MagicMock(slug="cashier"))
+        assert is_global_user(user) is False
 
     def test_get_active_branch_id_global_invalid_session_clears(self, app, mocker):
         from utils.branching import ACTIVE_BRANCH_MODE_SESSION_KEY, ACTIVE_BRANCH_SESSION_KEY, get_active_branch_id

@@ -151,8 +151,10 @@ def _login(client, user):
     fixture's own login (pos_cashier, till_open) is silently ignored: the
     guard under test keeps seeing the fixture's user and the scenario fails as
     a 403 for a reason that has nothing to do with what it is asserting.
+    GET /auth/logout is now a confirmation page only — it must be POST to
+    actually clear the session before the next login.
     """
-    client.get("/auth/logout", follow_redirects=True)
+    client.post("/auth/logout", follow_redirects=True)
     return client.post(
         "/auth/login", data={"username": user.username, "password": "Str0ng!Pass99"}, follow_redirects=True
     )

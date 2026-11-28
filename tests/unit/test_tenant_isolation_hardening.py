@@ -66,12 +66,18 @@ class TestTenantIsolationHardening:
         return _fetch()
 
     @staticmethod
-    def _create_test_user(db_session, tenant_id, branch_id=None, is_owner=False):
-        """Create a test user for testing"""
+    def _create_test_user(db_session, tenant_id, branch_id=None, is_owner=False, role_slug=None):
+        """Create a test user for testing
+
+        ``role_slug`` matters for platform-ish roles: the switch guard treats a
+        tenant-bound owner/developer/super_admin differently from an ordinary
+        company role, so a test of that branch has to plant that slug.
+        """
         uid = uuid.uuid4().hex[:8]
-        role = Role.query.filter_by(slug=f"test-role-{uid}").first()
+        slug = role_slug or f"test-role-{uid}"
+        role = Role.query.filter_by(slug=slug).first()
         if not role:
-            role = Role(name=f"Test Role {uid}", slug=f"test-role-{uid}", is_active=True)
+            role = Role(name=f"Test Role {uid}", slug=slug, is_active=True)
             db_session.add(role)
             db_session.flush()
         user = User(
@@ -91,6 +97,21 @@ class TestTenantIsolationHardening:
         db_session.commit()
         return db_session.get(User, user.id)
 
+    @classmethod
+    def _create_platform_owner(cls, db_session, tenant_id, branch_id=None):
+        """A platform owner: is_owner=True with no tenant (or branch) scope.
+
+        Tenant switching is a platform privilege. Since the guard was tightened,
+        an ``is_owner`` user who still carries a tenant_id is a company user and
+        may only address their own tenant, so the platform cases must plant the
+        tenantless shape explicitly instead of reusing a tenant user.
+        """
+        owner = cls._create_test_user(db_session, tenant_id, branch_id=branch_id, is_owner=True)
+        owner.tenant_id = None
+        owner.branch_id = None
+        db_session.commit()
+        return db_session.get(User, owner.id)
+
     def test_normal_user_cannot_set_another_tenant(self, db_session, sample_tenant, sample_branch):
         """Test normal user cannot set session tenant to another tenant"""
         from utils.tenanting import set_active_tenant
@@ -109,8 +130,8 @@ class TestTenantIsolationHardening:
         """Test platform owner can set active tenant"""
         from utils.tenanting import set_active_tenant
 
-        # Create a platform owner user
-        owner = self._create_test_user(db_session, sample_tenant.id, is_owner=True)
+        # Create a tenantless platform owner user
+        owner = self._create_platform_owner(db_session, sample_tenant.id)
 
         # Create a second tenant
         tenant2 = self._ensure_tenant_active(db_session, self._create_second_tenant(db_session))
@@ -152,8 +173,8 @@ class TestTenantIsolationHardening:
         """Test platform owner can switch to active tenant"""
         from utils.tenanting import set_active_tenant
 
-        # Create a platform owner user
-        owner = self._create_test_user(db_session, sample_tenant.id, is_owner=True)
+        # Create a tenantless platform owner user
+        owner = self._create_platform_owner(db_session, sample_tenant.id)
 
         # Create a second tenant
         tenant2 = self._ensure_tenant_active(db_session, self._create_second_tenant(db_session))
@@ -170,8 +191,8 @@ class TestTenantIsolationHardening:
         """Test platform owner cannot switch to inactive tenant"""
         from utils.tenanting import set_active_tenant
 
-        # Create a platform owner user
-        owner = self._create_test_user(db_session, sample_tenant.id, is_owner=True)
+        # Create a tenantless platform owner user
+        owner = self._create_platform_owner(db_session, sample_tenant.id)
 
         # Create an inactive tenant
         tenant2 = self._create_second_tenant(db_session, is_active=False)
@@ -184,12 +205,33 @@ class TestTenantIsolationHardening:
         """Test platform owner cannot switch to nonexistent tenant"""
         from utils.tenanting import set_active_tenant
 
-        # Create a platform owner user
-        owner = self._create_test_user(db_session, sample_tenant.id, is_owner=True)
+        # Create a tenantless platform owner user
+        owner = self._create_platform_owner(db_session, sample_tenant.id)
 
         # Try to set nonexistent tenant
         with pytest.raises(ValueError, match="Tenant not found"):
             set_active_tenant(999999, user=owner)
+
+    def test_tenant_bound_owner_cannot_switch_tenants(self, db_session, sample_tenant):
+        """A tenant-bound owner stays a company user.
+
+        ``is_owner=True`` alone is no longer a platform switch ticket: with a
+        tenant_id set, the guard must refuse a cross-tenant switch exactly as it
+        does for a normal user. This is the counterpart of the tenantless-owner
+        cases above, not a relaxation of them.
+        """
+        from utils.tenanting import get_active_tenant_id, set_active_tenant
+
+        owner = self._create_test_user(db_session, sample_tenant.id, is_owner=True, role_slug="owner")
+        other = self._ensure_tenant_active(db_session, self._create_second_tenant(db_session))
+
+        with pytest.raises(ValueError, match="Tenant-bound platform roles cannot switch tenants"):
+            set_active_tenant(other.id, user=owner)
+
+        from flask import session
+
+        assert session.get("active_tenant_id") != other.id
+        assert get_active_tenant_id(user=owner) != other.id
 
     def test_normal_user_login_with_valid_branch(self, db_session, sample_tenant, sample_branch):
         """Test normal user login with valid branch"""

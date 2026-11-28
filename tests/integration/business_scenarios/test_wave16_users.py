@@ -551,3 +551,43 @@ class TestUSR33TheLanguageSwitch:
         resp = client.get("/language/set/en?next=https://evil.example.com/")
         assert resp.status_code in (302, 303), f"the switch answered {resp.status_code}"
         assert "evil.example.com" not in resp.headers.get("Location", "")
+
+
+class TestUSR38RoleAdministration:
+    """USR-38..46. Role and user administration is the platform owner's alone."""
+
+    def test_creating_a_role_needs_an_owner(self, anonymous_route_guard):
+        """USR-38. A new role can grant any permission in the system."""
+        anonymous_route_guard("POST", "/owner/roles/create")
+
+    def test_editing_a_role_needs_an_owner(self, anonymous_route_guard):
+        """USR-39. Editing a role is a privilege change."""
+        anonymous_route_guard("POST", "/owner/roles/98765432/edit")
+
+    def test_toggling_a_role_needs_an_owner(self, anonymous_route_guard):
+        """USR-40. Disabling a role revokes every holder's access."""
+        anonymous_route_guard("POST", "/owner/roles/98765432/toggle-active")
+
+    def test_deleting_a_role_needs_an_owner(self, anonymous_route_guard):
+        """USR-41. Deleting a role is irreversible."""
+        anonymous_route_guard("POST", "/owner/roles/98765432/delete")
+
+    def test_the_roles_permissions_page_needs_an_owner(self, anonymous_route_guard):
+        """USR-42. The permission matrix is platform-only."""
+        anonymous_route_guard("GET", "/owner/roles-permissions")
+
+    def test_the_owner_user_list_needs_an_owner(self, anonymous_route_guard):
+        """USR-43. User lists span every tenant."""
+        anonymous_route_guard("GET", "/owner/users-list")
+
+    def test_the_user_create_form_needs_an_owner(self, anonymous_route_guard):
+        """USR-44. Creating a user can plant a platform credential."""
+        anonymous_route_guard("GET", "/owner/users/create")
+
+    def test_editing_a_user_needs_an_owner(self, anonymous_route_guard):
+        """USR-45. A user edit can move someone across tenants."""
+        anonymous_route_guard("POST", "/owner/users/98765432/edit")
+
+    def test_the_user_profile_needs_an_owner(self, anonymous_route_guard):
+        """USR-46. An owner-panel profile is platform data."""
+        anonymous_route_guard("GET", "/owner/users/98765432/profile")

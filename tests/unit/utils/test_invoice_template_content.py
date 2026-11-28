@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from utils.color_validation import normalize_hex_color
+
 
 @pytest.mark.parametrize("template", ["modern", "classic", "gulf", "minimal", "simple"])
 def test_invoice_contains_sale_and_tenant_settings(template):
@@ -24,6 +26,9 @@ def test_invoice_contains_sale_and_tenant_settings(template):
         format_currency=lambda amount, currency: f"{amount} {currency}",
         get_system_default_currency=lambda: "AED",
     )
+    # app/context.py registers the same filter on the live Jinja environment;
+    # this bare test environment needs it to sanitize the CSS colour variables.
+    env.filters["hex_color"] = normalize_hex_color
     line = SimpleNamespace(
         product=SimpleNamespace(name="Product A"),
         quantity=Decimal("1"),

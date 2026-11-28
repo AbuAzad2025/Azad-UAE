@@ -1302,3 +1302,23 @@ class TestCUS67UnifiedPartnerStatement:
         }
         assert ("company", None) in scopes, "the company 100% partner was not created"
         assert ("branch", sample_branch.id) in scopes, "the branch 100% partner was not created"
+
+
+class TestCUS74PartnerDistributionWrites:
+    """CUS-74..77. Partner money movement stays behind a session."""
+
+    def test_cancelling_a_distribution_needs_a_session(self, anonymous_route_guard):
+        """CUS-74. Cancelling a distribution reverses partner money."""
+        anonymous_route_guard("POST", "/partners/distributions/98765432/cancel")
+
+    def test_reversing_a_distribution_needs_a_session(self, anonymous_route_guard):
+        """CUS-75. Reversal is as sensitive as the original posting."""
+        anonymous_route_guard("POST", "/partners/distributions/98765432/reverse")
+
+    def test_the_distribution_list_needs_a_session(self, anonymous_route_guard):
+        """CUS-76. A distribution list is tenant commission data."""
+        anonymous_route_guard("GET", "/partners/distributions")
+
+    def test_the_partner_list_needs_a_session(self, anonymous_route_guard):
+        """CUS-77. A partner list is tenant commercial data."""
+        anonymous_route_guard("GET", "/partners/")

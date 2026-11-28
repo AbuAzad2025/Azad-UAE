@@ -465,3 +465,43 @@ class TestMON38ApiKeyAttribution:
         db_session.expire_all()
         after = db_session.query(APIKey).count()
         assert after == before, f"a key with no service was stored anyway ({before} -> {after})"
+
+
+class TestMON39OwnerSurface:
+    """MON-39..47. Monitoring never leaks to an unauthenticated caller."""
+
+    def test_the_notifications_page_is_owner_only(self, anonymous_route_guard):
+        """MON-39. Owner notifications are not a public feed."""
+        anonymous_route_guard("GET", "/owner/notifications")
+
+    def test_marking_a_notification_read_is_owner_only(self, anonymous_route_guard):
+        """MON-40. The read verb is as guarded as the page."""
+        anonymous_route_guard("POST", "/owner/notifications/98765432/read")
+
+    def test_purging_notifications_is_owner_only(self, anonymous_route_guard):
+        """MON-41. A purge is destructive; a stranger must not reach it."""
+        anonymous_route_guard("POST", "/owner/notifications/purge")
+
+    def test_the_business_audit_export_is_owner_only(self, anonymous_route_guard):
+        """MON-42. An audit export is a platform artifact."""
+        anonymous_route_guard("GET", "/owner/audit-logs/export")
+
+    def test_system_health_is_owner_only(self, anonymous_route_guard):
+        """MON-43. Health must not leak internals to an anonymous caller."""
+        anonymous_route_guard("GET", "/owner/system-health")
+
+    def test_activity_monitor_is_owner_only(self, anonymous_route_guard):
+        """MON-44. Activity data is platform-only."""
+        anonymous_route_guard("GET", "/owner/activity-monitor")
+
+    def test_login_history_is_owner_only(self, anonymous_route_guard):
+        """MON-45. Login history is platform-only."""
+        anonymous_route_guard("GET", "/owner/login-history")
+
+    def test_performance_metrics_are_owner_only(self, anonymous_route_guard):
+        """MON-46. Metrics are platform-only."""
+        anonymous_route_guard("GET", "/owner/performance-metrics")
+
+    def test_security_alerts_are_owner_only(self, anonymous_route_guard):
+        """MON-47. An alert list must not be readable anonymously."""
+        anonymous_route_guard("GET", "/owner/security-alerts")

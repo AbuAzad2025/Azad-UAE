@@ -82,10 +82,16 @@ class TestLayer1PreLLMFiltering:
         assert "profit_summary" not in names
 
     def test_tools_payload_excludes_unpermitted(self):
+        # profit_summary exposes product costs, so view_reports alone is no
+        # longer enough: Layer 1 must hide it from a user Layer 2 would refuse.
         viewer = _user(perms={"view_reports"})
-        tools = get_tools_for_user(viewer)
-        names = {t["function"]["name"] for t in tools}
-        assert names == {"sales_summary", "profit_summary"}
+        names = {t["function"]["name"] for t in get_tools_for_user(viewer)}
+        assert names == {"sales_summary"}
+        assert "profit_summary" not in names
+
+        cost_viewer = _user(perms={"view_reports", "view_costs"})
+        names_with_costs = {t["function"]["name"] for t in get_tools_for_user(cost_viewer)}
+        assert names_with_costs == {"sales_summary", "profit_summary"}
 
     def test_unauthenticated_user_gets_no_tools(self):
         assert get_tools_for_user(_user(authenticated=False)) == []

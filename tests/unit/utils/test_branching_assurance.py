@@ -21,6 +21,9 @@ def _user(**kwargs):
     user.is_authenticated = kwargs.get("is_authenticated", True)
     user.is_owner = kwargs.get("is_owner", False)
     user.branch_id = kwargs.get("branch_id", 3)
+    # Platform roles grant global branch scope only when they are tenant-less;
+    # a tenant-bound mock must stay inside its own branch.
+    user.tenant_id = kwargs.get("tenant_id")
     role = MagicMock()
     role.slug = kwargs.get("role_slug", "cashier")
     user.role = role
@@ -32,12 +35,19 @@ class TestGlobalUser:
     def test_is_global_user_owner(self):
         from utils.branching import is_global_user
 
-        assert is_global_user(_user(is_owner=True)) is True
+        assert is_global_user(_user(is_owner=True, tenant_id=None)) is True
 
     def test_is_global_user_super_admin(self):
         from utils.branching import is_global_user
 
-        assert is_global_user(_user(role_slug="super_admin")) is True
+        assert is_global_user(_user(role_slug="super_admin", tenant_id=None)) is True
+
+    def test_is_global_user_tenant_bound_platform_roles_are_not_global(self):
+        from utils.branching import is_global_user
+
+        assert is_global_user(_user(is_owner=True, tenant_id=3)) is False
+        assert is_global_user(_user(role_slug="super_admin", tenant_id=3)) is False
+        assert is_global_user(_user(role_slug="developer", tenant_id=3)) is False
 
     def test_is_global_user_false(self):
         from utils.branching import is_global_user
@@ -191,12 +201,17 @@ class TestWarehouseAndStock:
 
 class TestBranchingExtended:
     def test_is_global_user_super_admin_callable(self):
-        user = _user()
+        user = _user(tenant_id=None)
         user.is_super_admin = lambda: True
         user.role.slug = "cashier"
         from utils.branching import is_global_user
 
         assert is_global_user(user) is True
+
+        bound = _user(tenant_id=3)
+        bound.is_super_admin = lambda: True
+        bound.role.slug = "cashier"
+        assert is_global_user(bound) is False
 
     def test_branch_scope_non_global_uses_user_branch(self, mocker):
         mocker.patch("utils.branching.is_global_user", return_value=False)

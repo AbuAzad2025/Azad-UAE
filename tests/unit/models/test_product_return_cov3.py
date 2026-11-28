@@ -47,10 +47,20 @@ class TestCalculateTotals:
         ret.calculate_totals()
         assert ret.amount_aed == Decimal("25.000")
 
-    def test_refund_falls_back_to_total(self):
+    def test_explicit_zero_refund_is_kept(self):
         ret = _return(exchange_rate=Decimal("1"))
         ret.lines = [_line("12.345")]
         ret.refund_amount = Decimal("0")
+        ret.calculate_totals()
+        # The line sum still populates total_amount, but an explicit zero
+        # refund is a real decision and must not fall back to the line total.
+        assert ret.total_amount == Decimal("12.345")
+        assert ret.amount_aed == Decimal("0.000")
+
+    def test_refund_falls_back_to_total_when_missing(self):
+        ret = _return(exchange_rate=Decimal("1"))
+        ret.lines = [_line("12.345")]
+        ret.refund_amount = None
         ret.calculate_totals()
         assert ret.total_amount == Decimal("12.345")
         assert ret.amount_aed == Decimal("12.345")

@@ -70,7 +70,7 @@
 							"></textarea>";
 					} else if (f.field_type === "select" && f.field_options) {
 						html += `<select id="${fieldId}" name="extra_${code}" class="form-control"${requiredAttr}>`;
-						html += '<option value="">-- ' + t("Choose", "اختر") + ' --</option>';
+						html += `<option value="">-- ${t("Choose", "اختر")} --</option>`;
 						f.field_options.split(",").forEach((opt) => {
 							const o = opt.trim();
 							html += `<option value="${esc(o)}">${esc(o)}</option>`;

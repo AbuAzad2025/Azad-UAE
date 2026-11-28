@@ -32,7 +32,7 @@ from utils.decorators import (
     permission_required,
     report_branch_scope_id,
 )
-from utils.error_messages import safe_error
+from utils.error_messages import ErrorCategory, refuse, safe_error
 from utils.feature_guards import install_feature_gate
 from utils.gl_tenant import active_tenant_id
 from utils.tenanting import get_active_tenant_id
@@ -592,8 +592,8 @@ def manual_entry():
 
         except ManualEntryFieldError as e:
             # A named field error is the user's mistake, not a system failure:
-            # show it instead of hiding it behind an error reference.
-            flash(gettext(str(e)), "danger")
+            # show its translated message instead of hiding it behind a reference.
+            refuse(e, context="ledger.manual_entry", category=ErrorCategory.VALIDATION)
         except ValueError as e:
             flash(
                 gettext(

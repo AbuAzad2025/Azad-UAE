@@ -153,10 +153,14 @@ def _product_manager(client, db_session, tenant, branch):
 
 
 def _admin(client, db_session, tenant, branch, code="manage_warehouse"):
-    """Sign in as a user the admin surface accepts.
+    """Sign in as a tenantless user the admin surface accepts.
 
-    ``admin_required`` accepts the platform owner or the super_admin role, so
-    the slug here is the seeded one rather than a namespaced slug.
+    ``admin_required`` delegates to ``is_admin_surface_user``, which accepts a
+    platform owner or the super_admin role *only when the account has no
+    tenant*. A tenant-scoped super_admin is a company user, so the seeded slug
+    is necessary but no longer sufficient: the row itself must be tenantless.
+    The tenant argument is kept for call-site symmetry with ``_manager``; it
+    deliberately does not become the actor's tenant_id.
     """
     from models import Role
     from utils.auth_helpers import is_admin_surface_user
@@ -175,16 +179,26 @@ def _admin(client, db_session, tenant, branch, code="manage_warehouse"):
         username=f"whs-admin-{unique}",
         email=f"whs-admin-{unique}@example.com",
         full_name="WHS Admin",
-        tenant_id=tenant.id,
+        tenant_id=None,
         role_id=role.id,
-        branch_id=branch.id if branch else None,
+        branch_id=None,
+        is_owner=True,
         is_active=True,
     )
     user.set_password("Str0ng!Pass99")
     db_session.add(user)
     db_session.commit()
     assert is_admin_surface_user(user), "the fixture did not produce an admin-surface user"
+    client.post("/auth/logout", follow_redirects=True)
     _login(client, user)
+    # A tenantless owner is still blocked from tenant blueprints until a tenant
+    # is selected in the session. The account itself stays tenantless — that is
+    # what makes it an admin-surface user — but the warehouse rows belong to a
+    # company, so the request needs an active tenant (and branch) context.
+    with client.session_transaction() as sess:
+        sess["active_tenant_id"] = tenant.id
+        if branch is not None:
+            sess["active_branch_id"] = branch.id
     return user
 
 

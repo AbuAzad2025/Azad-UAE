@@ -1197,3 +1197,27 @@ class TestBUD11BudgetLifecycle:
         user = _user(db_session, sample_tenant, slug="accountant", permissions=["view_ledger"], branch=sample_branch)
         _login(client, user)
         assert client.get("/budgets/").status_code == 200
+
+
+class TestEXP44PayrollAndExpenseWrites:
+    """EXP-44..48. Employment state and expense writes are authenticated."""
+
+    def test_terminating_an_employee_needs_a_session(self, anonymous_route_guard):
+        """EXP-44. Ending employment changes payroll for a whole tenant."""
+        anonymous_route_guard("POST", "/payroll/employees/98765432/terminate")
+
+    def test_reactivating_an_employee_needs_a_session(self, anonymous_route_guard):
+        """EXP-45. Reversal of a termination is equally sensitive."""
+        anonymous_route_guard("POST", "/payroll/employees/98765432/reactivate")
+
+    def test_the_employee_list_needs_a_session(self, anonymous_route_guard):
+        """EXP-46. Employee records are personal data."""
+        anonymous_route_guard("GET", "/payroll/employees")
+
+    def test_the_expense_list_needs_a_session(self, anonymous_route_guard):
+        """EXP-47. Expense lines are tenant accounting data."""
+        anonymous_route_guard("GET", "/expenses/")
+
+    def test_creating_an_expense_needs_a_session(self, anonymous_route_guard):
+        """EXP-48. An expense is a GL posting, not a public form."""
+        anonymous_route_guard("POST", "/expenses/create")

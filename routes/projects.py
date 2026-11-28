@@ -9,7 +9,7 @@ from services.project_service import ProjectService
 from utils.api_response import error_response, success_response
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import safe_error
+from utils.error_messages import ErrorCategory, refuse, safe_error
 from utils.tenanting import get_active_tenant_id, tenant_query
 
 projects_bp = Blueprint("projects", __name__, url_prefix="/projects")
@@ -100,7 +100,7 @@ def edit_project(project_id):
             flash(gettext("تم تحديث المشروع"), "success")
             return redirect(url_for("projects.project_detail", project_id=project_id))
         except _BAD_INPUT as e:
-            flash(str(e), "danger")
+            refuse(e, context="project update", category=ErrorCategory.VALIDATION)
         except Exception as e:
             flash(gettext(f"حدث خطأ: {safe_error(e, context=__name__)}"), "danger")
     customers = tenant_query(Customer, current_user).filter_by(is_active=True).all()
@@ -123,7 +123,7 @@ def archive_project(project_id):
             ProjectService.archive_project(project_id, current_user)
         flash(gettext("تم أرشفة المشروع"), "success")
     except _BAD_INPUT as e:
-        flash(str(e), "danger")
+        refuse(e, context="project archive", category=ErrorCategory.VALIDATION)
     return _detail_redirect(project_id)
 
 
@@ -136,7 +136,7 @@ def restore_project(project_id):
             ProjectService.restore_project(project_id, current_user)
         flash(gettext("تمت استعادة المشروع"), "success")
     except _BAD_INPUT as e:
-        flash(str(e), "danger")
+        refuse(e, context="project restore", category=ErrorCategory.VALIDATION)
     return _detail_redirect(project_id)
 
 
@@ -149,7 +149,7 @@ def add_task(project_id):
             ProjectService.create_task(project_id, request.form, current_user)
         flash(gettext("تم إنشاء المهمة"), "success")
     except _BAD_INPUT as e:
-        flash(str(e), "danger")
+        refuse(e, context="project add task", category=ErrorCategory.VALIDATION)
     return _detail_redirect(project_id)
 
 
@@ -186,7 +186,7 @@ def api_log_timesheet():
         return success_response(data=payload)
     except _BAD_INPUT as e:
         if is_form:
-            flash(str(e), "danger")
+            refuse(e, context="project log timesheet", category=ErrorCategory.VALIDATION)
             return _timesheet_redirect(None, data.get("project_id"))
         return error_response(message=str(e), status_code=400)
 
@@ -252,7 +252,7 @@ def add_member(project_id):
             )
         flash(gettext("تم إضافة العضو"), "success")
     except _BAD_INPUT as e:
-        flash(str(e), "danger")
+        refuse(e, context="project add member", category=ErrorCategory.VALIDATION)
     return _detail_redirect(project_id)
 
 
@@ -265,7 +265,7 @@ def remove_member(project_id, member_id):
             ProjectService.remove_member(project_id, member_id, current_user)
         flash(gettext("تمت إزالة العضو"), "success")
     except _BAD_INPUT as e:
-        flash(str(e), "danger")
+        refuse(e, context="project remove member", category=ErrorCategory.VALIDATION)
     return _detail_redirect(project_id)
 
 
@@ -278,5 +278,5 @@ def change_member_role(project_id, member_id):
             ProjectService.change_member_role(project_id, member_id, request.form.get("role", "member"), current_user)
         flash(gettext("تم تغيير دور العضو"), "success")
     except _BAD_INPUT as e:
-        flash(str(e), "danger")
+        refuse(e, context="project change member role", category=ErrorCategory.VALIDATION)
     return _detail_redirect(project_id)

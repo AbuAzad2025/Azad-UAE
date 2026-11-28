@@ -9,7 +9,9 @@
 	// search URL, which requires view_reports and 403s for a normal seller.
 	// Pages that do not supply the attribute keep the legacy URL scheme.
 	const authorizedSearchUrl = container.dataset.searchUrl || "";
-	const docDir = document.documentElement.dir || ((document.documentElement.lang || "ar") === "ar" ? "rtl" : "ltr");
+	const docDir =
+		document.documentElement.dir ||
+		((document.documentElement.lang || "ar") === "ar" ? "rtl" : "ltr");
 
 	// The customer's type drives the suggested unit price (merchant => merchant price).
 	function customerType() {
@@ -33,7 +35,8 @@
 			? $(container).find(`.wh-select[data-line="${line}"]`)
 			: null;
 		const wid = $wh?.val() || "";
-		const searchUrl = authorizedSearchUrl || (wid ? `/api/warehouses/${wid}/products` : "/api/v2/products/search");
+		const searchUrl =
+			authorizedSearchUrl || (wid ? `/api/warehouses/${wid}/products` : "/api/v2/products/search");
 
 		$sel.select2({
 			ajax: {
@@ -192,7 +195,8 @@
 
 	function syncWarehouseHidden() {
 		const hidden = document.getElementById("f_warehouse_id");
-		const firstWh = typeof container.querySelector === "function" ? container.querySelector(".wh-select") : null;
+		const firstWh =
+			typeof container.querySelector === "function" ? container.querySelector(".wh-select") : null;
 		if (hidden && firstWh && !hidden.value) {
 			hidden.value = firstWh.value || "";
 		}

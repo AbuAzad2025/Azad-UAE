@@ -1777,3 +1777,19 @@ class TestPAY77AuthPasswordReset:
         """PAY-77. Password reset endpoint exists."""
         resp = client.get("/auth/password/reset", follow_redirects=False)
         assert resp.status_code in (200, 302, 404), f"password reset page answered {resp.status_code}"
+
+
+class TestPAY81AuthSecuritySurface:
+    """PAY-81..83. Account-security verbs are not anonymous surfaces."""
+
+    def test_force_change_password_needs_a_session(self, anonymous_route_guard):
+        """PAY-81. A forced password change belongs to the signed-in user."""
+        anonymous_route_guard("GET", "/auth/force-change-password")
+
+    def test_two_factor_setup_needs_a_session(self, anonymous_route_guard):
+        """PAY-82. Enrolment never provisions a secret for a stranger."""
+        anonymous_route_guard("GET", "/auth/2fa/setup")
+
+    def test_enabling_two_factor_needs_a_session(self, anonymous_route_guard):
+        """PAY-83. The enable verb is a credential write."""
+        anonymous_route_guard("POST", "/auth/2fa/enable")

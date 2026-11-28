@@ -573,8 +573,9 @@ class TestActionDispatcherWave5:
         ):
             _audit("a", "b")
 
-    def test_dispatch_handlers(self, mock_ai_user):
+    def test_dispatch_handlers(self, mock_ai_user, app):
         from ai_knowledge.action_dispatcher import action_dispatcher
+        from tests.ai_confirmation import ai_confirmation
 
         with (
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
@@ -605,11 +606,20 @@ class TestActionDispatcherWave5:
             Product.query.filter = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
             assert action_dispatcher.dispatch("check_stock", {}).success is True
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
             patch("services.ai_executor.AIExecutor") as Ex,
         ):
             ex = Ex.return_value
+            sale_args = {
+                "customer_name": "Ali",
+                "product_name": "Bolt",
+                "quantity": 1,
+            }
+            # A model-supplied `confirmed` flag is not an authorisation.
+            refused = action_dispatcher.dispatch("create_sale", {**sale_args, "confirmed": True})
+            assert refused.success is False and refused.needs_confirmation is True
             ex.create_sale.return_value = {
                 "success": True,
                 "message": "ok",
@@ -617,42 +627,11 @@ class TestActionDispatcherWave5:
                 "sale_number": "S1",
                 "total": 100,
             }
-            assert (
-                action_dispatcher.dispatch(
-                    "create_sale",
-                    {
-                        "customer_name": "Ali",
-                        "product_name": "Bolt",
-                        "quantity": 1,
-                        "confirmed": True,
-                    },
-                ).success
-                is True
-            )
+            assert action_dispatcher.dispatch("create_sale", confirmed("create_sale", sale_args)).success is True
             ex.create_sale.return_value = {"success": False, "message": "fail"}
-            assert (
-                action_dispatcher.dispatch(
-                    "create_sale",
-                    {
-                        "customer_name": "Ali",
-                        "product_name": "Bolt",
-                        "confirmed": True,
-                    },
-                ).success
-                is False
-            )
+            assert action_dispatcher.dispatch("create_sale", confirmed("create_sale", sale_args)).success is False
             ex.create_sale.side_effect = RuntimeError("boom")
-            assert (
-                action_dispatcher.dispatch(
-                    "create_sale",
-                    {
-                        "customer_name": "Ali",
-                        "product_name": "Bolt",
-                        "confirmed": True,
-                    },
-                ).success
-                is False
-            )
+            assert action_dispatcher.dispatch("create_sale", confirmed("create_sale", sale_args)).success is False
         with (
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
@@ -671,76 +650,58 @@ class TestActionDispatcherWave5:
             Sale.query.filter_by.side_effect = RuntimeError()
             assert action_dispatcher.dispatch("list_sales", {}).success is False
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
             patch("services.ai_executor.AIExecutor") as Ex,
         ):
             ex = Ex.return_value
+            payment_args = {"customer_name": "Ali", "amount": 100}
+            refused = action_dispatcher.dispatch("receive_payment", {**payment_args, "confirmed": True})
+            assert refused.success is False and refused.needs_confirmation is True
             ex.receive_payment.return_value = {
                 "success": True,
                 "message": "ok",
                 "payment_id": 5,
             }
             assert (
-                action_dispatcher.dispatch(
-                    "receive_payment",
-                    {
-                        "customer_name": "Ali",
-                        "amount": 100,
-                        "confirmed": True,
-                    },
-                ).success
+                action_dispatcher.dispatch("receive_payment", confirmed("receive_payment", payment_args)).success
                 is True
             )
             ex.receive_payment.side_effect = RuntimeError()
             assert (
-                action_dispatcher.dispatch(
-                    "receive_payment",
-                    {
-                        "customer_name": "Ali",
-                        "amount": 100,
-                        "confirmed": True,
-                    },
-                ).success
+                action_dispatcher.dispatch("receive_payment", confirmed("receive_payment", payment_args)).success
                 is False
             )
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
             patch("ai_knowledge.action_dispatcher.db") as db,
             patch("models.Expense"),
         ):
             db.session.commit = MagicMock()
-            assert (
-                action_dispatcher.dispatch(
-                    "add_expense",
-                    {
-                        "description": "rent",
-                        "amount": 500,
-                        "confirmed": True,
-                    },
-                ).success
-                is True
-            )
+            expense_args = {"description": "rent", "amount": 500}
+            refused = action_dispatcher.dispatch("add_expense", {**expense_args, "confirmed": True})
+            assert refused.success is False and refused.needs_confirmation is True
+            assert action_dispatcher.dispatch("add_expense", confirmed("add_expense", expense_args)).success is True
             db.session.add.side_effect = RuntimeError()
-            assert (
-                action_dispatcher.dispatch(
-                    "add_expense",
-                    {
-                        "description": "rent",
-                        "amount": 500,
-                        "confirmed": True,
-                    },
-                ).success
-                is False
-            )
+            assert action_dispatcher.dispatch("add_expense", confirmed("add_expense", expense_args)).success is False
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._has_permission", return_value=True),
-            patch("ai_knowledge.action_dispatcher.db") as db,
-            patch("models.Supplier"),
+            patch("ai_knowledge.action_dispatcher.db"),
+            patch("models.Supplier") as Supplier,
         ):
-            assert action_dispatcher.dispatch("create_supplier", {"name": "Supp", "confirmed": True}).success is True
+            Supplier.return_value = MagicMock(id=9)
+            supplier_args = {"name": "Supp"}
+            refused = action_dispatcher.dispatch("create_supplier", {**supplier_args, "confirmed": True})
+            assert refused.success is False and refused.needs_confirmation is True
+            assert (
+                action_dispatcher.dispatch("create_supplier", confirmed("create_supplier", supplier_args)).success
+                is True
+            )
 
 
 class TestAnalyticsWave5:

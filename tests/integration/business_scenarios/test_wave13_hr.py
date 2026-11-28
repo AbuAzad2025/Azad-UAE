@@ -982,3 +982,39 @@ class TestHR38TheRest:
         }
         live = {rule.rule for rule in app.url_map.iter_rules() if rule.rule.startswith("/hr")}
         assert live == known, f"the HR route inventory moved: {sorted(live ^ known)}"
+
+
+class TestHR44CorrectionsAndTypes:
+    """HR-44..51. Correcting people data is an authenticated act."""
+
+    def test_correcting_attendance_needs_a_session(self, anonymous_route_guard):
+        """HR-44. A corrected punch changes payroll input."""
+        anonymous_route_guard("POST", "/hr/attendance/98765432/correct")
+
+    def test_editing_a_department_needs_a_session(self, anonymous_route_guard):
+        """HR-45. Department changes move staff between scopes."""
+        anonymous_route_guard("POST", "/hr/departments/98765432/edit")
+
+    def test_toggling_a_department_needs_a_session(self, anonymous_route_guard):
+        """HR-46. Disabling a department changes assignment validity."""
+        anonymous_route_guard("POST", "/hr/departments/98765432/toggle")
+
+    def test_transitioning_a_contract_needs_a_session(self, anonymous_route_guard):
+        """HR-47. A contract transition changes employment state."""
+        anonymous_route_guard("POST", "/hr/contracts/98765432/transition")
+
+    def test_creating_a_leave_type_needs_a_session(self, anonymous_route_guard):
+        """HR-48. Leave types feed the statutory balance calculation."""
+        anonymous_route_guard("POST", "/hr/leave-types/create")
+
+    def test_toggling_a_leave_type_needs_a_session(self, anonymous_route_guard):
+        """HR-49. Disabling a leave type changes accrual policy."""
+        anonymous_route_guard("POST", "/hr/leave-types/98765432/toggle")
+
+    def test_attendance_needs_a_session(self, anonymous_route_guard):
+        """HR-50. Attendance records are personal data."""
+        anonymous_route_guard("GET", "/hr/attendance")
+
+    def test_leave_requests_need_a_session(self, anonymous_route_guard):
+        """HR-51. Leave requests are personal data."""
+        anonymous_route_guard("GET", "/hr/leaves")

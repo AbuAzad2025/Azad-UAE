@@ -109,7 +109,12 @@
 			const id = selectedId();
 			if (!id || id === "0") return;
 			const label = selectedOption().text();
-			if (!window.confirm(`${t("Delete_Category", "حذف الفئة")} «${label}»؟\n${t("Cannot delete a category that still has products", "لن يُسمح إذا كانت مرتبطة بمنتجات.")}`)) return;
+			if (
+				!window.confirm(
+					`${t("Delete_Category", "حذف الفئة")} «${label}»؟\n${t("Cannot delete a category that still has products", "لن يُسمح إذا كانت مرتبطة بمنتجات.")}`,
+				)
+			)
+				return;
 
 			$.ajax({
 				url: opts.deleteUrl(id),

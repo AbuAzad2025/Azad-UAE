@@ -45,7 +45,11 @@
 		}
 	}
 
-	fillSelect(document.getElementById("f_from_warehouse_id"), "/api/warehouses", t("Select", "اختر"));
+	fillSelect(
+		document.getElementById("f_from_warehouse_id"),
+		"/api/warehouses",
+		t("Select", "اختر"),
+	);
 	fillSelect(document.getElementById("f_to_warehouse_id"), "/api/warehouses", t("Select", "اختر"));
 
 	async function showAvailability(row) {

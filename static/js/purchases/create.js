@@ -497,15 +497,12 @@ async function calculateTotalsClientSide() {
 	const otherLanded = parseFloat($("#other_landed_cost").val()) || 0;
 	const landedTotal = freight + insurance + customsDuty + otherLanded;
 	try {
-		const r = await fetch(
-			window._PURCHASE_CALC_URL || "/purchases/api/calculate-totals",
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				credentials: "same-origin",
-				body: JSON.stringify(_purchaseCalculationPayload()),
-			},
-		);
+		const r = await fetch(window._PURCHASE_CALC_URL || "/purchases/api/calculate-totals", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			credentials: "same-origin",
+			body: JSON.stringify(_purchaseCalculationPayload()),
+		});
 		const response = await r.json();
 		const data = response?.data ? response.data : response;
 		if (response.success) {

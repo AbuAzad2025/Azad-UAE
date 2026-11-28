@@ -29,8 +29,11 @@ def test_resolve_explicit_and_anon():
 
 def test_is_global_matrix():
     assert br.is_global_user(SimpleNamespace(is_authenticated=False)) is False  # 28-29
-    assert br.is_global_user(_u(is_owner=True)) is True  # 31-32
-    assert br.is_global_user(_u(super=True)) is True  # 39-40
+    assert br.is_global_user(_u(is_owner=True, tenant_id=None)) is True  # 31-32
+    assert br.is_global_user(_u(super=True, tenant_id=None)) is True  # 39-40
+    # A platform role is not global when it is bound to a tenant.
+    assert br.is_global_user(_u(is_owner=True, tenant_id=1)) is False
+    assert br.is_global_user(_u(super=True, tenant_id=1)) is False
 
 
 def test_branch_scope_unauth_and_global(app):

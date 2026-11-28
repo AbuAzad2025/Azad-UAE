@@ -63,26 +63,39 @@ def _payments_user(client, db_session, tenant, branch, *, slug, permissions):
     db_session.add(user)
     db_session.commit()
 
-    client.get("/auth/logout", follow_redirects=True)
+    client.post("/auth/logout", follow_redirects=True)
     client.post("/auth/login", data={"username": user.username, "password": "Str0ng!Pass99"}, follow_redirects=True)
     return user
 
 
-def _cheque_admin(client, db_session, tenant, branch, *, permissions=("manage_payments",)):
-    """A super_admin holder - the role slug admin_required accepts.
+def _cheque_admin(client, db_session, tenant, branch, *, permissions=("manage_payments",), tenant_bound=False):
+    """A super_admin holder the admin surface accepts.
 
-    sample_role in the root conftest also reuses super_admin, so this fixture
-    deliberately uses a distinct slug. admin_required checks the role *name*
-    too, so the name is set to Super Admin rather than the slug's title.
+    The admin-only routes are asserted with a *tenantless* platform owner: the
+    tightened ``is_admin_surface_user`` refuses a company-scoped account, and
+    the account also has to be an owner because a tenantless super_admin alone
+    is not permitted to log in. ``tenant``/``branch`` only supply the active
+    context the owner switches into, not the account's own scope.
+
+    ``tenant_bound=True`` is for the feature-gate layering scenario, which has
+    to observe a company admin going through the blueprint's enable_cheques
+    gate. A platform owner is intentionally exempt from tenant feature flags,
+    so using it there would test nothing about that gate. The seeded
+    ``super_admin`` role is reused (with a union of permissions) because
+    ``admin_required`` still recognises a tenant-bound holder of that slug.
     """
     from models import Permission, Role, User
 
-    role = db_session.query(Role).filter_by(slug="chq-admin").first()
+    slug = "super_admin" if tenant_bound else "chq-admin"
+    name = "Super Admin" if tenant_bound else "SUPER_ADMIN"
+    role = db_session.query(Role).filter_by(slug=slug).first()
     if role is None:
-        role = Role(name="SUPER_ADMIN", slug="chq-admin", is_active=True)
+        role = Role(name=name, slug=slug, is_active=True)
         db_session.add(role)
         db_session.commit()
-    role.permissions = Permission.query.filter(Permission.code.in_(list(permissions))).all()
+    granted = Permission.query.filter(Permission.code.in_(list(permissions))).all()
+    wanted = {p.code for p in granted}
+    role.permissions = granted + [p for p in role.permissions if p.code not in wanted]
     db_session.add(role)
     db_session.commit()
 
@@ -91,17 +104,26 @@ def _cheque_admin(client, db_session, tenant, branch, *, permissions=("manage_pa
         username=f"chq-admin-{unique}",
         email=f"chq-admin-{unique}@example.com",
         full_name="CHQ Admin",
-        tenant_id=tenant.id,
+        tenant_id=tenant.id if tenant_bound else None,
         role_id=role.id,
-        branch_id=branch.id if branch else None,
+        branch_id=branch.id if (tenant_bound and branch is not None) else None,
+        is_owner=not tenant_bound,
         is_active=True,
     )
     user.set_password("Str0ng!Pass99")
     db_session.add(user)
     db_session.commit()
 
-    client.get("/auth/logout", follow_redirects=True)
+    client.post("/auth/logout", follow_redirects=True)
     client.post("/auth/login", data={"username": user.username, "password": "Str0ng!Pass99"}, follow_redirects=True)
+    if not tenant_bound:
+        # Platform authority keeps the account tenantless, but the cheques this
+        # actor administers are tenant rows. The owner has to switch into the
+        # tenant's context explicitly, exactly as they would from the UI.
+        with client.session_transaction() as sess:
+            sess["active_tenant_id"] = tenant.id
+            if branch is not None:
+                sess["active_branch_id"] = branch.id
     return user
 
 
@@ -197,7 +219,10 @@ class TestCHQ01TheFeatureGate:
         """CHQ-03. admin_required sits on top of it, not instead of it."""
         sample_tenant.enable_cheques = False
         db_session.commit()
-        _cheque_admin(client, db_session, sample_tenant, sample_branch)
+        # A tenant-bound super_admin is still an admin-surface user, and unlike
+        # a tenantless platform owner it is subject to the tenant's feature
+        # gate — which is exactly the layering this scenario asserts.
+        _cheque_admin(client, db_session, sample_tenant, sample_branch, tenant_bound=True)
 
         resp = client.post("/cheques/1/cancel", follow_redirects=False)
         assert resp.status_code == 403, f"an admin reached cancel with the feature off: {resp.status_code}"

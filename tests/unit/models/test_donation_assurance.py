@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from models.donation import Donation
 
 
@@ -122,8 +124,12 @@ class TestDonationAggregates:
         db_session.add(other)
         db_session.commit()
         self._seed(db_session, sample_tenant.id, other_tenant_id=other.id)
-        total = Donation.get_total_donations()
-        assert total >= 1149.0
+        # Donation totals must never mix tenant ledgers: an omitted scope is
+        # refused, and each tenant only sees its own completed donations.
+        with pytest.raises(ValueError, match="tenant_id"):
+            Donation.get_total_donations()
+        assert Donation.get_total_donations(tenant_id=sample_tenant.id) == 150.0
+        assert Donation.get_total_donations(tenant_id=other.id) == 999.0
 
     def test_get_total_donations_filtered(self, db_session, sample_tenant):
         self._seed(db_session, sample_tenant.id)

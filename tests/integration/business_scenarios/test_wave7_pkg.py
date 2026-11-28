@@ -908,3 +908,19 @@ class TestPKG07PurchaseRecords:
         resp = client.get("/payment-vault/api/v2/stats")
         assert resp.status_code == 200, f"api/v2/stats answered {resp.status_code}"
         assert "success" in (resp.get_json() or {})
+
+
+class TestPKG79PlatformWriteSurface:
+    """PKG-79..81. The vault's platform-only writes stay platform-only."""
+
+    def test_creating_the_vault_needs_an_owner(self, anonymous_route_guard):
+        """PKG-79. Vault creation is a platform write, not a tenant one."""
+        anonymous_route_guard("POST", "/payment-vault/create")
+
+    def test_locking_the_vault_is_not_anonymous(self, anonymous_route_guard):
+        """PKG-80. The legacy lock GET must not mutate, or answer, for a stranger."""
+        anonymous_route_guard("GET", "/payment-vault/lock")
+
+    def test_the_lock_write_is_not_anonymous(self, anonymous_route_guard):
+        """PKG-81. Locking the vault is an owner-only POST."""
+        anonymous_route_guard("POST", "/payment-vault/lock")
