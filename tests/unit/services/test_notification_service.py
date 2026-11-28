@@ -8,10 +8,13 @@ from services.notification_service import NotificationService, SecurityService
 
 
 @pytest.fixture(autouse=True)
-def _reset_stores():
+def _reset_stores(mocker):
     NotificationService._notifications = []
     SecurityService._blacklist = set()
     SecurityService._failed_attempts = {}
+    # The durable audit channel is the default; these unit tests exercise the
+    # in-memory live view, so enable that channel explicitly.
+    mocker.patch.object(NotificationService, "_channels", return_value=("audit", "memory"))
     yield
     NotificationService._notifications = []
     SecurityService._blacklist = set()

@@ -149,10 +149,12 @@ def test_create_movement_broadcast_failure_logged(db_session, sample_tenant):
 # ─── transfer_stock: tenant skip / user branches / PWC valuation ─────────
 
 
-def test_transfer_skips_tenant_check_when_product_unscoped():
-    product = MagicMock(id=1, tenant_id=None, name="P")
-    from_wh = MagicMock(id=10, tenant_id=None, name="A", name_ar="أ", is_active=True)
-    to_wh = MagicMock(id=11, tenant_id=None, name="B", name_ar="ب", is_active=True)
+def test_transfer_with_explicit_tenant_and_no_active_user():
+    # A direct service caller has no logged-in user; the tenant carried by the
+    # product row is authoritative and must agree with both warehouses.
+    product = MagicMock(id=1, tenant_id=1, name="P")
+    from_wh = MagicMock(id=10, tenant_id=1, name="A", name_ar="أ", is_active=True)
+    to_wh = MagicMock(id=11, tenant_id=1, name="B", name_ar="ب", is_active=True)
     q_pwc = MagicMock()
     q_pwc.filter_by.return_value.first.return_value = None
     with (
@@ -162,6 +164,7 @@ def test_transfer_skips_tenant_check_when_product_unscoped():
         patch.object(ss.StockService, "get_product_stock", return_value=Decimal("50")),
         patch.object(ss.ProductWarehouseCost, "query", q_pwc),
         patch("services.stock_service._safe_for_update", return_value=None),
+        patch("utils.tenanting._resolve_user", return_value=None),
     ):
         q_wh.filter_by.return_value.first.side_effect = [from_wh, to_wh]
         out, _ = ss.StockService.transfer_stock(1, 10, 11, 10, user=None)
@@ -201,7 +204,7 @@ def test_transfer_moves_pwc_value_to_existing_dest():
     assert dest_pwc.total_value == Decimal("150")
 
 
-def test_transfer_creates_dest_pwc_and_resets_src_on_drain():
+def test_transfer_moves_pwc_value_and_resets_src_on_drain():
     product = MagicMock(id=1, tenant_id=1, name="P")
     from_wh = MagicMock(id=10, tenant_id=1, name="A", name_ar="أ", is_active=True)
     to_wh = MagicMock(id=11, tenant_id=1, name="B", name_ar="ب", is_active=True)
@@ -209,19 +212,27 @@ def test_transfer_creates_dest_pwc_and_resets_src_on_drain():
     src_pwc.total_quantity = Decimal("10")
     src_pwc.total_value = Decimal("100")
     src_pwc.average_cost = Decimal("10")
+    # The destination shelf already has a valuation row. Transfer must move the
+    # value onto it and leave the drained source at exactly zero.
+    dest_pwc = MagicMock()
+    dest_pwc.total_quantity = Decimal("0")
+    dest_pwc.total_value = Decimal("0")
+    dest_pwc.average_cost = Decimal("0")
     q_pwc = MagicMock()
-    q_pwc.filter_by.return_value.first.side_effect = [src_pwc, None]
+    q_pwc.filter_by.return_value.first.side_effect = [src_pwc, dest_pwc]
     with (
         patch("services.stock_service.db.session.get", return_value=product),
         patch.object(ss.Warehouse, "query") as q_wh,
         patch.object(ss.StockService, "create_movement", return_value=MagicMock(id=9)),
         patch.object(ss.StockService, "get_product_stock", return_value=Decimal("50")),
         patch.object(ss.ProductWarehouseCost, "query", q_pwc),
-        patch("services.stock_service._safe_for_update", side_effect=[src_pwc, None]),
-        patch.object(ss.db.session, "add") as add_mock,
+        patch("services.stock_service._safe_for_update", side_effect=[src_pwc, dest_pwc]),
+        patch.object(ss.db.session, "add"),
         patch.object(ss.db.session, "flush"),
         patch("utils.auth_helpers.is_global_owner_user", return_value=False),
-        patch("utils.branching.get_accessible_warehouse_ids", return_value=[]),
+        # Both warehouses must be reachable; an empty access list is a refusal,
+        # not a reason to skip the branch guard.
+        patch("utils.branching.get_accessible_warehouse_ids", return_value=[10, 11]),
     ):
         q_wh.filter_by.return_value.first.side_effect = [from_wh, to_wh]
         ss.StockService.transfer_stock(1, 10, 11, 10, user=MagicMock())
@@ -230,11 +241,9 @@ def test_transfer_creates_dest_pwc_and_resets_src_on_drain():
     # Zero units must carry zero value; the old 0.001 residue overstated
     # inventory and contaminated the next receipt's moving average.
     assert src_pwc.total_value == Decimal("0")
-    added = [c for call in add_mock.call_args_list for c in call.args if isinstance(c, ss.ProductWarehouseCost)]
-    assert added
-    assert added[0].total_quantity == Decimal("10")
-    assert added[0].total_value == Decimal("100")
-    assert added[0].average_cost == Decimal("10.0000")
+    assert dest_pwc.total_quantity == Decimal("10")
+    assert dest_pwc.total_value == Decimal("100")
+    assert dest_pwc.average_cost == Decimal("10.0000")
 
 
 # ─── COGS resolution / calculation ────────────────────────────────────────
@@ -422,13 +431,16 @@ def test_running_balances_real(db_session, sample_tenant, sample_warehouse):
     assert out.get(first.id) is None
 
 
-def test_resolve_gl_concept_static_fallback(monkeypatch):
+def test_unmapped_concept_is_refused(monkeypatch):
     import services.gl_account_resolver as resolver
+    from services.gl_account_resolver import GLMappingError
 
     monkeypatch.setattr(resolver, "is_dynamic_gl_mapping_enabled", lambda: True)
     monkeypatch.setattr(resolver, "resolve_gl_account", lambda **kw: None)
-    out = ss._resolve_gl_concept_account("NONSENSE_CONCEPT", "9999", tenant_id=1)
-    assert out == "9999"
+    # An unmapped concept must refuse the posting, not silently fall back to a
+    # hardcoded account code that is only unique within one tenant's chart.
+    with pytest.raises(GLMappingError, match="No GL account mapping resolved for this stock concept"):
+        ss._resolve_gl_concept_account("NONSENSE_CONCEPT", "9999", tenant_id=1)
 
 
 def test_reconcile_without_tenant_filter(db_session, sample_tenant, sample_warehouse):

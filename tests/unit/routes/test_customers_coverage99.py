@@ -350,7 +350,8 @@ class TestApiSearchAndBalance:
     def test_api_search_empty_query(self, cust_client):
         q = MagicMock()
         q.filter.return_value = q
-        q.order_by.return_value.limit.return_value.all.return_value = []
+        q.count.return_value = 0
+        q.order_by.return_value.offset.return_value.limit.return_value.all.return_value = []
         with (
             patch("routes.customers._scoped_customer_query", return_value=q),
             patch("routes.customers._get_customer_balance", return_value=0),

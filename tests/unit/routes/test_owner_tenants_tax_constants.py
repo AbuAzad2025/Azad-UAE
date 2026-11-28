@@ -16,6 +16,35 @@ def to_client(app_factory, bypass_owner_auth):
     return app.test_client()
 
 
+def _profile_tenant(tid=2):
+    """A tenant mock whose single-writer helpers actually write the fields.
+
+    Tenant profile writes go through ``set_legal_name`` / ``set_logo`` so that
+    derived columns cannot drift; a bare MagicMock would silently ignore them.
+    """
+    from tests.unit.routes.test_owner_tenants_coverage99 import _tenant
+
+    tenant = _tenant(tid)
+
+    def set_legal_name(name_ar=None, name_en=None):
+        if name_ar:
+            tenant.name_ar = name_ar
+        if name_en:
+            tenant.name_en = name_en
+        tenant.name = tenant.name_en or tenant.name_ar or tenant.name
+        return tenant.name
+
+    def set_logo(value):
+        canonical = value or None
+        tenant.logo_url = canonical
+        tenant.logo_path = canonical
+        return canonical
+
+    tenant.set_legal_name.side_effect = set_legal_name
+    tenant.set_logo.side_effect = set_logo
+    return tenant
+
+
 def test_create_locks_rate_to_country(to_client):
     with (
         patch(
@@ -64,7 +93,8 @@ def test_create_locks_rate_to_country(to_client):
         assert kwargs["enable_tax"] is True
         assert kwargs["prices_include_vat"] is True
         assert kwargs["vat_number"] == "123456789"
-        assert kwargs["logo_url"] == "https://x.example/logo.png"
+        # The logo is written by the canonical single-writer after construction.
+        tcls.return_value.set_logo.assert_called_once_with("https://x.example/logo.png")
         assert kwargs["address_en"] == "Example street"
         assert kwargs["city"] == "Dubai" and kwargs["country"] == "AE"
         assert kwargs["website"] == "https://x.example"
@@ -175,9 +205,7 @@ def test_create_rejects_invalid_trn(to_client):
 
 
 def test_edit_relocks_rate_on_country_change(to_client):
-    from tests.unit.routes.test_owner_tenants_coverage99 import _tenant
-
-    tenant = _tenant()
+    tenant = _profile_tenant()
     tenant.vat_country = "AE"
     tenant.default_tax_rate = Decimal("5.00")
     tenant.enable_tax = True
@@ -214,9 +242,7 @@ def test_edit_relocks_rate_on_country_change(to_client):
 
 
 def test_partial_edit_preserves_unsubmitted_tax_and_invoice_fields(to_client):
-    from tests.unit.routes.test_owner_tenants_coverage99 import _tenant
-
-    tenant = _tenant()
+    tenant = _profile_tenant()
     tenant.vat_country = "AE"
     tenant.default_tax_rate = Decimal("7.00")
     tenant.enable_tax = True

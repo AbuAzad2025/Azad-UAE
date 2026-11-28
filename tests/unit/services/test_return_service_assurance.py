@@ -203,6 +203,11 @@ class TestCreateReturn:
     def test_cancelled_sale_rejected(self, app, mocker):
         session = mocker.patch("services.return_service.db.session")
         session.get.return_value = _sale(status="cancelled")
+        # The actor is in the sale's tenant and branch, so the status guard is
+        # the one that refuses the return.
+        mocker.patch("services.return_service.get_active_tenant_id", return_value=1)
+        mocker.patch("services.return_service.is_platform_owner", return_value=False)
+        mocker.patch("services.return_service.branch_scope_id_for", return_value=None)
         from services.return_service import ReturnService
 
         with app.app_context(), pytest.raises(ValueError, match="cancelled"):
@@ -211,6 +216,9 @@ class TestCreateReturn:
     def test_pending_sale_rejected(self, app, mocker):
         session = mocker.patch("services.return_service.db.session")
         session.get.return_value = _sale(status="pending")
+        mocker.patch("services.return_service.get_active_tenant_id", return_value=1)
+        mocker.patch("services.return_service.is_platform_owner", return_value=False)
+        mocker.patch("services.return_service.branch_scope_id_for", return_value=None)
         from services.return_service import ReturnService
 
         with app.app_context(), pytest.raises(ValueError, match="pending"):

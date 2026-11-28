@@ -596,6 +596,9 @@ class TestChatResponse:
         assert "تم" in out
 
     def test_fast_path_enhanced(self, mocker):
+        # The tenant privacy opt-in is asserted by its own tests; here it is
+        # granted so the enhanced-provider path is the one under test.
+        mocker.patch("services.ai_service.AIService._is_ai_external_sharing_enabled", return_value=True)
         mocker.patch(
             "ai_knowledge.agents.intelligent_assistant.intelligent_assistant.process",
             return_value={"response": "x"},
@@ -617,6 +620,7 @@ class TestChatResponse:
 
     def test_groq_success(self, mocker, monkeypatch):
         monkeypatch.setenv("GROQ_API_KEY", "key")
+        mocker.patch("services.ai_service.AIService._is_ai_external_sharing_enabled", return_value=True)
         mocker.patch(
             "ai_knowledge.agents.intelligent_assistant.intelligent_assistant.process",
             return_value={"response": "local"},
@@ -1316,6 +1320,7 @@ class TestCoverageGaps:
 
     def test_chat_openai_provider(self, mocker, monkeypatch):
         monkeypatch.setenv("OPENAI_API_KEY", "key")
+        mocker.patch("services.ai_service.AIService._is_ai_external_sharing_enabled", return_value=True)
         mocker.patch(
             "ai_knowledge.agents.intelligent_assistant.intelligent_assistant.process",
             return_value={"response": "local"},
@@ -1337,6 +1342,7 @@ class TestCoverageGaps:
 
     def test_chat_gemini_provider(self, mocker, monkeypatch):
         monkeypatch.setenv("GEMINI_API_KEY", "key")
+        mocker.patch("services.ai_service.AIService._is_ai_external_sharing_enabled", return_value=True)
         mocker.patch(
             "ai_knowledge.agents.intelligent_assistant.intelligent_assistant.process",
             return_value={"response": "local"},

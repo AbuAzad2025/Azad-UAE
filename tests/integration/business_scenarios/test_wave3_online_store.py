@@ -4,7 +4,7 @@ Everything so far happened on a till inside the building. This wave is about the
 tenant putting the same business online, and about what happens when one of the
 conditions for that is not met.
 
-`StoreService.is_store_publicly_available` is an AND of five separate gates,
+`StoreService.is_store_publicly_available` is an AND of six separate gates,
 each owned by a different part of the system:
 
     1. store.is_enabled            - the tenant switched the store on
@@ -13,10 +13,13 @@ each owned by a different part of the system:
     4. the tenant is active
     5. the store's warehouse is online - a real "online" warehouse, not physical,
        and belonging to the same tenant
+    6. tenant.enable_store         - the tenant still owns the store module;
+       an anonymous storefront has no session to infer this from, so the flag
+       is read from the tenant row on every visit
 
 That shape is why this wave exists. Any one gate failing hides the storefront,
-so a tenant whose catalogue is 404 cannot tell from the symptom which of the five
-is at fault, and a test that only checks the happy path leaves four untested.
+so a tenant whose catalogue is 404 cannot tell from the symptom which of the six
+is at fault, and a test that only checks the happy path leaves five untested.
 Each gate is therefore removed individually and the hiding is asserted, which
 also pins down that the gates are independent rather than accidentally satisfied
 by one flag.
@@ -98,8 +101,17 @@ def tenant_store(db_session, demo_tenant, online_warehouse):
 
 
 @pytest.fixture
-def published_store(db_session, tenant_store, ecommerce_enabled):
-    """The same store, fully open: tenant enabled, platform not locked."""
+def published_store(db_session, demo_tenant, tenant_store, ecommerce_enabled):
+    """The same store, fully open: tenant enabled, platform not locked.
+
+    ``is_store_publicly_available`` now checks a sixth gate: the tenant's own
+    ``enable_store`` entitlement. The service deliberately reads the column
+    directly, because an anonymous storefront has no active-tenant request
+    context to fall back on. Without the flag here the "fully published" store
+    would still be hidden and every negative gate would pass for the wrong
+    reason.
+    """
+    demo_tenant.enable_store = True
     tenant_store.is_enabled = True
     tenant_store.platform_disabled = False
     db_session.flush()
@@ -189,7 +201,7 @@ def store_manager(client, db_session, demo_tenant, demo_branch):
 
 
 class TestS16StoreVisibilityGates:
-    """S-16: each of the five availability gates is load-bearing."""
+    """S-16: each of the six availability gates is load-bearing."""
 
     def test_a_closed_store_is_not_publicly_available(self, db_session, tenant_store):
         """Gate 1 alone: the tenant never switched the store on."""
@@ -265,7 +277,7 @@ class TestS16StoreVisibilityGates:
         db_session.flush()
         assert StoreService.is_store_publicly_available(published_store) is False
 
-    def test_a_fully_published_store_is_available(self, db_session, published_store):
+    def test_a_fully_published_store_is_available(self, db_session, demo_tenant, published_store):
         """The positive control, so the negatives above mean something.
 
         Without this, a service that returned False unconditionally would pass
@@ -275,8 +287,27 @@ class TestS16StoreVisibilityGates:
 
         assert published_store.is_enabled is True
         assert published_store.platform_disabled is False
+        assert demo_tenant.enable_store is True
         assert published_store.warehouse_id is not None
         assert StoreService.is_store_publicly_available(published_store) is True
+
+    def test_store_module_disabled_hides_a_fully_published_store(self, db_session, demo_tenant, published_store):
+        """Gate 6: the tenant's own store entitlement is load-bearing.
+
+        An anonymous visit has no authenticated tenant context, so the service
+        cannot infer the flag from a session - it has to read the tenant row.
+        Turning the module off must hide the storefront even when every other
+        gate is open.
+        """
+        from services.store_service import StoreService
+
+        assert StoreService.is_store_publicly_available(published_store) is True
+
+        demo_tenant.enable_store = False
+        db_session.flush()
+        assert StoreService.is_store_publicly_available(published_store) is False, (
+            "disabling the tenant's store module left the published store public"
+        )
 
 
 class TestS17StorefrontReachesThePublicSurface:

@@ -295,7 +295,12 @@ class TestS04RolePermissionBoundary:
         denied = client.get("/ledger/")
         assert denied.status_code == 403, f"a role without view_ledger reached the ledger ({denied.status_code})"
 
-        client.get("/auth/logout", follow_redirects=True)
+        # /auth/logout is deliberately POST-only now: a GET may not change
+        # authentication state. A GET here only rendered the confirmation page,
+        # so the second /auth/login became a no-op (the guard refuses to switch
+        # users in an open session) and the ledger was still requested as the
+        # cashier - a 403 that looked like a broken permission check.
+        client.post("/auth/logout", follow_redirects=True)
         admin = make("bn-acc", ["view_ledger", "manage_ledger", "manage_accounting"])
         client.post(
             "/auth/login",

@@ -83,7 +83,10 @@ def _user(client, db_session, tenant, branch, *, slug="pay-user", permissions=()
     db_session.add(user)
     db_session.commit()
 
-    client.get("/auth/logout", follow_redirects=True)
+    # GET /auth/logout only renders the confirmation page; it never ends the
+    # session. A scenario that switches actors has to POST, or the second login
+    # is a no-op and the guard under test is never exercised by that actor.
+    client.post("/auth/logout", follow_redirects=True)
     client.post("/auth/login", data={"username": user.username, "password": "Str0ng!Pass99"}, follow_redirects=True)
     return user
 
@@ -129,17 +132,20 @@ def _whatsapp_admin(client, db_session, tenant, branch):
     """A signed-in user ``@admin_required`` accepts.
 
     ``/whatsapp/send-reminder`` and ``/whatsapp/test`` are behind
-    ``admin_required``, which accepts the platform owner or a role whose slug or
-    name is super_admin - never a permission code. A manage_payments holder is
-    refused there, so a scenario about the WhatsApp routes needs this.
+    ``admin_required``. Since the admin-surface split a tenant-scoped
+    super_admin is a company user: the platform predicate demands a *tenantless*
+    account, so this actor is a platform owner (``is_owner=True``, no tenant).
+    The tenant argument is only the company whose customer the reminder reads,
+    and is installed as the request's active tenant after login.
 
     The role is reused rather than created: ``roles.name`` is unique, conftest
     already holds slug ``super_admin`` and the cheque scenarios hold name
     ``SUPER_ADMIN``, so a third role with either key would raise
-    UniqueViolation in the full-suite run. Either existing row satisfies the
-    guard, so the user is attached to whichever one is there.
+    UniqueViolation in the full-suite run. The owner flag, not the role slug,
+    is what makes the guard accept the actor when neither row exists yet.
     """
     from models import Role, User
+    from utils.auth_helpers import is_admin_surface_user
 
     role = db_session.query(Role).filter_by(slug="super_admin").first()
     if role is None:
@@ -154,17 +160,29 @@ def _whatsapp_admin(client, db_session, tenant, branch):
         username=f"pay-wa-admin-{unique}",
         email=f"pay-wa-admin-{unique}@example.com",
         full_name="PAY WhatsApp Admin",
-        tenant_id=tenant.id,
+        tenant_id=None,
         role_id=role.id,
-        branch_id=branch.id if branch else None,
+        branch_id=None,
+        is_owner=True,
         is_active=True,
     )
     user.set_password("Str0ng!Pass99")
     db_session.add(user)
     db_session.commit()
+    assert is_admin_surface_user(user), "the fixture did not produce an admin-surface user"
 
-    client.get("/auth/logout", follow_redirects=True)
+    # GET /auth/logout only renders the confirmation page; it never ends the
+    # session. A scenario that switches actors has to POST, or the second login
+    # is a no-op and the guard under test is never exercised by that actor.
+    client.post("/auth/logout", follow_redirects=True)
     client.post("/auth/login", data={"username": user.username, "password": "Str0ng!Pass99"}, follow_redirects=True)
+    # The account stays tenantless — that is what makes it an admin-surface
+    # user — but the customer rows belong to a company, so the request needs
+    # an active tenant context to reach them.
+    with client.session_transaction() as sess:
+        sess["active_tenant_id"] = tenant.id
+        if branch is not None:
+            sess["active_branch_id"] = branch.id
     return user
 
 
@@ -1562,10 +1580,13 @@ class TestPAY61AuthEndpoints:
 
         The refusal is the login page re-rendered with the danger flash
         ("اسم المستخدم أو كلمة المرور غير صحيحة") and, the part that matters,
-        no session: the next protected request still redirects.
+        no session: the next protected request still redirects. Logging out is
+        a POST — a GET only shows the confirmation page and leaves the session
+        intact, which would make the login answer a redirect instead of the
+        refusal page.
         """
         _payer(client, db_session, sample_tenant, sample_branch)
-        client.get("/auth/logout", follow_redirects=True)
+        client.post("/auth/logout", follow_redirects=True)
         resp = client.post(
             "/auth/login",
             data={"username": "pay-payer", "password": "wrong"},
@@ -1580,10 +1601,20 @@ class TestPAY61AuthEndpoints:
         )
 
     def test_logout_works(self, client, db_session, sample_tenant, sample_branch):
-        """PAY-63. Logout clears session."""
+        """PAY-63. A GET confirms, a POST clears the session."""
         _payer(client, db_session, sample_tenant, sample_branch)
-        resp = client.get("/auth/logout", follow_redirects=True)
+        confirmation = client.get("/auth/logout", follow_redirects=False)
+        assert confirmation.status_code == 302, (
+            f"a GET logout answered {confirmation.status_code}; it must not change state"
+        )
+        # The session is still signed in after the GET.
+        assert client.get("/payments/", follow_redirects=False).status_code in (200, 302)
+        resp = client.post("/auth/logout", follow_redirects=True)
         assert resp.status_code == 200, f"logout answered {resp.status_code}"
+        after = client.get("/payments/", follow_redirects=False)
+        assert after.status_code in (302, 401, 403), (
+            f"a POST logout left a session behind; /payments/ answered {after.status_code}"
+        )
 
     def test_2fa_setup_page_renders(self, client, db_session, sample_tenant, sample_branch):
         """PAY-64. 2FA setup page renders."""

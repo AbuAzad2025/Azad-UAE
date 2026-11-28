@@ -25,8 +25,9 @@
 {# ── Compute statement KPIs ── #}
 {# Use the service's all-movement totals: filtering the displayed rows must not
    change the KPI band or break opening + debits - credits = closing. #}
+{% set _opening_rows = transactions | selectattr('type', 'equalto', 'opening') | list %}
 {% set ns = namespace(
-  opening=(transactions|selectattr('type', 'equalto', 'opening')|first).balance | default(0, true) | float,
+  opening=(_opening_rows[0].balance if _opening_rows else 0) | default(0, true) | float,
   total_debit=all_debit | default(0, true) | float,
   total_credit=all_credit | default(0, true) | float
 ) %}

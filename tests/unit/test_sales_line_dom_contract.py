@@ -49,7 +49,11 @@ def test_customer_change_uses_real_line_index_not_array_position():
     # .each() loop target the wrong #unit_price_<n>).
     assert 'data-line-index="${salesLineIndex}"' in ENHANCED
     assert 'removeClass("product-line")' in ENHANCED
-    assert 'append($(\'<select class="product-select" disabled' in ENHANCED
+    # Removal keeps a nameless, disabled select at the old DOM position so
+    # ai-sales.js's positional .each() loop cannot shift later lines. Assert
+    # the new selectors/attributes rather than the old single-line string.
+    assert 'attr("id", `line_${index}_removed`)' in ENHANCED
+    assert '$(\'<select class="product-select" disabled' in ENHANCED
 
 
 def test_line_controls_have_associated_labels():
@@ -73,7 +77,9 @@ def test_every_exchange_rate_write_is_repriced():
 def test_preview_payload_matches_the_posted_invoice_inputs():
     assert "if (productValue) line.product_id = Number(productValue)" in ENHANCED
     assert "prices_include_vat:" in ENHANCED
-    assert 'const tax_rate = rawTax === ""' in ENHANCED
+    # A blank tax field means "server decides"; the preview sends null so it
+    # matches the posted invoice instead of suppressing VAT locally.
+    assert 'const tax_rate =\n\t\t\trawTax === "" || rawTax === null || rawTax === undefined ? null' in ENHANCED
     assert "signal: _totalsAbort.signal" in ENHANCED
     assert 'id="preview_tax"' in CREATE_TEMPLATE
     assert 'id="prices_include_vat"' in CREATE_TEMPLATE

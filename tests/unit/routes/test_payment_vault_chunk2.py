@@ -6,6 +6,35 @@ from unittest.mock import MagicMock
 
 import pytest
 
+
+def _active_api_key(mocker, key=None):
+    """Resolve credentials at the query-service boundary used by the route."""
+    mocker.patch(
+        "routes.payment_vault.VaultQueryService.find_active_api_key",
+        return_value=key,
+    )
+    return key
+
+
+def _bind_valid_api_key(mocker):
+    """Patch key validation with a credential usable by the route boundary.
+
+    The real validator also binds the key on ``g`` for the idempotency ledger;
+    a bare ``return_value=None`` mock would leave every request with no tenant
+    and get refused before the endpoint's own logic runs.
+    """
+    key = MagicMock(id=7, tenant_id=1, created_by=9, service="payment_vault", scope="write")
+
+    def _accept(*, required_scope="write"):
+        from flask import g
+
+        g.vault_api_key = key
+        return None
+
+    mocker.patch("routes.payment_vault._validate_api_key", side_effect=_accept)
+    return key
+
+
 # _reject_stale_webhook_timestamp
 
 
@@ -117,6 +146,7 @@ class TestIdempotencyKey:
             return_value=(MagicMock(), None),
         )
         mock_key = MagicMock()
+        mock_key.id = 7
         mock_key.tenant_id = 1
         mock_key.created_by = 7
 
@@ -135,7 +165,9 @@ class TestIdempotencyKey:
         assert call_kwargs["tenant_id"] == 1
         assert call_kwargs["user_id"] == 7
         assert call_kwargs["endpoint"] == "vault_api_purchase"
-        assert call_kwargs["key"] == "key-001"
+        # Client keys are namespaced by the presenting credential so two API
+        # keys can reuse the same Idempotency-Key without replaying each other.
+        assert call_kwargs["key"] == "7:key-001"
 
     def test_completed_replay_returns_stored_response(self, app_factory, mocker):
         from routes.payment_vault import _check_idempotency_key, payment_vault_bp
@@ -150,6 +182,9 @@ class TestIdempotencyKey:
             headers={"Idempotency-Key": "key-002"},
             json={"amount": 50},
         ):
+            from flask import g
+
+            g.vault_api_key = MagicMock(id=7, tenant_id=1, created_by=7)
             resp, code = _check_idempotency_key("vault_api_purchase")
 
         assert code == 201
@@ -170,6 +205,9 @@ class TestIdempotencyKey:
             headers={"Idempotency-Key": "key-003"},
             json={"amount": 50},
         ):
+            from flask import g
+
+            g.vault_api_key = MagicMock(id=7, tenant_id=1, created_by=7)
             resp, code = _check_idempotency_key("vault_api_purchase")
 
         assert code == 409
@@ -188,6 +226,9 @@ class TestIdempotencyKey:
             headers={"Idempotency-Key": "key-004"},
             json={"amount": 50},
         ):
+            from flask import g
+
+            g.vault_api_key = MagicMock(id=7, tenant_id=1, created_by=7)
             resp, code = _check_idempotency_key("vault_api_purchase")
 
         assert code == 422
@@ -228,9 +269,7 @@ class TestApiKeyValidation:
 
         app = app_factory(payment_vault_bp)
 
-        mock_query = MagicMock()
-        mock_query.filter_by.return_value.first.return_value = None
-        mocker.patch("models.api_key.APIKey.query", mock_query)
+        _active_api_key(mocker, None)
 
         with app.test_request_context(
             headers={"X-API-Key": "bad-key"},
@@ -239,6 +278,30 @@ class TestApiKeyValidation:
         assert code == 403
         assert "Invalid" in resp.get_json()["message"]
 
+    def test_key_from_another_service_is_rejected(self, app_factory, mock_db, mocker):
+        from routes.payment_vault import _validate_api_key, payment_vault_bp
+
+        app = app_factory(payment_vault_bp)
+        mock_key = MagicMock(scope="write", service="billing", tenant_id=1, last_used=None, usage_count=0)
+        _active_api_key(mocker, mock_key)
+
+        with app.test_request_context(headers={"X-API-Key": "billing-key"}):
+            resp, code = _validate_api_key(required_scope="write")
+        assert code == 403
+        assert "not valid" in resp.get_json()["message"].lower()
+
+    def test_tenantless_key_is_rejected(self, app_factory, mock_db, mocker):
+        from routes.payment_vault import _validate_api_key, payment_vault_bp
+
+        app = app_factory(payment_vault_bp)
+        mock_key = MagicMock(scope="write", service="payment_vault", tenant_id=None)
+        _active_api_key(mocker, mock_key)
+
+        with app.test_request_context(headers={"X-API-Key": "platform-key"}):
+            resp, code = _validate_api_key(required_scope="write")
+        assert code == 403
+        assert "tenant" in resp.get_json()["message"].lower()
+
     def test_read_only_key_blocked_on_write(self, app_factory, mock_db, mocker):
         from routes.payment_vault import _validate_api_key, payment_vault_bp
 
@@ -246,12 +309,12 @@ class TestApiKeyValidation:
         mock_key = MagicMock()
         mock_key.scope = "read"
         mock_key.key = "read-key"
+        mock_key.service = "payment_vault"
+        mock_key.tenant_id = 1
         mock_key.last_used = None
         mock_key.usage_count = 0
 
-        mock_query = MagicMock()
-        mock_query.filter_by.return_value.first.return_value = mock_key
-        mocker.patch("models.api_key.APIKey.query", mock_query)
+        _active_api_key(mocker, mock_key)
 
         with app.test_request_context(
             headers={"X-API-Key": "read-key"},
@@ -267,12 +330,12 @@ class TestApiKeyValidation:
         mock_key = MagicMock()
         mock_key.scope = "write"
         mock_key.key = "write-key"
+        mock_key.service = "payment_vault"
+        mock_key.tenant_id = 1
         mock_key.last_used = None
         mock_key.usage_count = 0
 
-        mock_query = MagicMock()
-        mock_query.filter_by.return_value.first.return_value = mock_key
-        mocker.patch("models.api_key.APIKey.query", mock_query)
+        _active_api_key(mocker, mock_key)
 
         with app.test_request_context(
             headers={"X-API-Key": "write-key"},
@@ -371,7 +434,7 @@ class TestPurchaseEndpointIdempotency:
     @pytest.fixture(autouse=True)
     def _patch_deps(self, mocker, mock_db):
         mocker.patch("routes.payment_vault._validate_public_api_origin", return_value=None)
-        mocker.patch("routes.payment_vault._validate_api_key", return_value=None)
+        _bind_valid_api_key(mocker)
         mocker.patch("routes.payment_vault._check_idempotency_key", return_value=None)
         _mock_pkg_cls = mocker.patch("routes.payment_vault.Package")
         self.mock_pkg = MagicMock()
@@ -451,7 +514,7 @@ class TestDonationEndpointSecurity:
     @pytest.fixture(autouse=True)
     def _patch_deps(self, mocker, mock_db):
         mocker.patch("routes.payment_vault._validate_public_api_origin", return_value=None)
-        mocker.patch("routes.payment_vault._validate_api_key", return_value=None)
+        _bind_valid_api_key(mocker)
         mocker.patch("routes.payment_vault._check_idempotency_key", return_value=None)
         mocker.patch("routes.payment_vault.LoggingCore.log_audit")
 

@@ -330,11 +330,15 @@ def _balanced_lines(amount):
     ]
 
 
-def _post_entry(entry_id, *, user_id=1):
+def _post_entry(entry_id, *, tenant_id, user_id=1):
     from services.advanced_journal_manager import AdvancedJournalEntryManager
 
-    AdvancedJournalEntryManager.validate_entry(entry_id=entry_id, validated_by=user_id, commit=False)
-    AdvancedJournalEntryManager.post_entry(entry_id=entry_id, posted_by=user_id, commit=False)
+    # The journal manager now refuses a lookup by global primary key alone;
+    # every write must carry the tenant it belongs to.
+    AdvancedJournalEntryManager.validate_entry(
+        entry_id=entry_id, validated_by=user_id, commit=False, tenant_id=tenant_id
+    )
+    AdvancedJournalEntryManager.post_entry(entry_id=entry_id, posted_by=user_id, commit=False, tenant_id=tenant_id)
     db.session.flush()
 
 
@@ -350,7 +354,7 @@ class TestGLStatement:
         posted_old = GLService.create_journal_entry(
             datetime(2026, 4, 10, tzinfo=UTC), "posted old", _balanced_lines(200), tenant_id=tid
         )
-        _post_entry(posted_old.id)
+        _post_entry(posted_old.id, tenant_id=tid)
         # مسودة قبل الفترة — يجب ألا تدخل الرصيد الافتتاحي
         GLService.create_journal_entry(
             datetime(2026, 4, 15, tzinfo=UTC), "draft old", _balanced_lines(999), tenant_id=tid
@@ -358,7 +362,7 @@ class TestGLStatement:
         posted_new = GLService.create_journal_entry(
             datetime(2026, 5, 5, tzinfo=UTC), "posted new", _balanced_lines(150), tenant_id=tid
         )
-        _post_entry(posted_new.id)
+        _post_entry(posted_new.id, tenant_id=tid)
         db_session.commit()
 
         stmt = GLService.get_account_statement(
@@ -378,7 +382,7 @@ class TestGLStatement:
         entry = GLService.create_journal_entry(
             datetime(2026, 6, 10, tzinfo=UTC), "no doubling", _balanced_lines(500), tenant_id=tid
         )
-        _post_entry(entry.id)
+        _post_entry(entry.id, tenant_id=tid)
         db_session.commit()
 
         stmt = GLService.get_account_statement(cash.id, tenant_id=tid)
@@ -397,7 +401,7 @@ class TestGLStatement:
         ids = []
         for amt in (100, 50, 25):
             e = GLService.create_journal_entry(same_day, f"e{amt}", _balanced_lines(amt), tenant_id=tid)
-            _post_entry(e.id)
+            _post_entry(e.id, tenant_id=tid)
             ids.append(e.id)
         db_session.commit()
 

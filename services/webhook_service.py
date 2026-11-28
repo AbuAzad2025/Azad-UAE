@@ -280,10 +280,12 @@ class WebhookService:
             logger.warning("Stripe webhook secret not configured")
             return False
 
-        import stripe
-
         for secret in secrets:
             try:
+                # The SDK is optional — import inside the guarded block so a
+                # missing dependency fails closed instead of raising a 500.
+                import stripe
+
                 stripe.Webhook.construct_event(payload, signature, secret)
                 return True
             except Exception as e:

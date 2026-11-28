@@ -128,7 +128,9 @@ def _user(db_session, tenant, *, slug="set-user", permissions=(), branch=None, r
 
 
 def _login(client, user):
-    client.get("/auth/logout", follow_redirects=True)
+    # A GET only renders the logout confirmation page; it leaves the session
+    # signed in. Switching actors in a scenario therefore needs a POST.
+    client.post("/auth/logout", follow_redirects=True)
     return client.post(
         "/auth/login",
         data={"username": user.username, "password": "Str0ng!Pass99"},

@@ -434,7 +434,7 @@ class TestTraceAndErrorSecondPass:
         ctx = MagicMock()
         ctx.__enter__.return_value = conn
         mocker.patch("extensions.db.engine.connect", return_value=ctx)
-        assert LoggingCore._bump_duplicate(5, "updated", "trace") == 26
+        assert LoggingCore._bump_duplicate(5, {"message": "updated"}) == 26
 
 
 class TestErrorQueriesSecondPass:

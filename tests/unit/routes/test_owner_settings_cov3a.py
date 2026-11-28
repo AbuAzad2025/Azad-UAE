@@ -120,7 +120,7 @@ class TestCompanyInfoCov3a:
 class TestSystemConfigCov3a:
     """Range 329-330 (default_currency setter raises, caught internally)."""
 
-    def test_cov3_currency_setter_error_swallowed(self, app_factory, bypass_owner_auth):
+    def test_cov3_currency_setter_error_renders_form(self, app_factory, bypass_owner_auth):
         app = app_factory(owner_bp)
 
         class ExplodingSettings:
@@ -140,7 +140,8 @@ class TestSystemConfigCov3a:
             patch("routes.owner.settings.Tenant", tenant_cls),
         ):
             resp = app.test_client().post("/owner/system-config", data={"default_currency": "AED"})
-        assert resp.status_code == 302
+        # A refused save re-renders the form instead of redirecting as "saved".
+        assert resp.status_code == 200
 
 
 class TestStorePaymentEditCov3a:

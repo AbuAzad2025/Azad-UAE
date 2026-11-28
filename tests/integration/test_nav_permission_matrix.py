@@ -56,6 +56,22 @@ _GLOBAL_ONLY_ENDPOINTS = frozenset(
     }
 )
 
+# Read-only maintenance pages are wrapped by ``_maintenance_view_required`` in
+# routes/maintenance.py: the decorator publishes ``view_maintenance`` for
+# introspection but actually accepts either that code or ``manage_maintenance``
+# (the seeded fallback for owner/manager roles). The sidebar deliberately uses
+# the fallback, so it is a valid alternative rather than an over-wide gate.
+_MAINTENANCE_VIEW_ENDPOINTS = frozenset(
+    {
+        "maintenance.index",
+        "maintenance.parts_report",
+        "maintenance.report",
+        "maintenance.warranty_audit",
+        "maintenance.warranty_report",
+    }
+)
+_PERMISSION_ALTERNATIVES = {endpoint: frozenset({"manage_maintenance"}) for endpoint in _MAINTENANCE_VIEW_ENDPOINTS}
+
 
 def _source(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -198,14 +214,15 @@ def test_nav_visibility_matches_route_guard(endpoint: str, guard: str) -> None:
         return  # login-only route: any authenticated user may see it
 
     mentioned = set(_PERM_RE.findall(guard))
-    assert required in mentioned, (
-        f"{endpoint}: route requires '{required}' but the nav condition does not mention it — "
-        f"roles with that permission would lose the entry ({guard.strip()})"
+    accepted = {required, *_PERMISSION_ALTERNATIVES.get(endpoint, ())}
+    assert mentioned & accepted, (
+        f"{endpoint}: route requires one of {sorted(accepted)} but the nav condition mentions "
+        f"none of them — roles with that permission would lose the entry ({guard.strip()})"
     )
-    extra = mentioned - {required}
+    extra = mentioned - accepted
     assert not extra, (
         f"{endpoint}: nav condition also accepts {sorted(extra)}; the route enforces only "
-        f"'{required}' so those users would see the link and get 403/404"
+        f"{sorted(accepted)} so those users would see the link and get 403/404"
     )
 
 

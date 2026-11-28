@@ -213,8 +213,14 @@ class TestPublicAvailability:
         mocker.patch.object(StoreService, "stores_globally_enabled", return_value=True)
         assert StoreService.is_store_publicly_available(tenant_store) is False
 
-    def test_available_when_all_ok(self, mocker, tenant_store, online_warehouse):
+    def test_available_when_all_ok(self, mocker, tenant_store, sample_tenant, online_warehouse):
         mocker.patch.object(StoreService, "stores_globally_enabled", return_value=True)
+        # The storefront is an entitlement and the warehouse must be an active
+        # online warehouse of the same tenant.
+        sample_tenant.enable_store = True
+        online_warehouse.is_active = True
+        # ``is_online`` is derived from warehouse_type (set by the fixture).
+        assert online_warehouse.is_online is True
         assert StoreService.is_store_publicly_available(tenant_store) is True
 
 

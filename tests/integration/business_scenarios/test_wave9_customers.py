@@ -710,7 +710,9 @@ class TestCUS32PartnerSurface:
         ``/partners/distributions/<id>/approve`` is POST-only, which is why it
         sits in its own list: a GET answers 405 before any guard runs, so leaving
         it with the GET paths would have asserted a refusal the route never
-        performs.
+        performs. The deciding permission is ``manage_approvals``, not
+        ``manage_users``: a reports-only user must be refused either way, and
+        CUS-42 exercises the positive side with the new code.
         """
         user = _user(db_session, sample_tenant, slug="cus-reporter", permissions=["view_reports"], branch=sample_branch)
         _login(client, user)
@@ -803,11 +805,15 @@ class TestCUS32PartnerSurface:
 
     def test_approving_a_missing_distribution_is_refused(self, client, db_session, sample_tenant, sample_branch):
         """CUS-42. POST-driven."""
+        # Approval is not a manage_users action any more: the route is behind
+        # manage_approvals, the same code that guards every other money-moving
+        # approval. A missing id must still be handled by the route once that
+        # permission is granted, rather than being masked by a 403 at the door.
         user = _user(
             db_session,
             sample_tenant,
-            slug="cus-partneradmin",
-            permissions=["view_reports", "manage_users"],
+            slug="cus-approvaladmin",
+            permissions=["view_reports", "manage_approvals"],
             branch=sample_branch,
         )
         _login(client, user)

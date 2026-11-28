@@ -16,7 +16,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-import os
 import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -259,7 +258,10 @@ class TestLoggingCoreErrorGaps:
             yield
 
         mocker.patch("services.logging_core.atomic_transaction", broken_transaction)
-        assert LoggingCore.clear_all_error_logs() == 0
+        # A failed purge must surface: silently reporting zero deleted rows
+        # would tell the owner the audit history was cleared when it was not.
+        with pytest.raises(RuntimeError, match="db down"):
+            LoggingCore.clear_all_error_logs()
 
     def test_audit_logs_without_tenant_scope(self, app, mocker):
         _q_and_model(mocker)
@@ -304,10 +306,13 @@ class TestLoggingCoreEventAndMetricsGaps:
         warn.assert_not_called()
 
     def test_performance_metrics_missing_and_non_slow_lines(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
+        # The log directory is pinned at import time to the repository root;
+        # changing the working directory alone would read the real log file.
+        logs_dir = tmp_path / "logs"
+        logs_dir.mkdir()
+        monkeypatch.setattr("services.logging_core._LOGS_DIR", str(logs_dir))
         assert LoggingCore.get_performance_metrics() == {"slow_queries_count": 0, "slow_queries": []}
-        os.makedirs("logs", exist_ok=True)
-        with open("logs/performance.log", "w", encoding="utf-8") as handle:
+        with open(logs_dir / "performance.log", "w", encoding="utf-8") as handle:
             handle.write("plain line\nSLOW QUERY x\n")
         data = LoggingCore.get_performance_metrics()
         assert data["slow_queries_count"] == 1

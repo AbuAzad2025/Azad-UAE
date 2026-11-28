@@ -17,9 +17,10 @@ A role granted ``hr.manage`` therefore cannot open the leave ledger, and
 HR-05 says so explicitly instead of leaving it as a surprise.
 
 The leave balance ledger is the one place where arithmetic can quietly go
-wrong, because ``accrue_leave`` adds to ``taken_days`` and the remaining days
-are a derived column: the entitlement comes from the leave type, the carried
-days come from the previous year, and the remainder is the difference. HR-30
+wrong. An accrual is an entitlement *credit*: it adds to ``entitled_days``,
+never to ``taken_days``, and the remaining days are a derived column — the
+entitlement plus carried days minus taken and pending days. The route reads
+``entitled_days`` from the form (``days`` is only a legacy fallback). HR-30
 to HR-33 pin that arithmetic, including the cap on what may be carried over.
 
 Every scenario here is either about a permission boundary or about a state
@@ -50,11 +51,23 @@ HR_LEAVE_LEDGER_PATHS = [
 HR_VIEW_POST_PATHS = [
     "/hr/attendance/clock-in",
     "/hr/attendance/clock-out",
+    # Logging one's own overtime is self-service: the create route is behind
+    # hr.view, while the approve/reject routes are behind hr.manage.
+    "/hr/overtime/create",
 ]
 HR_MANAGE_POST_PATHS = [
     "/hr/departments/create",
     "/hr/contracts/create",
-    "/hr/overtime/create",
+]
+#: The correction/edit/toggle/create routes added after the first HR wave.
+#: They change people data, so hr.view must not reach any of them.
+HR_MANAGE_EXTRA_POST_PATHS = [
+    "/hr/attendance/98765432/correct",
+    "/hr/contracts/98765432/transition",
+    "/hr/departments/98765432/edit",
+    "/hr/departments/98765432/toggle",
+    "/hr/leave-types/98765432/toggle",
+    "/hr/leave-types/create",
 ]
 HR_LEAVE_LEDGER_POST_PATHS = [
     "/hr/leave-ledger/accrue",
@@ -102,8 +115,9 @@ def _login(client, user):
     # /auth/login refuses to switch users while a session is open - it treats
     # the caller as already signed in. A scenario that needs two actors signs
     # the first one out, otherwise the second login is a no-op and the guard
-    # under test is never exercised by the actor it was written for.
-    client.get("/auth/logout", follow_redirects=True)
+    # under test is never exercised by the actor it was written for. A GET only
+    # renders the confirmation page, so the sign-out has to be a POST.
+    client.post("/auth/logout", follow_redirects=True)
     return client.post(
         "/auth/login",
         data={"username": user.username, "password": "Str0ng!Pass99"},
@@ -279,9 +293,13 @@ class TestHR01ThePermissionBoundary:
         )
         assert client.post(f"/hr/leaves/{leave.id}/approve").status_code == 403
         assert client.post(f"/hr/leaves/{leave.id}/refuse").status_code == 403
-        assert client.post("/hr/departments/create", data={"name": "Nope"}).status_code == 403
-        assert client.post("/hr/contracts/create", data={}).status_code == 403
-        assert client.post("/hr/overtime/create", data={}).status_code == 403
+        for path in HR_MANAGE_POST_PATHS:
+            resp = client.post(path, data={"name": "Nope"})
+            assert resp.status_code == 403, f"{path} answered {resp.status_code} for a reader"
+        # Logging one's own overtime is self-service, but deciding on it is not.
+        assert client.post("/hr/overtime/create", data={}).status_code in (200, 302)
+        assert client.post("/hr/overtime/98765432/approve").status_code == 403
+        assert client.post("/hr/overtime/98765432/reject").status_code == 403
 
     def test_the_post_routes_are_gated_too(self, client, db_session, demo_tenant, demo_branch):
         """HR-07. A 405 cannot stand in for a guard: these are POSTs with a body."""
@@ -290,9 +308,14 @@ class TestHR01ThePermissionBoundary:
             resp = client.post(path, data={})
             assert resp.status_code in (302, 400, 403, 404, 500), f"{path} answered {resp.status_code}"
         # The write verbs are refused for a reader, whatever the body says.
+        for path in HR_MANAGE_POST_PATHS:
+            assert client.post(path, data={}).status_code == 403, f"{path} answered for a reader"
         assert client.post("/hr/attendance/clock-in", data={}).status_code in (302, 403)
         assert client.post("/hr/leave-ledger/accrue", data={}).status_code == 403
         assert client.post("/hr/leave-ledger/carry-forward", data={}).status_code == 403
+        for path in HR_MANAGE_EXTRA_POST_PATHS:
+            resp = client.post(path, data={})
+            assert resp.status_code == 403, f"{path} answered {resp.status_code} for a reader"
 
     def test_view_reports_does_not_grant_the_people_surface(self, client, db_session, demo_tenant, demo_branch):
         """HR-08. A reporting role is not an HR role."""
@@ -732,7 +755,7 @@ class TestHR32TheLeaveLedger:
             data={
                 "user_id": str(subject.id),
                 "leave_type_id": str(leave_type.id),
-                "days": "0",
+                "entitled_days": "0",
                 "year": "2026",
             },
         )
@@ -749,8 +772,8 @@ class TestHR32TheLeaveLedger:
         assert Decimal(str(balance.entitled_days)) == Decimal("30")
         assert Decimal(str(balance.remaining_days)) == Decimal("30")
 
-    def test_accruing_days_takes_them_off_the_remainder(self, client, db_session, demo_tenant, demo_branch):
-        """HR-33. The remainder is derived, so it has to follow the accrual."""
+    def test_accruing_days_credits_the_entitlement(self, client, db_session, demo_tenant, demo_branch):
+        """HR-33. An accrual is a credit, not a consumption of taken days."""
         subject = _user(db_session, demo_tenant, slug="hr-subject", branch=demo_branch)
         leave_type = _leave_type(db_session, demo_tenant, days_per_year=30)
 
@@ -760,7 +783,7 @@ class TestHR32TheLeaveLedger:
             data={
                 "user_id": str(subject.id),
                 "leave_type_id": str(leave_type.id),
-                "days": "5",
+                "entitled_days": "5",
                 "year": "2026",
             },
         )
@@ -774,8 +797,11 @@ class TestHR32TheLeaveLedger:
             .first()
         )
         assert balance is not None
-        assert Decimal(str(balance.taken_days)) == Decimal("5")
-        assert Decimal(str(balance.remaining_days)) == Decimal("25")
+        # The leave type opens at 30; the accrual adds five to the entitlement.
+        # Consumed days are recorded by the leave approval path, not here.
+        assert Decimal(str(balance.entitled_days)) == Decimal("35")
+        assert Decimal(str(balance.taken_days)) == Decimal("0")
+        assert Decimal(str(balance.remaining_days)) == Decimal("35")
 
     def test_a_carry_forward_is_capped_by_the_leave_type(self, client, db_session, demo_tenant, demo_branch):
         """HR-34. Carrying everything forward is not what the policy says."""
@@ -965,13 +991,19 @@ class TestHR38TheRest:
             "/hr/attendance",
             "/hr/attendance/clock-in",
             "/hr/attendance/clock-out",
+            "/hr/attendance/<int:attendance_id>/correct",
             "/hr/leaves",
             "/hr/leaves/request",
             "/hr/leaves/<int:leave_id>/approve",
             "/hr/leaves/<int:leave_id>/refuse",
             "/hr/departments",
             "/hr/departments/create",
+            "/hr/departments/<int:department_id>/edit",
+            "/hr/departments/<int:department_id>/toggle",
             "/hr/contracts/create",
+            "/hr/contracts/<int:contract_id>/transition",
+            "/hr/leave-types/create",
+            "/hr/leave-types/<int:leave_type_id>/toggle",
             "/hr/leave-ledger",
             "/hr/leave-ledger/accrue",
             "/hr/leave-ledger/carry-forward",

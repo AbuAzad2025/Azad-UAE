@@ -219,9 +219,9 @@ class TestConvertCov3:
 
 
 class TestDataCleanupCov3:
-    """Arc 591->596 — unknown cleanup_type skips both branches."""
+    """Unknown cleanup_type is refused before the typed confirmation is read."""
 
-    def test_cov3_unknown_cleanup_type_redirects(self, app_factory, bypass_owner_auth):
+    def test_cov3_unknown_cleanup_type_renders_form(self, app_factory, bypass_owner_auth):
         app = app_factory(owner_bp)
         with (
             _db_patches(),
@@ -234,4 +234,4 @@ class TestDataCleanupCov3:
                 "/owner/data-cleanup",
                 data={"days": "30", "cleanup_type": "something-else"},
             )
-        assert resp.status_code == 302
+        assert resp.status_code == 200

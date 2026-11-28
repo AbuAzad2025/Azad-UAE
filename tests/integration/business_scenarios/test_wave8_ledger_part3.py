@@ -22,8 +22,9 @@ tenant with a tax decision will see.
 
 from __future__ import annotations
 
+import calendar
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 
@@ -53,7 +54,9 @@ def _user(client, db_session, tenant, branch, *, slug, permissions):
     db_session.add(user)
     db_session.commit()
 
-    client.get("/auth/logout", follow_redirects=True)
+    # /auth/logout is POST-only now: a GET only renders the confirmation page,
+    # which would leave the previous actor signed in for the rest of the test.
+    client.post("/auth/logout", follow_redirects=True)
     client.post("/auth/login", data={"username": user.username, "password": "Str0ng!Pass99"}, follow_redirects=True)
     return user
 
@@ -355,17 +358,21 @@ class TestLED122TheFxRevaluationRouteRevaluesAnOpenInvoiceOnce:
         db_session.flush()
         db_session.commit()
 
-        for offset in (0, 1):
-            db_session.add(
-                ExchangeRateRecord(
-                    tenant_id=sample_tenant.id,
-                    from_currency="USD",
-                    to_currency="AED",
-                    rate=Decimal("3.8"),
-                    source="manual",
-                    effective_date=date.today() + timedelta(days=offset),
-                )
+        # The revaluation reads a stored rate dated to the last day of the
+        # period, not today's rate. Planting today's date lets the resolver fall
+        # through to the online/static hierarchy and measure a different move.
+        now = datetime.now(UTC)
+        period_end = date(now.year, now.month, calendar.monthrange(now.year, now.month)[1])
+        db_session.add(
+            ExchangeRateRecord(
+                tenant_id=sample_tenant.id,
+                from_currency="USD",
+                to_currency="AED",
+                rate=Decimal("3.8"),
+                source="manual",
+                effective_date=period_end,
             )
+        )
         db_session.commit()
 
         resp = client.post("/ledger/fx-revaluation")

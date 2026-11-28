@@ -8,7 +8,8 @@ from services.notification_service import NotificationService, SecurityService
 
 
 @pytest.fixture(autouse=True)
-def _clean_state():
+def _clean_state(mocker):
+    mocker.patch.object(NotificationService, "_channels", return_value=("audit", "memory"))
     NotificationService._notifications.clear()
     SecurityService._blacklist.clear()
     SecurityService._failed_attempts.clear()

@@ -16,6 +16,7 @@ def test_create_user_with_tenant_and_role(db_session, sample_tenant, sample_role
     u = UserService.create_user(
         "cov5-user",
         "Cov Five",
+        "Str0ngTestPass!",
         email="cov5@example.com",
         tenant_id=sample_tenant.id,
         role_id=sample_role.id,

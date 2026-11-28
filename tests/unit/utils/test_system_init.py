@@ -402,6 +402,9 @@ class TestOwnerUserBootstrap:
             flask_app.app_context(),
             patch.object(system_init_module.User, "query", user_query),
             patch("utils.system_init.db.session"),
+            # Boot never silently promotes a pre-existing account: an operator
+            # has to opt in explicitly when a legacy username is reused.
+            patch.dict("os.environ", {"ALLOW_PROMOTE_EXISTING_OWNER": "1"}),
         ):
             user, created = system_init_module._ensure_owner_user(role)
         assert created is False
@@ -409,7 +412,7 @@ class TestOwnerUserBootstrap:
 
     def test_updates_owner_email_when_available(self, flask_app):
         role = MagicMock()
-        owner = MagicMock(username="owner", is_owner=True, role=role, email="old@system.local", id=1)
+        owner = MagicMock(username="owner", is_owner=True, tenant_id=None, role=role, email="old@system.local", id=1)
         user_query = MagicMock()
         user_query.filter_by.return_value.first.return_value = owner
         user_query.filter.return_value.first.return_value = None
@@ -424,7 +427,7 @@ class TestOwnerUserBootstrap:
 
     def test_skips_conflicting_owner_email(self, flask_app):
         role = MagicMock()
-        owner = MagicMock(username="owner", is_owner=True, role=role, email="old@system.local", id=1)
+        owner = MagicMock(username="owner", is_owner=True, tenant_id=None, role=role, email="old@system.local", id=1)
         conflict = MagicMock(username="other", id=2)
         user_query = MagicMock()
         user_query.filter_by.return_value.first.return_value = owner
@@ -443,6 +446,7 @@ class TestOwnerUserBootstrap:
         owner = MagicMock(
             username="owner",
             is_owner=True,
+            tenant_id=None,
             role=other_role,
             email="owner@system.local",
             id=1,

@@ -315,6 +315,8 @@ class TestContextProcessor:
             ),
             patch("app.context.current_user", user),
             patch("app.context.LoggingCore.log_error") as log_err,
+            patch("utils.branching.get_active_branch", return_value=None),
+            patch("utils.branching.get_active_branch_mode", return_value="single"),
         ):
             sys = MagicMock()
             sys.get_custom_setting.return_value = ""
@@ -363,6 +365,8 @@ class TestContextProcessor:
                 "app.context.LoggingCore.log_error",
                 side_effect=RuntimeError("log fail"),
             ),
+            patch("utils.branching.get_active_branch", return_value=None),
+            patch("utils.branching.get_active_branch_mode", return_value="single"),
         ):
             sys = MagicMock()
             sys.get_custom_setting.return_value = ""

@@ -159,9 +159,11 @@ class TestBranchAndTenantHelpers:
         assert mock_q.filter.call_args.args[0].left.name == "tenant_id"
 
     def test_create_user_minimal(self):
-        user = UserService.create_user("cov4_min_user", "Min User")
+        # The service never invents a credential; the caller supplies it.
+        user = UserService.create_user("cov4_min_user", "Min User", "Str0ngTestPass!")
         assert user.username == "cov4_min_user"
         assert user.tenant_id is None
+        assert user.check_password("Str0ngTestPass!")
 
     def test_tenant_branches_without_tid(self, mocker):
         from models import Branch

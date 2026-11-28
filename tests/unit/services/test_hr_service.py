@@ -140,8 +140,8 @@ class TestLeaveWorkflow:
         leave = HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-07-01",
-                "date_to": "2026-07-05",
+                "date_from": "2027-07-01",
+                "date_to": "2027-07-05",
                 "reason": "vacation",
             },
             hr_user,
@@ -152,7 +152,7 @@ class TestLeaveWorkflow:
     def test_request_leave_missing_type(self, hr_user, mocker):
         mocker.patch("services.hr_service.get_active_tenant_id", return_value=1)
         with pytest.raises(ValueError, match="نوع الإجازة"):
-            HRService.request_leave({"date_from": "2026-07-01", "date_to": "2026-07-05"}, hr_user)
+            HRService.request_leave({"date_from": "2027-07-01", "date_to": "2027-07-05"}, hr_user)
 
     def test_request_leave_invalid_dates(self, hr_user, leave_type, mocker):
         mocker.patch("services.hr_service.get_active_tenant_id", return_value=1)
@@ -160,8 +160,8 @@ class TestLeaveWorkflow:
             HRService.request_leave(
                 {
                     "leave_type_id": leave_type.id,
-                    "date_from": "2026-07-10",
-                    "date_to": "2026-07-01",
+                    "date_from": "2027-07-10",
+                    "date_to": "2027-07-01",
                 },
                 hr_user,
             )
@@ -188,8 +188,8 @@ class TestLeaveWorkflow:
             HRService.request_leave(
                 {
                     "leave_type_id": other_lt.id,
-                    "date_from": "2026-07-01",
-                    "date_to": "2026-07-02",
+                    "date_from": "2027-07-01",
+                    "date_to": "2027-07-02",
                 },
                 hr_user,
             )
@@ -199,8 +199,8 @@ class TestLeaveWorkflow:
         leave = HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-08-01",
-                "date_to": "2026-08-02",
+                "date_from": "2027-08-01",
+                "date_to": "2027-08-02",
             },
             hr_user,
         )
@@ -214,8 +214,8 @@ class TestLeaveWorkflow:
         leave = HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-08-10",
-                "date_to": "2026-08-11",
+                "date_from": "2027-08-10",
+                "date_to": "2027-08-11",
             },
             hr_user,
         )
@@ -228,8 +228,8 @@ class TestLeaveWorkflow:
         leave = HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-09-01",
-                "date_to": "2026-09-02",
+                "date_from": "2027-09-01",
+                "date_to": "2027-09-02",
             },
             hr_user,
         )
@@ -242,8 +242,8 @@ class TestLeaveWorkflow:
         HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-10-01",
-                "date_to": "2026-10-02",
+                "date_from": "2027-10-01",
+                "date_to": "2027-10-02",
             },
             hr_user,
         )
@@ -395,8 +395,8 @@ class TestHrEdgeCases:
             HRService.request_leave(
                 {
                     "leave_type_id": 1,
-                    "date_from": "2026-07-01",
-                    "date_to": "2026-07-02",
+                    "date_from": "2027-07-01",
+                    "date_to": "2027-07-02",
                 },
                 hr_user,
             )
@@ -414,8 +414,8 @@ class TestHrEdgeCases:
         leave = HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-11-01",
-                "date_to": "2026-11-02",
+                "date_from": "2027-11-01",
+                "date_to": "2027-11-02",
             },
             hr_user,
         )
@@ -510,8 +510,8 @@ class TestHrServiceCommitRollbackPaths:
             HRService.request_leave(
                 {
                     "leave_type_id": leave_type.id,
-                    "date_from": "2026-07-01",
-                    "date_to": "2026-07-02",
+                    "date_from": "2027-07-01",
+                    "date_to": "2027-07-02",
                 },
                 hr_user,
             )
@@ -521,8 +521,8 @@ class TestHrServiceCommitRollbackPaths:
         leave = HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-08-01",
-                "date_to": "2026-08-02",
+                "date_from": "2027-08-01",
+                "date_to": "2027-08-02",
             },
             hr_user,
         )
@@ -535,8 +535,8 @@ class TestHrServiceCommitRollbackPaths:
         leave = HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-09-01",
-                "date_to": "2026-09-02",
+                "date_from": "2027-09-01",
+                "date_to": "2027-09-02",
             },
             hr_user,
         )

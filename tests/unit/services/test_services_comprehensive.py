@@ -278,7 +278,10 @@ class TestRoleService:
             patch("services.role_service.joinedload"),
         ):
             r = MagicMock(id=1, name="Admin")
-            mock_role.query.filter_by.return_value.options.return_value.order_by.return_value.all.return_value = [r]
+            # Roles are fetched with a joinedload and then feature-filtered;
+            # an empty permission list keeps the role visible on this tenant.
+            r.permissions = []
+            mock_role.query.options.return_value.order_by.return_value.all.return_value = [r]
             p = MagicMock(category="sales", name="manage_sales")
             mock_perm.query.order_by.return_value.all.return_value = [p]
             mock_user.query.filter_by.return_value.filter_by.return_value.count.return_value = 3

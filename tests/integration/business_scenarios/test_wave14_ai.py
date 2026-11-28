@@ -185,8 +185,9 @@ def _user(db_session, tenant, *, slug="ai-user", permissions=(), branch=None):
 
 def _login(client, user):
     # /auth/login refuses to switch users while a session is open, so a scenario
-    # that needs two actors signs the first one out first.
-    client.get("/auth/logout", follow_redirects=True)
+    # that needs two actors signs the first one out first. A GET only renders
+    # the logout confirmation page; ending the session requires a POST.
+    client.post("/auth/logout", follow_redirects=True)
     return client.post(
         "/auth/login",
         data={"username": user.username, "password": "Str0ng!Pass99"},

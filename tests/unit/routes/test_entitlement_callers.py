@@ -50,8 +50,12 @@ class TestPackagePurchaseProvisioning:
             follow_redirects=False,
         )
         assert response.status_code == 302
+        # Provisioning is bound to the purchase row, never inferred from the
+        # tenant/package pair alone (no auto-create entitlement).
         provision.assert_called_once_with(
             tenant_id=sample_tenant.id,
             package_id=package.id,
             duration_type="monthly",
+            purchase_id=purchase.id,
+            owner_override=True,
         )

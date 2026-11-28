@@ -35,14 +35,19 @@ class TestMwacCalc:
 
 
 class TestResolveGlAccount:
-    def test_static_disabled_returns_fallback(self, mocker):
-        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=False)
-        assert _resolve_gl_concept_account("ANYTHING", "9999", tenant_id=1) == "9999"
+    def test_static_disabled_refuses_fallback(self, mocker):
+        from services.gl_account_resolver import GLMappingError
 
-    def test_no_tenant_returns_fallback_or_static(self, mocker):
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=False)
+        with pytest.raises(GLMappingError, match="refusing the legacy account fallback"):
+            _resolve_gl_concept_account("ANYTHING", "9999", tenant_id=1)
+
+    def test_no_tenant_refuses_resolution(self, mocker):
+        from services.gl_account_resolver import GLMappingError
+
         mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
-        out = _resolve_gl_concept_account("NOPE_CONCEPT", "9999", tenant_id=None)
-        assert out in ("9999", out)
+        with pytest.raises(GLMappingError, match="Tenant is required"):
+            _resolve_gl_concept_account("NOPE_CONCEPT", "9999", tenant_id=None)
 
     def test_dynamic_success(self, mocker):
         mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
@@ -74,11 +79,13 @@ class TestResolveGlAccount:
         with pytest.raises(GLMappingError):
             _resolve_gl_concept_account("C", "9999", tenant_id=1)
 
-    def test_static_concept_hit(self, mocker):
+    def test_static_concept_hit_is_refused(self, mocker):
+        from services.gl_account_resolver import GLMappingError
+
         mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=False)
-        # When dynamic mapping is disabled and no tenant, falls back to fallback code
-        out = _resolve_gl_concept_account("INVENTORY_ASSET", "9999", tenant_id=None)
-        assert out == "9999"
+        # No tenant plus a concept cannot be resolved fail-open any more.
+        with pytest.raises(GLMappingError, match="Tenant is required"):
+            _resolve_gl_concept_account("INVENTORY_ASSET", "9999", tenant_id=None)
 
 
 class TestAvailability:

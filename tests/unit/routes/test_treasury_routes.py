@@ -190,8 +190,14 @@ class TestTreasuryVatReturn:
                 query_string={"date_from": "2025-01-01", "date_to": "2025-03-31"},
             )
         assert resp.status_code == 200
-        tax.assert_called_once_with("2025-01-01", "2025-03-31", 1)
-        render.assert_called_once_with("reports/vat_return.html", report=report)
+        # The VAT report is branch-aware: an unscoped caller passes branch_id=None.
+        tax.assert_called_once_with("2025-01-01", "2025-03-31", 1, branch_id=None)
+        render.assert_called_once_with(
+            "reports/vat_return.html",
+            report=report,
+            branches=[],
+            selected_branch=None,
+        )
 
     def test_vat_return_unauthenticated_401(self, treasury_client):
         with unauthenticated_client(treasury_client):

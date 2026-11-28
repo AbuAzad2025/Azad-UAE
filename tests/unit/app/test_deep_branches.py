@@ -167,7 +167,11 @@ class TestDeepErrorHandlers:
             assert resp.status_code == 403
             payload = resp.get_json()
             assert payload["success"] is False
-            assert "cross-tenant probe" in payload["error"]
+            # The handler deliberately does not echo the exception: tenant ids,
+            # table names and filters stay server-side so a caller cannot probe
+            # for cross-tenant data through the error body.
+            assert payload["error"] == "Forbidden"
+            assert "cross-tenant probe" not in payload["error"]
 
     def test_payment_required_handler_registered_and_renders_402_page(self, isolated_logging):
         app = self._fresh_app()

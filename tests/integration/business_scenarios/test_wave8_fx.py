@@ -49,7 +49,7 @@ numbers rather than fixed here: this file owns the evidence, not the fix.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import UTC, date
 from decimal import Decimal
 
 import pytest
@@ -164,38 +164,40 @@ def _post_sale(db_session, tenant, customer, product, warehouse, seller, *, curr
     return sale
 
 
-def _plant_rate(db_session, tenant, *, from_currency, to_currency, rate):
-    """Plant a rate in the table the services actually read.
+def _period_end(period_month: str | None = None) -> date:
+    """Last calendar day of a YYYY-MM period (default: the current month)."""
+    import calendar
+    from datetime import datetime
 
-    ``ExchangeRateService._get_admin_rate`` looks for a ``manual`` record
-    dated today for the exact (tenant, from, to) pair, so that is what is
-    written here. A rate planted anywhere else - a different source, a
-    different date, a different tenant - is a rate the revaluation never sees,
-    and a scenario built on one would pass without proving anything.
+    text = period_month or datetime.now(UTC).strftime("%Y-%m")
+    year, month = (int(part) for part in text.split("-"))
+    return date(year, month, calendar.monthrange(year, month)[1])
 
-    Tomorrow's date is planted as well. The lookup asks for *today's* rate, so
-    a scenario that straddles midnight would find no rate and quietly revalue
-    nothing; the second record removes that race without changing which rate
-    the lookup finds.
+
+def _plant_rate(db_session, tenant, *, from_currency, to_currency, rate, period_month=None):
+    """Plant a *period-end* rate in the table the revaluation actually reads.
+
+    ``revaluate_open_items`` resolves the rate for the last calendar day of the
+    period being revalued - not today's rate. A rate planted at today's date is
+    invisible to it: the resolver falls through to the online/static hierarchy
+    and measures somebody else's number (which is how a 30.000 gain once read
+    as -17.891). The exact (tenant, from, to, period-end, manual) shape is what
+    a stored period-end rate means, so that is what is written here.
     """
-    from datetime import timedelta
-
     from models import ExchangeRateRecord
 
-    records = []
-    for offset in (0, 1):
-        record = ExchangeRateRecord(
-            tenant_id=tenant.id,
-            from_currency=from_currency,
-            to_currency=to_currency,
-            rate=Decimal(str(rate)),
-            source="manual",
-            effective_date=date.today() + timedelta(days=offset),
-        )
-        db_session.add(record)
-        records.append(record)
+    effective = _period_end(period_month)
+    record = ExchangeRateRecord(
+        tenant_id=tenant.id,
+        from_currency=from_currency,
+        to_currency=to_currency,
+        rate=Decimal(str(rate)),
+        source="manual",
+        effective_date=effective,
+    )
+    db_session.add(record)
     db_session.commit()
-    return records[0]
+    return record
 
 
 def _debit_balance(ledger, code, tenant_id) -> Decimal:
@@ -423,6 +425,58 @@ class TestADV52Revaluation:
         assert _credit_balance(ledger, FX_GAIN_ACCOUNT, fx_tenant.id) == Decimal("30.000"), (
             "the unrealized gain was booked twice"
         )
+
+    def test_a_new_period_unwinds_the_prior_unrealized_position(self, db_session, fx_tenant, fx_sale, ledger):
+        """ADV-53b. An unrealized gain is a snapshot, not a running total.
+
+        Revaluing a second period first reverses the earlier period's live
+        revaluation entries, then measures this period's move against the
+        document rate. Without the unwind the two months would add up to a
+        40.000 gain on a 10.000 move.
+        """
+        from datetime import datetime, timedelta
+
+        from services.fx_revaluation_service import revaluate_open_items
+
+        year, month = (int(p) for p in datetime.now(UTC).strftime("%Y-%m").split("-"))
+        previous = (date(year, month, 1) - timedelta(days=1)).strftime("%Y-%m")
+        current = f"{year:04d}-{month:02d}"
+
+        _plant_rate(
+            db_session,
+            fx_tenant,
+            from_currency=FOREIGN,
+            to_currency=BASE,
+            rate=REVALUATION_RATE,
+            period_month=previous,
+        )
+        first = revaluate_open_items(tenant_id=fx_tenant.id, period_month=previous)
+        db_session.commit()
+        assert first["ar_diff"] == Decimal("30.000")
+        assert _credit_balance(ledger, FX_GAIN_ACCOUNT, fx_tenant.id) == Decimal("30.000")
+
+        _plant_rate(
+            db_session,
+            fx_tenant,
+            from_currency=FOREIGN,
+            to_currency=BASE,
+            rate=SETTLEMENT_RATE,
+            period_month=current,
+        )
+        second = revaluate_open_items(tenant_id=fx_tenant.id, period_month=current)
+        db_session.commit()
+
+        assert second["reversed_periods"] == [previous], (
+            f"the earlier revaluation was not unwound: {second['reversed_periods']}"
+        )
+        assert second["ar_diff"] == Decimal("10.000"), (
+            f"the new period measured {second['ar_diff']}, expected 10.000 - "
+            "100 USD at 3.60 against the document's 3.50"
+        )
+        assert _credit_balance(ledger, FX_GAIN_ACCOUNT, fx_tenant.id) == Decimal("10.000"), (
+            "the earlier period's gain was left on the books and added to this one"
+        )
+        assert _debit_balance(ledger, FX_LOSS_ACCOUNT, fx_tenant.id) == 0
 
     def test_a_rate_that_did_not_move_posts_nothing(self, db_session, fx_tenant, fx_sale, ledger):
         """ADV-54. No movement, no entry.

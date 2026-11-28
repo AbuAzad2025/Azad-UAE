@@ -186,10 +186,10 @@ class TestAiAccessPolicy:
 
 # ai.py - chat owner-execute elif
 class TestChatOwnerExecuteElif:
-    def test_owner_without_execute_level_uses_wizard(self, app_factory, mock_user):
-        """can_execute_mutations False but owner -> _process_user_action (465)."""
+    def test_owner_with_execute_level_uses_wizard(self, app_factory, mock_user):
+        """An execute-level owner reaches the legacy wizard fallback."""
         mock_user.is_owner = True
-        state = _state(is_platform_user=False, ai_level="advanced")
+        state = _state(is_platform_user=False, ai_level="execute")
         with (
             _ai_state_client(app_factory, mock_user, state) as client,
             patch(

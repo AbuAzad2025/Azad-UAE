@@ -23,7 +23,9 @@ def request_ctx(app):
 
 
 def _user(is_owner=False):
-    return MagicMock(is_authenticated=True, is_owner=is_owner)
+    # Platform authority is tenantless by definition: an owner attached to a
+    # company is an ordinary company user and must obey tenant isolation.
+    return MagicMock(is_authenticated=True, is_owner=is_owner, tenant_id=None if is_owner else 7)
 
 
 class TestRequireTenantContext:

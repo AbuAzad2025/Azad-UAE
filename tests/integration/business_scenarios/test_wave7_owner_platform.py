@@ -253,7 +253,9 @@ class TestOWN01AccessBoundary:
         _login(client, user)
         assert client.get("/owner/tenants").status_code == 200
 
-        client.get("/auth/logout", follow_redirects=True)
+        # /auth/logout is POST-only: a GET only renders the confirmation page
+        # and would leave the owner signed in, making this assertion meaningless.
+        client.post("/auth/logout", follow_redirects=True)
         user.is_active = False
         db_session.commit()
 
@@ -483,7 +485,7 @@ class TestOWN04TenantEdit:
         """
         target = _new_tenant(db_session)
         tid = target.id
-        before_name = target.name
+        before_name_ar = target.name_ar
         before_slug = target.slug
 
         payload = {
@@ -511,7 +513,14 @@ class TestOWN04TenantEdit:
             assert after.slug == before_slug, f"slug was blanked to {after.slug!r}"
             assert after.slug, "slug must never be empty"
         else:
-            assert after.name == before_name or after.name == "الاسم الجديد"
+            # A blanked Arabic name keeps the surviving value, and ``name`` is
+            # a derived column: the English legal name wins over Arabic, and
+            # with no English name it is re-derived from the Arabic one. The
+            # old assertion still expected the legacy "Target ..." string.
+            assert after.name_ar == before_name_ar, f"name_ar was blanked to {after.name_ar!r}"
+            assert after.name == after.name_ar, (
+                f"the derived name {after.name!r} no longer matches the surviving legal name"
+            )
             assert after.name.strip(), f"name was blanked to {after.name!r}"
 
     def test_blanking_the_name_field_does_not_collide_across_tenants(self, client, scenario_owner, db_session):

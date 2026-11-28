@@ -63,7 +63,12 @@ class TestMonitoringMetrics:
         assert resp.status_code == 401
 
     def test_metrics_requires_admin(self, monitoring_client, mock_user):
-        with patch("utils.decorators.is_admin_surface_user", return_value=False):
+        # admin_required accepts either a platform admin or a tenant
+        # super_admin; both predicates must be denied to exercise the guard.
+        with (
+            patch("utils.decorators.is_admin_surface_user", return_value=False),
+            patch("utils.decorators._tenant_admin_surface_user", return_value=False),
+        ):
             resp = monitoring_client.get("/monitoring/metrics")
         assert resp.status_code == 403
 

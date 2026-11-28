@@ -202,6 +202,8 @@ def test_fx_exact_settlement_posts_nothing(app):
         branch_id=1,
         seller_id=9,
         customer_id=3,
+        # The full-settlement FX gate reads the outstanding balance.
+        balance_due=Decimal("0"),
     )
     sale.customer = MM()
     sale.customer.apply_receipt = MM()
@@ -318,6 +320,7 @@ def test_fulfill_foreign_currency_note(app):
         currency="ILS",
         amount_aed=Decimal("100"),
         sale_number="S-FX",
+        balance_due=Decimal("90"),
         lines=[],
         tax_rate=Decimal("0"),
         subtotal=Decimal("100"),
@@ -489,6 +492,7 @@ def test_fulfill_default_currency_skips_note(app):
         currency="ILS",
         amount_aed=Decimal("100"),
         sale_number="S-ILS",
+        balance_due=Decimal("90"),
         lines=[],
         tax_rate=Decimal("0"),
         subtotal=Decimal("100"),
@@ -645,6 +649,7 @@ def _fx_sale():
         branch_id=1,
         seller_id=9,
         customer_id=3,
+        balance_due=Decimal("95"),
     )
     sale.customer = MM()
     sale.customer.apply_receipt = MM()

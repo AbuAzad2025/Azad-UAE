@@ -233,12 +233,17 @@ class TestDownloadAndDelete:
         assert resp.status_code == 302
         backup_svc.delete_backup.assert_not_called()
 
-    def test_delete_existing_calls_service(self, platform_owner_client, backup_svc):
+    def test_delete_existing_calls_service(self, platform_owner_client, backup_svc, mocker):
         backup_svc.sanitize_filename.return_value = "b.sql.gz"
         backup_svc.user_may_access_backup.return_value = True
-        backup_svc.list_backups_for_user.return_value = [{"filename": "b.sql.gz"}]
+        backup_svc.list_backups_for_user.return_value = [{"filename": "b.sql.gz", "manual": True}]
         backup_svc.delete_backup.return_value = True
-        resp = platform_owner_client.post("/owner/backups/delete", data={"filename": "b.sql.gz"})
+        mocker.patch("services.backup_service.BackupService.backup_is_protected", return_value=False)
+        # Deletion is manual-only and requires the typed confirmation.
+        resp = platform_owner_client.post(
+            "/owner/backups/delete",
+            data={"filename": "b.sql.gz", "confirm_delete": "DELETE BACKUP"},
+        )
         assert resp.status_code == 302
         backup_svc.delete_backup.assert_called_once_with("b.sql.gz")
 
@@ -267,15 +272,31 @@ class TestRestoreFlows:
             "ok": True,
             "target_db": "copy_db",
         }
+        form = {
+            "target_database_url": "postgresql://u:p@localhost/copy_db",
+            "restore_confirm": "RESTORE CONFIRM",
+        }
+        # A live restore is only unlocked by a successful dry run of the same
+        # archive, target and confirmation.
+        preview = platform_owner_client.post(
+            "/owner/backups/restore-target/b.sql.gz",
+            data={**form, "dry_run": "1"},
+            headers={"Accept": "application/json"},
+        )
+        assert preview.status_code == 200
+        token = preview.get_json()["data"]["preview_token"]
         resp = platform_owner_client.post(
             "/owner/backups/restore-target/b.sql.gz",
-            data={
-                "target_database_url": "postgresql://u:p@localhost/copy_db",
-                "restore_confirm": "RESTORE",
-            },
+            data={**form, "preview_token": token},
         )
         assert resp.status_code == 302
-        backup_svc.restore_backup_to_target_db.assert_called_once()
+        assert backup_svc.restore_backup_to_target_db.call_count == 2
+        backup_svc.restore_backup_to_target_db.assert_called_with(
+            "b.sql.gz",
+            "postgresql://u:p@localhost/copy_db",
+            confirmation="RESTORE CONFIRM",
+            restore_uploads=False,
+        )
 
 
 class TestScheduledBackups:

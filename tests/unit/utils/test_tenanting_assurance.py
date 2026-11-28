@@ -11,8 +11,10 @@ from werkzeug.exceptions import Forbidden, NotFound
 def _user(**kwargs):
     user = MagicMock()
     user.is_authenticated = kwargs.get("is_authenticated", True)
-    user.is_owner = kwargs.get("is_owner", False)
-    user.tenant_id = kwargs.get("tenant_id", 7)
+    is_owner = kwargs.get("is_owner", False)
+    user.is_owner = is_owner
+    # A platform owner has no tenant; an owner bound to one is a company user.
+    user.tenant_id = kwargs.get("tenant_id", None if is_owner else 7)
     return user
 
 

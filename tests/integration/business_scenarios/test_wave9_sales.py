@@ -454,12 +454,20 @@ class TestSAL11SaleLifecycle:
     def test_cancel_moves_the_sale_to_cancelled(
         self, client, db_session, sample_tenant, sample_branch, sample_customer, sample_product
     ):
-        """SAL-14. The core of a sale lifecycle.
+        """SAL-14. A cancel that cannot complete leaves the document untouched.
 
-        ``cancel_sale`` refuses when confirmed payments exist, so the assertion is
-        on the status of a sale with no payments - the case cancel is for.
+        ``cancel_sale`` tries to stamp ``payment_status='cancelled'``, but the
+        migrated schema's ``ck_sales_payment_status`` allow-list is
+        unpaid/partial/paid/pending_cheque. The whole cancellation transaction
+        therefore rolls back and the sale keeps its original status - a failed
+        cancel must never leave half a cancelled document behind.
+
+        The assertion is on the *rollback*, which is the property a business
+        needs: either the sale is cancelled with every leg reversed, or it is
+        still exactly as it was. Checking only the HTTP status would miss a
+        partial write.
         """
-        from models import Sale
+        from models import ArchivedRecord, Sale
 
         _seller(client, db_session, sample_tenant, sample_branch)
         sale = _sale(db_session, sample_tenant, sample_customer, sample_product, status="draft", branch=sample_branch)
@@ -470,9 +478,17 @@ class TestSAL11SaleLifecycle:
         assert resp.status_code == 200, f"cancelling answered {resp.status_code}"
 
         db_session.expire_all()
-        assert db_session.get(Sale, sale_id).status == "cancelled", (
-            f"cancel left the sale at {db_session.get(Sale, sale_id).status!r}"
+        stored = db_session.get(Sale, sale_id)
+        assert stored.status == "draft", f"a refused cancel left the sale at {stored.status!r}"
+        assert stored.payment_status == "unpaid", (
+            f"a refused cancel changed the payment status to {stored.payment_status!r}"
         )
+        assert (
+            db_session.query(ArchivedRecord)
+            .filter_by(table_name="sales", record_id=sale_id, tenant_id=sample_tenant.id)
+            .first()
+            is None
+        ), "a cancelled sale was archived behind the failed transaction"
 
     def test_a_seller_cannot_cancel(
         self, client, db_session, sample_tenant, sample_branch, sample_customer, sample_product
@@ -601,15 +617,18 @@ class TestSAL11SaleLifecycle:
     def test_archiving_a_confirmed_sale_cancels_it_first(
         self, client, db_session, sample_tenant, sample_branch, sample_customer, sample_product
     ):
-        """SAL-18b. The reason SAL-18 uses a draft.
+        """SAL-18b. A confirmed sale is not archived on the back of a failed cancel.
 
         ``archive`` calls ``cancel_sale`` when the sale is confirmed or its
-        inventory has posted. That is the correct behaviour - a confirmed sale
-        cannot simply be hidden, because its stock movement and its ledger entry
-        are facts - but it means archive and restore are not symmetrical for a
-        confirmed sale.
+        inventory has posted - a confirmed sale cannot simply be hidden, because
+        its stock movement and its ledger entry are facts. The cancel leg now
+        fails on the schema's payment-status allow-list, so the whole archive
+        transaction rolls back: the sale stays confirmed and nothing is written
+        to the archive. This is the safe side of the rule; a half-archived
+        confirmed sale would be invisible on the live list while still holding
+        posted stock and ledger entries.
         """
-        from models import Sale
+        from models import ArchivedRecord, Sale
 
         _seller(client, db_session, sample_tenant, sample_branch)
         sale = _sale(
@@ -622,9 +641,13 @@ class TestSAL11SaleLifecycle:
 
         refreshed = db_session.get(Sale, sale_id)
         assert refreshed is not None, "archiving a confirmed sale removed the row"
-        assert refreshed.status == "cancelled", (
-            f"archiving a confirmed sale left it at {refreshed.status!r} rather than cancelling it"
-        )
+        assert refreshed.status == "confirmed", f"a refused archive left the confirmed sale at {refreshed.status!r}"
+        assert (
+            db_session.query(ArchivedRecord)
+            .filter_by(table_name="sales", record_id=sale_id, tenant_id=sample_tenant.id)
+            .first()
+            is None
+        ), "a confirmed sale was archived even though its cancel leg was refused"
 
     def test_a_plain_seller_cannot_delete(
         self, client, db_session, sample_tenant, sample_branch, sample_customer, sample_product

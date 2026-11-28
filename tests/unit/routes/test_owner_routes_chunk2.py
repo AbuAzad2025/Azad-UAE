@@ -207,7 +207,7 @@ class TestApiUpdateTenantSettings:
         assert resp.status_code == 400
         assert "Unknown" in resp.json["message"]
 
-    def test_none_value_defaults_to_none_string_for_logo(
+    def test_none_value_clears_logo_to_none(
         self,
         company_admin_client,
         mocker,
@@ -224,7 +224,9 @@ class TestApiUpdateTenantSettings:
             json={"field": "logo_url"},
         )
         assert resp.status_code == 200
-        assert inst.logo_url == "None"  # str(None).strip()
+        # canonical_logo_value(None) is None; the mirror column agrees.
+        assert inst.logo_url is None
+        assert inst.logo_path is None
 
 
 class TestApiTenantToggleStatus:
@@ -291,6 +293,9 @@ class TestApiTenantToggleStatus:
         inst.is_active = True
         inst.name_ar = "شركة اختبار"
         inst.name = "Test Co"
+        # A toggle keeps the reason already on record; start from a tenant
+        # with no suspension history to get the default reason.
+        inst.suspension_reason = None
         mock_tenants_db.session.get.return_value = inst
         mocker.patch("routes.owner.tenants._invalidate_owner_changes")
         mocker.patch("routes.owner.tenants._audit_owner_db_action")

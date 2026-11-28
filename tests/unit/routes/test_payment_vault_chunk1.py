@@ -144,7 +144,15 @@ def mock_security(mocker):
 
 @pytest.fixture
 def mock_gl_service(mocker):
-    return mocker.patch("services.donation_gl_service.DonationGLService.post_completed_donation")
+    complete = mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
+
+    def _complete(donation, *, source, owner_override):
+        # The real service owns the status transition; keep that observable at
+        # the mocked boundary so the caller's contract is still asserted.
+        donation.status = "completed"
+
+    complete.side_effect = _complete
+    return complete
 
 
 @pytest.fixture
@@ -309,6 +317,13 @@ class TestProcessPayment:
 
 
 class TestTogglePackage:
+    @pytest.fixture(autouse=True)
+    def _unlocked_vault(self, mocker):
+        vault = MagicMock()
+        vault.is_locked = False
+        mocker.patch("routes.payment_vault._get_vault_for_current_tenant", return_value=vault)
+        return vault
+
     def test_toggle_active_to_inactive(self, vault_owner_client, mock_package, mock_db):
         mock_package.is_active = True
         resp = vault_owner_client.post("/payment-vault/package/1/toggle")
@@ -515,7 +530,13 @@ class TestDonationApproveReject:
         resp = vault_owner_client.post("/payment-vault/donation/1/approve", follow_redirects=False)
         assert resp.status_code == 302
         assert mock_donation.status == "completed"
-        mock_gl_service.assert_called_once_with(mock_donation)
+        # One owner-override transaction closes the donation; the source and
+        # override flag are the evidence posted with it.
+        mock_gl_service.assert_called_once_with(
+            mock_donation,
+            source="owner_override",
+            owner_override=True,
+        )
 
     def test_approve_rollback(self, vault_owner_client, mock_donation, mock_gl_service, mock_db):
         mock_gl_service.side_effect = Exception("GL post failed")

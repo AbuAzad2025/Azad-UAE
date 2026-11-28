@@ -125,13 +125,17 @@ class TestGLPostingConcurrency:
         ).first()
         assert foreign is None
 
-        # Cleanup worker-committed rows so savepoint-based tests are not affected
-        from models import SaleLine
+        # Cleanup worker-committed rows so savepoint-based tests are not affected.
+        # Journal-entry audit rows have a RESTRICT FK back to the entry, so they
+        # have to go before the entries themselves.
+        from models import JournalEntryAudit, SaleLine
 
+        entry_ids = [e.id for e in entries]
         SaleLine.query.filter(SaleLine.sale_id.in_(sale_ids)).delete(synchronize_session=False)
-        GLJournalLine.query.filter(GLJournalLine.entry_id.in_([e.id for e in entries])).delete(
+        JournalEntryAudit.query.filter(JournalEntryAudit.journal_entry_id.in_(entry_ids)).delete(
             synchronize_session=False
         )
+        GLJournalLine.query.filter(GLJournalLine.entry_id.in_(entry_ids)).delete(synchronize_session=False)
         GLJournalEntry.query.filter(
             GLJournalEntry.reference_type == GLRef.SALE,
             GLJournalEntry.reference_id.in_(sale_ids),

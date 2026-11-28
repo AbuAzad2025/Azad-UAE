@@ -1419,10 +1419,14 @@ class TestLearningRoutes:
         assert resp.status_code == 500
 
     def test_evolve_requires_admin(self, ai_client, mock_user):
-        with patch("utils.decorators.is_admin_surface_user", return_value=False):
-            with patch("utils.decorators.is_global_owner_user", return_value=False):
-                mock_user.has_permission.return_value = True
-                resp = ai_client.post("/ai/learning/evolve")
+        with (
+            patch("utils.decorators.is_admin_surface_user", return_value=False),
+            # A tenant super_admin is also an admin surface; deny that path too.
+            patch("utils.decorators._tenant_admin_surface_user", return_value=False),
+            patch("utils.decorators.is_global_owner_user", return_value=False),
+        ):
+            mock_user.has_permission.return_value = True
+            resp = ai_client.post("/ai/learning/evolve")
         assert resp.status_code == 403
 
 
@@ -2186,7 +2190,12 @@ class TestColonSyntaxCommands:
             patch("models.Sale", sale_cls := MagicMock()),
             patch("models.SaleLine", line_cls := MagicMock()),
             patch("models.Warehouse") as Warehouse,
-            patch("routes.ai_routes.actions.StockService.remove_stock"),
+            # Sale creation now fulfils through SaleService in one transaction;
+            # patch the service boundary so no stock/GL is actually posted.
+            patch(
+                "services.sale_service.SaleService.create_quick_sale",
+                return_value=sale,
+            ) as create_sale,
         ):
             Customer.query.filter_by.return_value = cust_chain
             Product.query.filter_by.return_value = prod_chain
@@ -2195,6 +2204,8 @@ class TestColonSyntaxCommands:
             line_cls.return_value = _obj(id=1)
             result = _run_action("فاتورة: C1, P1, 2, cash", mock_user, ctx)
         assert "تم إنشاء الفاتورة" in result
+        create_sale.assert_called_once()
+        assert create_sale.call_args.kwargs["quantity"] == 2
 
     def test_invoice_colon_missing_customer(self, mock_user):
         ctx = {}
@@ -2417,7 +2428,10 @@ class TestInvoiceWizardExtended:
             patch("models.sale.SaleLine", line_cls := MagicMock()),
             patch("utils.helpers.generate_number", return_value="S-001"),
             patch("models.Warehouse") as Warehouse,
-            patch("routes.ai_routes.actions.StockService.remove_stock"),
+            patch(
+                "services.sale_service.SaleService.create_quick_sale",
+                return_value=sale,
+            ) as create_sale,
             patch("routes.ai_routes.create_final_options", return_value="next"),
         ):
             sale_cls.return_value = sale
@@ -2425,6 +2439,8 @@ class TestInvoiceWizardExtended:
             Warehouse.query.filter_by.return_value.first.return_value = wh
             result = _run_action("2", mock_user, ctx)
         assert "تم إنشاء الفاتورة" in result
+        create_sale.assert_called_once()
+        assert create_sale.call_args.kwargs["customer_id"] == 1
 
 
 class TestReceivePaymentWizardExtended:

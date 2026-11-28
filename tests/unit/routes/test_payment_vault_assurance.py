@@ -179,10 +179,17 @@ class TestSecurityHelperGaps:
     def test_validate_api_key_commit_rollback(self, app_factory, mock_db, mocker):
         from routes.payment_vault import _validate_api_key, payment_vault_bp
 
-        mock_key = MagicMock(scope="write", last_used=None, usage_count=0)
-        mock_query = MagicMock()
-        mock_query.filter_by.return_value.first.return_value = mock_key
-        mocker.patch("models.APIKey", MagicMock(query=mock_query))
+        mock_key = MagicMock(
+            scope="write",
+            service="payment_vault",
+            tenant_id=1,
+            last_used=None,
+            usage_count=0,
+        )
+        mocker.patch(
+            "routes.payment_vault.VaultQueryService.find_active_api_key",
+            return_value=mock_key,
+        )
         mock_db.commit.side_effect = RuntimeError("db down")
 
         app = app_factory(payment_vault_bp)
@@ -204,13 +211,17 @@ class TestSecurityHelperGaps:
 
 
 class TestLockedVaultErrorPaths:
-    def test_delete_package_locked_returns_403(self, vault_owner_client, mock_locked_vault):
-        resp = vault_owner_client.post("/payment-vault/package/1/delete")
-        assert resp.status_code == 403
+    def test_delete_package_locked_redirects_before_the_route(self, vault_owner_client, mock_locked_vault):
+        # The blueprint-wide gate catches every owner route while locked,
+        # including write endpoints that used to answer 403 individually.
+        resp = vault_owner_client.post("/payment-vault/package/1/delete", follow_redirects=False)
+        assert resp.status_code == 302
+        assert "/payment-vault/unlock" in resp.headers.get("Location", "")
 
-    def test_decrypt_card_locked_returns_403(self, vault_owner_client, mock_locked_vault):
-        resp = vault_owner_client.post("/payment-vault/card/1/decrypt")
-        assert resp.status_code == 403
+    def test_decrypt_card_locked_redirects_before_the_route(self, vault_owner_client, mock_locked_vault):
+        resp = vault_owner_client.post("/payment-vault/card/1/decrypt", follow_redirects=False)
+        assert resp.status_code == 302
+        assert "/payment-vault/unlock" in resp.headers.get("Location", "")
 
     def test_purchase_detail_locked_redirects(self, vault_owner_client, mock_locked_vault):
         resp = vault_owner_client.get("/payment-vault/purchase/1", follow_redirects=False)
@@ -414,7 +425,19 @@ class TestPublicApiErrorPaths:
 
     @pytest.fixture(autouse=True)
     def _api_key_ok(self, mocker):
-        mocker.patch("routes.payment_vault._validate_api_key", return_value=None)
+        def _accept(*, required_scope="write"):
+            from flask import g
+
+            g.vault_api_key = MagicMock(
+                id=7,
+                tenant_id=1,
+                created_by=9,
+                service="payment_vault",
+                scope="write",
+            )
+            return None
+
+        mocker.patch("routes.payment_vault._validate_api_key", side_effect=_accept)
         mocker.patch("routes.payment_vault._check_idempotency_key", return_value=None)
 
     def test_purchase_rejects_untrusted_origin(self, vault_owner_client, app_factory, mocker):

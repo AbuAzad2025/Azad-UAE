@@ -43,14 +43,23 @@ def supplier(db_session, demo_tenant):
 
 
 @pytest.fixture
-def second_warehouse(db_session, demo_tenant, demo_branch):
-    """A second warehouse to transfer into.
+def second_warehouse(db_session, demo_tenant, demo_branch, purchase_fixture):
+    """A second warehouse to transfer into, with a shelf valuation row.
 
     Separate from demo_warehouse rather than reusing it, because
     StockService.transfer_stock rejects a transfer whose source and destination
     are the same warehouse.
+
+    Transfer now carries the source's moving average across to the destination
+    and writes an immutable cost-history row for *each* leg. Both legs therefore
+    need a ProductWarehouseCost row: the source gets one from the purchase, and
+    the destination must have its own shelf valuation before the transfer. A
+    brand-new warehouse has none, so seed one unit at the same cost through the
+    real adjustment path (quantity, MWAC and GL together) instead of inserting
+    a bare valuation row.
     """
     from models import Warehouse
+    from services.stock_service import StockService
 
     warehouse = Warehouse(
         name=f"Second {uuid.uuid4().hex[:6]}",
@@ -61,6 +70,15 @@ def second_warehouse(db_session, demo_tenant, demo_branch):
     )
     db_session.add(warehouse)
     db_session.commit()
+
+    StockService.adjust_stock(
+        product_id=purchase_fixture["product"].id,
+        quantity=Decimal("1"),
+        warehouse_id=warehouse.id,
+        unit_cost=Decimal("10"),
+        notes="destination shelf valuation for wave 4 transfer",
+    )
+    db_session.flush()
     return warehouse
 
 

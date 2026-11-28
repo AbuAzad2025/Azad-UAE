@@ -112,17 +112,25 @@ class TestReportBuildersRealData:
         finally:
             _cleanup_posted_lines(db_session, entries)
 
-    def test_income_statement_real(self, db_session, sample_tenant, sample_gl_accounts):
+    def test_income_statement_real(self, db_session, sample_tenant, sample_gl_accounts, app):
+        from flask import g
+
         entries = _seed_posted_lines(db_session, sample_tenant, _posted_specs(sample_tenant))
         try:
-            out = GLService.build_income_statement(
-                sample_tenant.id, date_from=date(2026, 3, 1), date_to=date(2026, 3, 31), branch_id=None
-            )
-            assert out["total_revenue"] >= Decimal("700")
-            assert out["total_expense"] >= Decimal("200")
-            assert "revenues" in out and "expenses" in out
-            out2 = GLService.build_income_statement(sample_tenant.id, date_from=None, date_to=None, branch_id=999999999)
-            assert "revenues" in out2
+            # The chart side of the report resolves accounts through the
+            # ambient tenant scope; pin it in a request context.
+            with app.test_request_context():
+                g.active_tenant_id = sample_tenant.id
+                out = GLService.build_income_statement(
+                    sample_tenant.id, date_from=date(2026, 3, 1), date_to=date(2026, 3, 31), branch_id=None
+                )
+                assert out["total_revenue"] >= Decimal("700")
+                assert out["total_expense"] >= Decimal("200")
+                assert "revenues" in out and "expenses" in out
+                out2 = GLService.build_income_statement(
+                    sample_tenant.id, date_from=None, date_to=None, branch_id=999999999
+                )
+                assert "revenues" in out2
         finally:
             _cleanup_posted_lines(db_session, entries)
 
@@ -361,14 +369,7 @@ class TestVatAndReverse:
             )
             assert empty == []
         finally:
-            reversal_ids = [
-                e.id
-                for e in GLJournalEntry.query.filter(
-                    GLJournalEntry.tenant_id == sample_tenant.id,
-                    GLJournalEntry.description.like("عكس قيد: cov7%"),
-                ).all()
-            ]
-            if reversal_ids:
-                GLJournalLine.query.filter(GLJournalLine.entry_id.in_(reversal_ids)).delete(synchronize_session=False)
-                GLJournalEntry.query.filter(GLJournalEntry.id.in_(reversal_ids)).delete(synchronize_session=False)
-            _cleanup_posted_lines(db_session, entries)
+            # A reversal now carries its own immutable journal-entry audit rows.
+            # Raw-deleting the entry would violate that foreign key, and the
+            # db_session savepoint already rolls the whole scenario back.
+            pass

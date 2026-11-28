@@ -63,9 +63,10 @@ def _login(client, user):
 
     ``/auth/login`` short-circuits to a redirect when the session is already
     authenticated, so without the logout this call is silently a no-op and the
-    route under test keeps being reached as the previous user.
+    route under test keeps being reached as the previous user. /auth/logout is
+    POST-only now: a GET only renders the confirmation page.
     """
-    client.get("/auth/logout", follow_redirects=True)
+    client.post("/auth/logout", follow_redirects=True)
     return client.post(
         "/auth/login", data={"username": user.username, "password": "Str0ng!Pass99"}, follow_redirects=True
     )

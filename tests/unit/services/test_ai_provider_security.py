@@ -27,7 +27,12 @@ def _clear_other_providers(monkeypatch):
 def test_gemini_plan_uses_header_instead_of_query_string(monkeypatch):
     _clear_other_providers(monkeypatch)
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-secret-not-in-url")
-    with patch.object(AIService, "get_provider", return_value="gemini"):
+    # This test isolates header placement; the per-tenant privacy opt-in is a
+    # separate fail-closed gate covered by the privacy tests.
+    with (
+        patch.object(AIService, "get_provider", return_value="gemini"),
+        patch.object(AIService, "_is_ai_external_sharing_enabled", return_value=True),
+    ):
         plan = AIService._build_llm_plan(_pipe())
 
     assert plan is not None
@@ -40,7 +45,10 @@ def test_gemini_plan_uses_header_instead_of_query_string(monkeypatch):
 def test_openai_style_provider_keeps_bearer_header(monkeypatch):
     _clear_other_providers(monkeypatch)
     monkeypatch.setenv("GROQ_API_KEY", "groq-secret-not-in-url")
-    with patch.object(AIService, "get_provider", return_value="groq"):
+    with (
+        patch.object(AIService, "get_provider", return_value="groq"),
+        patch.object(AIService, "_is_ai_external_sharing_enabled", return_value=True),
+    ):
         plan = AIService._build_llm_plan(_pipe())
 
     assert plan is not None

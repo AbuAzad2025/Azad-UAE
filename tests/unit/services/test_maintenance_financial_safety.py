@@ -377,10 +377,15 @@ def test_warranty_cancel_and_restore_are_authorized_and_persisted(
     MaintenanceService.check_warranty(order.id, sample_tenant.id, checked_by=sample_user.id)
     assert order.warranty_status == "under_warranty"
 
-    permission = mocker.patch.object(sample_user, "has_permission", return_value=False)
+    # The actor is reloaded from the DB inside the service, so both the
+    # manager-role check and the permission check are patched at their source.
+    manager_role = mocker.patch("services.maintenance_warranty_service._is_warranty_manager", return_value=False)
+    from models import User
+
+    mocker.patch.object(User, "has_permission", return_value=False)
     with pytest.raises(ValueError, match="صلاحية"):
         WarrantyService.cancel_warranty(order.id, sample_tenant.id, performed_by=sample_user.id, reason="damage")
-    permission.return_value = True
+    manager_role.return_value = True
     with pytest.raises(ValueError, match="سبب"):
         WarrantyService.cancel_warranty(order.id, sample_tenant.id, performed_by=sample_user.id, reason="")
 

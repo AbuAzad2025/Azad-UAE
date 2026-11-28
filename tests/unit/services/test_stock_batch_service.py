@@ -44,19 +44,26 @@ class TestConsumeFefo:
         self, db_session, sample_tenant, sample_product, sample_warehouse, batches_on
     ):
         tid = sample_tenant.id
+        # FEFO refuses expired lots: an expired batch is not sellable stock and
+        # must not price COGS, so the dated lots have to be in the future.
         StockBatchService.record_receipt(
-            tid, sample_product.id, sample_warehouse.id, 5, 10, expiry_date=date(2026, 8, 1)
+            tid, sample_product.id, sample_warehouse.id, 5, 10, expiry_date=date(2027, 8, 1)
         )
         StockBatchService.record_receipt(
-            tid, sample_product.id, sample_warehouse.id, 5, 20, expiry_date=date(2026, 7, 1)
+            tid, sample_product.id, sample_warehouse.id, 5, 20, expiry_date=date(2027, 7, 1)
         )
         StockBatchService.record_receipt(tid, sample_product.id, sample_warehouse.id, 5, 30)
+        expired = StockBatchService.record_receipt(
+            tid, sample_product.id, sample_warehouse.id, 5, 99, expiry_date=date(2020, 1, 1)
+        )
 
         qty, value = StockBatchService.consume_fefo(sample_product.id, sample_warehouse.id, 7, tid)
 
         assert qty == Decimal("7")
         assert value == Decimal("120.000")
-        b1, b2, b3 = _batches(db_session, sample_product.id, sample_warehouse.id)
+        b1, b2, b3, b4 = _batches(db_session, sample_product.id, sample_warehouse.id)
+        assert b4.id == expired.id
+        assert b4.quantity == Decimal("5")
         assert b2.quantity == Decimal("0")
         assert b1.quantity == Decimal("3.000")
         assert b3.quantity == Decimal("5.000")

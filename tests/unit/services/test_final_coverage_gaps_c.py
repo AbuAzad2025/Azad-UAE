@@ -434,9 +434,12 @@ class TestARReconciliationRemaining:
         mocker.patch("services.ar_reconciliation_service._get_receivable_concept_account", return_value="1130")
         mocker.patch("services.ar_reconciliation_service._get_partner_account", return_value=None)
         mocker.patch("services.ar_reconciliation_service._get_merchant_account", return_value=None)
+        # The maintenance control account is resolved per tenant and refuses a
+        # missing tenant, so the report is built with an explicit one.
+        mocker.patch("services.ar_reconciliation_service._get_maintenance_account", return_value="1134")
         mocker.patch.object(ARReconciliationService, "_gl_balance", return_value=Decimal("0"))
         mocker.patch.object(ARReconciliationService, "_ops_unpaid", return_value=Decimal("0"))
-        report = ARReconciliationService.build_report()
+        report = ARReconciliationService.build_report(tenant_id=1)
         assert report["all_matched"] is True
 
 

@@ -27,6 +27,7 @@ def _sale(**overrides):
         exchange_rate=Decimal("1"),
         currency="AED",
         amount_aed=Decimal("100"),
+        balance_due=Decimal("100"),
         total_amount=Decimal("100"),
         subtotal=Decimal("100"),
         discount_amount=Decimal("0"),

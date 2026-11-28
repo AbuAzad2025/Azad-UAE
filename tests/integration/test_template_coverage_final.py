@@ -45,6 +45,9 @@ def render_ctx():
         "store": _mock(store_slug="demo", title="Demo Store"),
         "tenant": _mock(name="Demo Tenant"),
         "product": _mock(current_stock=5),
+        # The storefront detail route publishes both: current_stock on the
+        # product and the derived available_stock used by the stock badge.
+        "available_stock": 5,
         "catalog": _mock(total=1, pages=1, page=1, items=[_mock()]),
         "store_price": _mock(),
         "related": [],

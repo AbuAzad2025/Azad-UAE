@@ -62,6 +62,8 @@ def test_pricing_arabic_renders_db_package(client):
 
 
 def test_pricing_arabic_falls_back_to_static_tiers(client):
+    # The route now resolves tiers through _public_plans(), which falls back to
+    # the DEFAULT_PACKAGES catalogue when the database has no active package.
     with patch("routes.public._public_packages", return_value=[]):
         resp = client.get("/pricing")
     assert resp.status_code == 200
@@ -70,7 +72,10 @@ def test_pricing_arabic_falls_back_to_static_tiers(client):
     assert "الباقة الأساسية" in html
     assert "الباقة الاحترافية" in html
     assert "باقة المؤسسات" in html
-    assert "اشترك الآن" in html
+    # Without a configured WhatsApp number the card links to the contact page
+    # instead of offering the (unavailable) WhatsApp subscription action.
+    assert "/contact" in html
+    assert "api.whatsapp.com" not in html
 
 
 def test_pricing_arabic_hides_disabled_features(client):
@@ -84,9 +89,15 @@ def test_pricing_arabic_hides_disabled_features(client):
     assert "تدريب ذكي" not in html
 
 
-def test_pricing_whatsapp_link_uses_plan_name(client):
+def test_pricing_whatsapp_link_uses_plan_name(app, client):
     pkg = _package()
-    with patch("routes.public._public_packages", return_value=[pkg]):
+    # The WhatsApp subscription button only appears when the platform owner has
+    # configured a number; without one the template deliberately falls back to
+    # the contact link.
+    with (
+        patch.dict(app.config, {"DEVELOPER_WHATSAPP": "+971500000000"}),
+        patch("routes.public._public_packages", return_value=[pkg]),
+    ):
         resp = client.get("/pricing")
     html = resp.data.decode("utf-8")
     assert "%D8%A7%D9%84%D8%A8%D8%A7%D9%82%D8%A9" in html  # urlencoded Arabic plan name

@@ -3,6 +3,8 @@
 {% block title %}{{ product.get_display_name(lang) }}{% endblock %}
 
 {% block content %}
+{# Public catalog previews may render this template without a stock context. #}
+{% set _available_stock = available_stock | default(0, true) | float %}
 <nav class="ps-breadcrumb" aria-label="{{ t('breadcrumb') }}">
   <a href="{{ url_for('store.public_catalog', store=store.store_slug) }}">{{ t('back_to_catalog') }}</a>
 </nav>
@@ -24,8 +26,8 @@
 
     <p>
       {{ t('stock') }}:
-      {% if available_stock > 0 %}
-      <span class="ps-stock-badge ps-stock-in">{{ '{:,.3f}'.format(available_stock) }}</span>
+      {% if _available_stock > 0 %}
+      <span class="ps-stock-badge ps-stock-in">{{ '{:,.3f}'.format(_available_stock) }}</span>
       {% else %}
       <span class="ps-stock-badge ps-stock-out">{{ t('out_of_stock') }}</span>
       {% endif %}
@@ -39,11 +41,11 @@
 
     <div class="ps-form-group">
       <label for="qtyInput">{{ t('quantity') }}</label>
-      <input type="number" id="qtyInput" value="1" min="1" max="{{ available_stock or 1 }}"
+      <input type="number" id="qtyInput" value="1" min="1" max="{{ _available_stock or 1 }}"
              class="ps-qty-input" aria-label="{{ t('quantity') }}">
     </div>
 
-    {% if available_stock > 0 %}
+    {% if _available_stock > 0 %}
     <form method="post" action="{{ url_for('store.public_cart_add') }}" data-ajax-cart class="ps-card-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="product_id" value="{{ product.id }}">

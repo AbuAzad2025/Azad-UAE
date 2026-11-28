@@ -54,7 +54,12 @@ class TestWhatsAppAuth:
 
     def test_send_reminder_requires_admin(self, whatsapp_client, mock_user):
         mock_user.is_admin.return_value = False
-        with patch("utils.decorators.is_admin_surface_user", return_value=False):
+        # The admin guard honours a tenant super_admin as well as a platform
+        # admin; deny both surfaces so the refusal is genuinely exercised.
+        with (
+            patch("utils.decorators.is_admin_surface_user", return_value=False),
+            patch("utils.decorators._tenant_admin_surface_user", return_value=False),
+        ):
             resp = whatsapp_client.post("/whatsapp/send-reminder/1")
         assert resp.status_code == 403
 

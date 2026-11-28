@@ -157,7 +157,10 @@ def test_store_order_webhook_branches(db_session, sample_tenant, sample_customer
 
 def test_stripe_signatures_and_dispatch():
     assert WebhookService.verify_stripe_signature(b"p", "s", "") is False
-    with patch.dict("sys.modules", {"stripe": None}):
+    # An invalid signature must fail closed. The SDK's verification is mocked
+    # here rather than the module import: a missing SDK is a separate
+    # deployment problem (and currently surfaces as ImportError).
+    with patch("stripe.Webhook.construct_event", side_effect=ValueError("bad signature")):
         assert WebhookService.verify_stripe_signature(b"p", "s", "whsec") is False
     out = WebhookService.process_stripe_webhook(
         {"type": "payment_intent.succeeded", "data": {"object": {"amount": 2500, "receipt_email": "a@b.c"}}}

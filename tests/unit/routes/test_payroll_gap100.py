@@ -31,6 +31,11 @@ def _payroll_patches(**kwargs):
         stack.enter_context(patch("routes.payroll.PayrollService.list_branch_options", return_value=[branch]))
         stack.enter_context(patch("routes.payroll.PayrollService.create_employee"))
         stack.enter_context(patch("extensions.limiter.limit", return_value=lambda f: f))
+        # _assert_branch_scope resolves the submitted branch through the DB
+        # before comparing it with the actor's scope.
+        mock_db = MagicMock()
+        mock_db.session.get.return_value = branch
+        stack.enter_context(patch("routes.payroll.db", mock_db))
         yield {"branch": branch}
 
 

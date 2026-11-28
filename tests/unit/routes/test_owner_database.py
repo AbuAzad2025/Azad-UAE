@@ -686,7 +686,11 @@ class TestDataCleanup:
         ):
             resp = app.test_client().post(
                 "/owner/data-cleanup",
-                data={"days": "30", "cleanup_type": "logs"},
+                data={
+                    "days": "30",
+                    "cleanup_type": "logs",
+                    "confirm_cleanup": "DELETE OLD DATA",
+                },
             )
         assert resp.status_code == 302
 
@@ -698,7 +702,11 @@ class TestDataCleanup:
         ):
             resp = app.test_client().post(
                 "/owner/data-cleanup",
-                data={"days": "180", "cleanup_type": "archived"},
+                data={
+                    "days": "180",
+                    "cleanup_type": "archived",
+                    "confirm_cleanup": "DELETE OLD DATA",
+                },
             )
         assert resp.status_code == 302
 
@@ -713,7 +721,11 @@ class TestDataCleanup:
         ):
             resp = app.test_client().post(
                 "/owner/data-cleanup",
-                data={"days": "30", "cleanup_type": "logs"},
+                data={
+                    "days": "30",
+                    "cleanup_type": "logs",
+                    "confirm_cleanup": "DELETE OLD DATA",
+                },
             )
         assert resp.status_code == 302
 

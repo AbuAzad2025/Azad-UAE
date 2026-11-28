@@ -48,6 +48,7 @@ def _checkout_event(**overrides):
                     "tenant_id": "3",
                     "package_id": "4",
                     "duration_type": "annual",
+                    "purchase_id": "17",
                 },
             }
         },
@@ -92,7 +93,31 @@ class TestStripeWebhook:
         data = resp.get_json()
         assert data["success"] is True
         assert data["data"]["provisioning"] == {"tenant_id": 3}
-        provision.assert_called_once_with(tenant_id=3, package_id=4, duration_type="annual")
+        # The signed event names the purchase it pays for; provisioning must
+        # follow that row instead of creating an entitlement out of thin air.
+        provision.assert_called_once_with(
+            tenant_id=3,
+            package_id=4,
+            duration_type="annual",
+            purchase_id=17,
+        )
+
+    def test_valid_event_without_purchase_id_requires_an_existing_purchase(self, client, stripe_secret, mocker):
+        event = _checkout_event()
+        event["data"]["object"]["metadata"].pop("purchase_id")
+        _fake_stripe(mocker, event=event)
+        provision = mocker.patch(
+            "services.saas_provisioning_service.SaaSProvisioningService.activate_purchased_package",
+            return_value={"tenant_id": 3},
+        )
+        resp = client.post("/billing-webhook/stripe", data=b"payload")
+        assert resp.status_code == 200
+        provision.assert_called_once_with(
+            tenant_id=3,
+            package_id=4,
+            duration_type="annual",
+            require_purchase=True,
+        )
 
     def test_provisioning_error_returns_422(self, client, stripe_secret, mocker):
         _fake_stripe(mocker, event=_checkout_event())
@@ -208,7 +233,38 @@ class TestGenericWebhook:
         )
         assert resp.status_code == 200
         assert resp.get_json()["success"] is True
-        provision.assert_called_once_with(tenant_id=3, package_id=4, duration_type="monthly")
+        # No purchase id on the wire: provisioning must demand an existing
+        # linked purchase rather than auto-creating an entitlement.
+        provision.assert_called_once_with(
+            tenant_id=3,
+            package_id=4,
+            duration_type="monthly",
+            require_purchase=True,
+        )
+
+    def test_purchase_id_is_forwarded_to_provisioning(self, client, mocker):
+        provision = mocker.patch(
+            "services.saas_provisioning_service.SaaSProvisioningService.activate_purchased_package",
+            return_value={"tenant_id": 3},
+        )
+        resp = client.post(
+            "/billing-webhook/generic",
+            json={
+                "event": "payment_succeeded",
+                "tenant_id": 3,
+                "package_id": 4,
+                "purchase_id": 21,
+                "transaction_id": "manual-002",
+            },
+            headers={"X-Webhook-Secret": self._SECRET},
+        )
+        assert resp.status_code == 200
+        provision.assert_called_once_with(
+            tenant_id=3,
+            package_id=4,
+            duration_type="monthly",
+            purchase_id=21,
+        )
 
     def test_provisioning_error_returns_422(self, client, mocker):
         mocker.patch(
@@ -297,19 +353,18 @@ class TestHelpers:
         assert _is_duplicate("stripe", None) is False
         assert _is_duplicate("stripe", "") is False
 
-    def test_is_duplicate_uses_cache(self, mocker):
+    def test_is_duplicate_claims_event_atomically(self, mocker):
         from routes.billing_webhooks import _is_duplicate
 
-        store = {}
+        store = set()
         fake_cache = MagicMock(name="cache")
-        fake_cache.get.side_effect = store.get
-        fake_cache.set.side_effect = lambda key, value, timeout=None: store.update({key: value})
+        fake_cache.add.side_effect = lambda key, value, timeout=None: (
+            False if key in store else (store.add(key) or True)
+        )
         mocker.patch("extensions.cache", fake_cache)
 
-        from routes.billing_webhooks import _mark_processed
-
+        # The first delivery claims the key; a replay of the same event id is
+        # refused by the same atomic add, without a read-then-write window.
         assert _is_duplicate("stripe", "evt_1") is False
-        # The marker is claimed only after the event was processed, never by
-        # the replay check itself.
-        _mark_processed("stripe", "evt_1")
+        fake_cache.add.assert_called_once_with("webhook:stripe:evt_1", "1", timeout=86400)
         assert _is_duplicate("stripe", "evt_1") is True

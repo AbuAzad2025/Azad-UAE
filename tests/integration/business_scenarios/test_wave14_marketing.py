@@ -12,6 +12,8 @@ reason this blueprint is in the catalogue at all. Sending is not idempotent by
 accident: a campaign starts as a draft, and a campaign that has been sent
 cannot be sent again (MKT-15). A campaign that can be sent twice sends its
 audience twice, and an email to a customer is not a thing you can take back.
+The route also demands an explicit ``confirm_send=1`` after the recipient
+review, so a stale POST from the campaign form cannot send anything.
 
 The gamification side is a points economy, and its rules are small but exact.
 The points for an action are configured server-side, not taken from the
@@ -83,8 +85,9 @@ def _user(db_session, tenant, *, slug="mkt-user", permissions=(), branch=None):
 
 def _login(client, user):
     # /auth/login refuses to switch users while a session is open, so a scenario
-    # that needs two actors signs the first one out first.
-    client.get("/auth/logout", follow_redirects=True)
+    # that needs two actors signs the first one out first. A GET only renders
+    # the logout confirmation page; ending the session requires a POST.
+    client.post("/auth/logout", follow_redirects=True)
     return client.post(
         "/auth/login",
         data={"username": user.username, "password": "Str0ng!Pass99"},
@@ -347,7 +350,7 @@ class TestMKT18Campaigns:
         campaign = _campaign(db_session, demo_tenant, email_list=email_list, template=template)
 
         _with(client, db_session, demo_tenant, demo_branch, ["marketing.manage"], "marketer")
-        resp = client.post(f"/marketing/campaigns/{campaign.id}/send")
+        resp = client.post(f"/marketing/campaigns/{campaign.id}/send", data={"confirm_send": "1"})
         assert resp.status_code in (200, 302)
 
         db_session.expire_all()
@@ -365,7 +368,7 @@ class TestMKT18Campaigns:
         campaign = _campaign(db_session, demo_tenant, email_list=email_list, template=template)
 
         _with(client, db_session, demo_tenant, demo_branch, ["marketing.manage"], "marketer")
-        resp = client.post(f"/marketing/campaigns/{campaign.id}/send")
+        resp = client.post(f"/marketing/campaigns/{campaign.id}/send", data={"confirm_send": "1"})
         assert resp.status_code in (200, 302)
 
         db_session.expire_all()
@@ -383,8 +386,9 @@ class TestMKT18Campaigns:
         campaign = _campaign(db_session, demo_tenant, email_list=email_list, template=template)
 
         _with(client, db_session, demo_tenant, demo_branch, ["marketing.manage"], "marketer")
-        client.post(f"/marketing/campaigns/{campaign.id}/send")
-        resp = client.post(f"/marketing/campaigns/{campaign.id}/send")
+        send = {"confirm_send": "1"}
+        client.post(f"/marketing/campaigns/{campaign.id}/send", data=send)
+        resp = client.post(f"/marketing/campaigns/{campaign.id}/send", data=send)
         assert resp.status_code in (200, 302)
 
         db_session.expire_all()
@@ -405,7 +409,7 @@ class TestMKT18Campaigns:
         assert resp.status_code in (302, 404), f"the cross-tenant read answered {resp.status_code}"
         assert foreign.name not in resp.get_data(as_text=True)
 
-        resp = client.post(f"/marketing/campaigns/{foreign.id}/send")
+        resp = client.post(f"/marketing/campaigns/{foreign.id}/send", data={"confirm_send": "1"})
         assert resp.status_code in (302, 404), f"the cross-tenant send answered {resp.status_code}"
 
         db_session.expire_all()

@@ -52,6 +52,8 @@ def trusted_client(app_factory, bypass_owner_auth):
 def _write_api_key(mocker):
     key = MagicMock()
     key.scope = "write"
+    # The vault API only accepts payment-vault credentials bound to a tenant.
+    key.service = "payment_vault"
     key.tenant_id = 1
     key.created_by = 9
     key.id = 7

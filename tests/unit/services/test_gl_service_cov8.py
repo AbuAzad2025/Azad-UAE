@@ -258,7 +258,10 @@ class TestStatementLedgerFilters:
             assert tb_none["total_debit"] == tb_none["total_credit"]
             bal_none = GLService.get_all_account_balances()
             assert isinstance(bal_none, dict)
-            rev_none = GLService.reverse_entry(reference_type="journal", reference_id=999999999)
+            # Reversal is a write and refuses a caller with no resolved tenant.
+            rev_none = GLService.reverse_entry(
+                reference_type="journal", reference_id=999999999, tenant_id=sample_tenant.id
+            )
             assert rev_none == []
             stmt_none = GLService.get_account_statement(
                 entries[0].lines[0].account_id,
@@ -652,16 +655,24 @@ class TestResolveArcs:
 
 
 class TestEntryHelpers:
-    def test_scoped_account_and_entry(self, db_session, sample_tenant, sample_gl_accounts):
+    def test_scoped_account_and_entry(self, db_session, sample_tenant, sample_gl_accounts, app):
+        from flask import g
+
         acc = _pick_account(sample_tenant, "11", "asset")
-        assert GLService.get_scoped_account_or_404(acc.id).id == acc.id
+        # Both helpers resolve the active tenant before returning a row; an
+        # unscoped direct call now fails closed with 404.
+        with app.test_request_context():
+            g.active_tenant_id = sample_tenant.id
+            assert GLService.get_scoped_account_or_404(acc.id).id == acc.id
         entries = _seed_posted_lines(db_session, sample_tenant, _posted_specs(sample_tenant))
         try:
-            assert GLService.get_entry_or_404(entries[0].id).id == entries[0].id
-            from werkzeug.exceptions import NotFound
+            with app.test_request_context():
+                g.active_tenant_id = sample_tenant.id
+                assert GLService.get_entry_or_404(entries[0].id).id == entries[0].id
+                from werkzeug.exceptions import NotFound
 
-            with pytest.raises(NotFound):
-                GLService.get_entry_or_404(999999999)
+                with pytest.raises(NotFound):
+                    GLService.get_entry_or_404(999999999)
         finally:
             _cleanup_posted_lines(db_session, entries)
 

@@ -278,6 +278,10 @@ class TestSupplierFxGainLoss:
 
     def test_fx_loss_when_rate_rises(self):
         purchase = MagicMock(currency="USD", exchange_rate=Decimal("3.0"))
+        # The settlement gate reads the payable and its paid amount; a partial
+        # payment keeps the unrealized revaluation open.
+        purchase.amount_aed = Decimal("350")
+        purchase.get_paid_amount.return_value = Decimal("100")
         post = self._run(self._payment(rate="3.5"), purchase)
         post.assert_called_once()
         lines = post.call_args.args[0]
@@ -288,6 +292,8 @@ class TestSupplierFxGainLoss:
 
     def test_fx_gain_when_rate_falls(self):
         purchase = MagicMock(currency="USD", exchange_rate=Decimal("3.0"))
+        purchase.amount_aed = Decimal("350")
+        purchase.get_paid_amount.return_value = Decimal("100")
         post = self._run(self._payment(rate="2.5"), purchase)
         post.assert_called_once()
         lines = post.call_args.args[0]

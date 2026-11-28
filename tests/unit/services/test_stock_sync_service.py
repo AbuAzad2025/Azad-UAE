@@ -358,11 +358,12 @@ class TestSyncedMovementValuation:
         asset = GLService.get_account_code_for_concept(
             "INVENTORY_ASSET", tenant_id=sample_tenant.id, branch_id=warehouse.branch_id
         )
-        loss = GLService.get_account_code_for_concept(
-            "INVENTORY_ADJUSTMENT_LOSS", tenant_id=sample_tenant.id, branch_id=warehouse.branch_id
-        )
+        # A synced sale is a real cost of goods sold, not a stocktake loss:
+        # posting it to the adjustment account would absorb POS turnover into
+        # the stock-adjustment report and leave COGS at zero.
+        cogs = GLService.get_account_code_for_concept("COGS", tenant_id=sample_tenant.id, branch_id=warehouse.branch_id)
         lines = self._gl_lines_by_code(db_session, entry)
-        assert lines[loss] == (Decimal("10"), Decimal("0"))
+        assert lines[cogs] == (Decimal("10"), Decimal("0"))
         assert lines[asset] == (Decimal("0"), Decimal("10"))
         assert sum(d for d, _ in lines.values()) == sum(c for _, c in lines.values())
 

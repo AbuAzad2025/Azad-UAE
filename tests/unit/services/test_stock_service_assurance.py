@@ -32,6 +32,17 @@ def db_session(mocker):
     yield session
 
 
+@pytest.fixture(autouse=True)
+def _direct_service_caller_has_no_active_user(mocker):
+    """These tests call services directly, outside a request with a logged-in
+    user. The fail-closed tenant guard must therefore see no active user: the
+    explicit tenant carried by the product/warehouse row stands, just as it
+    does for a boot/seed/Celery caller. Without this, flask-login tries to load
+    ``current_app.login_manager`` on the bare Flask app fixture.
+    """
+    mocker.patch("utils.tenanting._resolve_user", return_value=None)
+
+
 def _product(**kwargs):
     p = MagicMock()
     p.id = kwargs.get("id", 1)
@@ -218,23 +229,29 @@ class TestResolveGlConceptAccount:
         with pytest.raises(GLMappingError):
             _resolve_gl_concept_account("INVENTORY_ASSET", "1140", tenant_id=1)
 
-    def test_static_fallback(self, mocker):
+    def test_static_fallback_is_refused(self, mocker):
+        # GL mapping is mandatory: a hardcoded account code must never be used
+        # as a fallback for a concept, because codes are only unique per tenant.
         mocker.patch(
             "services.gl_account_resolver.is_dynamic_gl_mapping_enabled",
             return_value=False,
         )
+        from services.gl_account_resolver import GLMappingError
         from services.stock_service import _resolve_gl_concept_account
 
-        assert _resolve_gl_concept_account("INVENTORY_ASSET", "9999", tenant_id=1) == "9999"
+        with pytest.raises(GLMappingError, match="refusing the legacy account fallback"):
+            _resolve_gl_concept_account("INVENTORY_ASSET", "9999", tenant_id=1)
 
-    def test_fallback_when_no_tenant(self, mocker):
+    def test_fallback_when_no_tenant_is_refused(self, mocker):
         mocker.patch(
             "services.gl_account_resolver.is_dynamic_gl_mapping_enabled",
             return_value=True,
         )
+        from services.gl_account_resolver import GLMappingError
         from services.stock_service import _resolve_gl_concept_account
 
-        assert _resolve_gl_concept_account("INVENTORY_ASSET", "1140", tenant_id=None) == "1140"
+        with pytest.raises(GLMappingError, match="Tenant is required"):
+            _resolve_gl_concept_account("INVENTORY_ASSET", "1140", tenant_id=None)
 
 
 class TestAddRemoveStock:
@@ -262,14 +279,20 @@ class TestAddRemoveStock:
 
 class TestAdjustStock:
     def test_happy_path_posts_gl(self, mocker, app):
-        movement = MagicMock()
+        # adjust_stock re-reads the movement quantity returned by create_movement
+        # to value the GL adjustment; the stub must carry a numeric quantity.
+        movement = MagicMock(quantity=Decimal("2"))
         mocker.patch("services.stock_service.StockService.create_movement", return_value=movement)
-        mocker.patch("services.stock_service.StockService._post_adjustment_gl")
+        # With a stubbed movement the real product row is absent; adjust_stock
+        # then delegates valuation to the GL path, which is mocked here.
+        mocker.patch("services.stock_service.db.session").get.return_value = None
+        mock_gl = mocker.patch("services.stock_service.StockService._post_adjustment_gl")
         from services.stock_service import StockService
 
         with app.app_context():
             result = StockService.adjust_stock(1, Decimal("2"), warehouse_id=5)
         assert result is movement
+        mock_gl.assert_called_once()
 
     def test_rollback_on_create_failure(self, mocker, app):
         mocker.patch("services.stock_service.db.session")

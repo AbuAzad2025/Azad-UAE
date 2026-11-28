@@ -278,7 +278,9 @@ class TestChequeServiceGaps:
         from services.cheque_service import process_cheque_cancel
 
         mocker.patch("services.cheque_service._create_cancel_journal_entry")
-        payment = mocker.patch("models.Payment")
+        # The service imports Payment from models.payment, so patch that module
+        # attribute (patching models.Payment alone leaves the real query in place).
+        payment = mocker.patch("models.payment.Payment")
         receipt = mocker.patch("models.receipt.Receipt")
         payments = payment.query.filter_by.return_value
         payments.filter.return_value = payments
@@ -417,11 +419,15 @@ class TestPosCheckoutRemainingArcs:
         response, _ = _pos_checkout(payload=_pos_payload(lines=lines), **env)
         assert response["success"] is True
 
-    def test_promotion_failure_is_swallowed(self, mocker):
+    def test_promotion_failure_refuses_checkout(self, mocker):
+        from services.pos_checkout_service import PosCheckoutError
+
         env = _pos_env(mocker, promotion_error=RuntimeError("promo down"))
         env["promotions_enabled"] = True
-        response, _ = _pos_checkout(payload=_pos_payload(), **env)
-        assert response["promotion_discount"] == 0.0
+        # A promotion engine that cannot evaluate the cart must not let the
+        # checkout continue with an unverified discount.
+        with pytest.raises(PosCheckoutError):
+            _pos_checkout(payload=_pos_payload(), **env)
 
     def test_paid_amount_parse_and_method_branches(self, mocker):
         env = _pos_env(mocker)

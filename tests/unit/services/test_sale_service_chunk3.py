@@ -563,8 +563,13 @@ class TestCreatePaymentFxAndGl:
             customer=MagicMock(apply_receipt=MagicMock()),
             exchange_rate=Decimal("3.8"),
             currency="USD",
+            # The full-settlement gate reads the remaining balance. This is a
+            # partial payment, so the open receivable stays revalued.
+            balance_due=Decimal("100"),
         )
         sale.recalculate_payment_status = MagicMock()
+        sale.payments = []
+        sale.returns = []
         payment = MagicMock(payment_number="PAY-FX", id=9)
         with (
             patch("services.sale_service.generate_number", return_value="PAY-FX"),
@@ -594,8 +599,11 @@ class TestCreatePaymentFxAndGl:
             customer=MagicMock(apply_receipt=MagicMock()),
             exchange_rate=Decimal("3.8"),
             currency="USD",
+            balance_due=Decimal("100"),
         )
         sale.recalculate_payment_status = MagicMock()
+        sale.payments = []
+        sale.returns = []
         payment = MagicMock(payment_number="PAY-SKIP", id=10)
         with (
             patch("services.sale_service.generate_number", return_value="PAY-SKIP"),
@@ -632,6 +640,8 @@ class TestCreatePaymentFxAndGl:
             exchange_rate=Decimal("3.0"),
             currency="EUR",
             amount_aed=Decimal("300"),
+            # Final settlement: the unrealized revaluation is unwound here.
+            balance_due=Decimal("0"),
         )
         sale.recalculate_payment_status = MagicMock()
         sale.payments = [MagicMock(payment_confirmed=True, amount_aed=Decimal("350"))]
@@ -643,6 +653,7 @@ class TestCreatePaymentFxAndGl:
             patch("services.sale_service.post_or_fail") as post,
             patch("services.sale_service.db.session") as db_sess,
             patch("services.sale_service.Payment", return_value=payment),
+            patch("services.fx_revaluation_service.reverse_sale_revaluation") as unwind,
         ):
             gl.get_payment_debit_account.return_value = "1100"
             gl.get_payment_debit_concept.return_value = "CASH"
@@ -657,6 +668,7 @@ class TestCreatePaymentFxAndGl:
         assert fx_lines[0]["debit"] == Decimal("50.000")
         assert fx_lines[1]["concept_code"] == "FX_GAIN"
         assert fx_lines[1]["credit"] == Decimal("50.000")
+        unwind.assert_called_once_with(sale.id, tenant_id=1)
 
     def test_no_fx_cross_currency_partial_settlement(self, app):
         from services.sale_service import SaleService
@@ -671,6 +683,7 @@ class TestCreatePaymentFxAndGl:
             exchange_rate=Decimal("3.0"),
             currency="EUR",
             amount_aed=Decimal("300"),
+            balance_due=Decimal("125"),
         )
         sale.recalculate_payment_status = MagicMock()
         sale.payments = [MagicMock(payment_confirmed=True, amount_aed=Decimal("175"))]
@@ -704,8 +717,11 @@ class TestCreatePaymentFxAndGl:
             customer=MagicMock(apply_receipt=MagicMock()),
             exchange_rate=Decimal("3.8"),
             currency="USD",
+            balance_due=Decimal("100"),
         )
         sale.recalculate_payment_status = MagicMock()
+        sale.payments = []
+        sale.returns = []
         payment = MagicMock(payment_number="PAY-CHQ", id=13, payment_confirmed=False)
         with (
             patch("services.sale_service.generate_number", return_value="PAY-CHQ"),

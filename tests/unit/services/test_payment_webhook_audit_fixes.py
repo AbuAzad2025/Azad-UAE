@@ -72,23 +72,29 @@ class TestWebhookDedupIsPerEvent:
         from extensions import cache
         from routes.payment_vault import WebhookDedupUnavailable, _is_duplicate_webhook
 
-        mocker.patch.object(cache, "get", side_effect=RuntimeError("redis down"))
+        # Dedup is an atomic cache.add claim, not a read-then-write marker.
+        mocker.patch.object(cache, "add", side_effect=RuntimeError("redis down"))
         with pytest.raises(WebhookDedupUnavailable):
             _is_duplicate_webhook("nowpayments", "p1:finished", fail_closed=True)
 
-    def test_marker_is_written_only_after_success(self, mocker):
+    def test_claim_is_atomic_and_there_is_no_second_marker(self, mocker):
         from extensions import cache
         from routes.payment_vault import _is_duplicate_webhook, _mark_webhook_processed
 
-        set_marker = mocker.patch.object(cache, "set")
-        mocker.patch.object(cache, "get", return_value=None)
+        claim = mocker.patch.object(cache, "add", return_value=True)
 
         assert _is_duplicate_webhook("nowpayments", "p1:finished", fail_closed=True) is False
-        set_marker.assert_not_called()
+        claim.assert_called_once()
+        assert "p1:finished" in claim.call_args.args[0]
 
+        # A replay loses the atomic claim and is refused.
+        claim.return_value = False
+        assert _is_duplicate_webhook("nowpayments", "p1:finished", fail_closed=True) is True
+
+        # The compatibility helper must not extend the claim's TTL.
+        calls_before = claim.call_count
         _mark_webhook_processed("nowpayments", "p1:finished")
-        set_marker.assert_called_once()
-        assert "p1:finished" in set_marker.call_args.args[0]
+        assert claim.call_count == calls_before
 
 
 class TestLegacyCallbackDedupCannotBePoisoned:

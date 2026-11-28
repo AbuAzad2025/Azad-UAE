@@ -562,7 +562,10 @@ class TestEXP20ArchiveRoundTrip:
             permissions=["manage_expenses"],
             branch=None,
         )
-        client.get("/auth/logout", follow_redirects=True)
+        # POST-only logout: a GET leaves the expense admin signed in, and the
+        # intruder's login becomes a no-op - the guard under test is never
+        # exercised by the foreign tenant.
+        client.post("/auth/logout", follow_redirects=True)
         _login(client, intruder)
 
         resp = client.post(f"/expenses/{row.id}/archive", follow_redirects=True)

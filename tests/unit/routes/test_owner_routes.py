@@ -228,6 +228,28 @@ def _model_class(**terminals):
     return cls
 
 
+def _real_model_class(**terminals):
+    """A real Python class with the same mocked surface as ``_model_class``.
+
+    Owner plan resolution uses ``isinstance(row, Package)``; a MagicMock
+    stand-in is not a type and makes that check raise TypeError. The class
+    still needs the orderable column stand-ins that ``active_packages_sorted``
+    uses to build its ORDER BY clause.
+    """
+    cls = type("Package", (), {})
+    cls.query = _model_query(**terminals)
+    for attr, val in _SAFE_MODEL_COLUMNS.items():
+        if attr == "id":
+            continue
+        setattr(cls, attr, val)
+    for attr in ("id", "warehouse_id", "branch_id", "sort_order"):
+        setattr(cls, attr, _orderable_col())
+    for attr in _ORDERABLE_COLUMNS:
+        setattr(cls, attr, _orderable_col())
+    cls.__table__ = MagicMock(columns=[MagicMock(name="id")])
+    return cls
+
+
 def _login_history_class(**terminals):
     """LoginHistory mock whose boolean columns behave like SQLAlchemy columns
     (support .is_()) so routes can build filters such as
@@ -723,7 +745,7 @@ def _owner_route_patches(mock_db=None, **overrides):
         ),
         (
             "models.package.Package",
-            patch("models.package.Package", _model_class(all=[])),
+            patch("models.package.Package", _real_model_class(all=[])),
         ),
         (
             "services.store_payment_method_service.StorePaymentMethodService.ensure_defaults",

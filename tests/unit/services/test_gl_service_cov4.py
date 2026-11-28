@@ -93,10 +93,16 @@ class TestAccountLists:
         assert isinstance(GLService.list_leaf_accounts_ordered("asset"), list)
         assert isinstance(GLService.list_leaf_accounts_ordered("no-such-type"), list)
 
-    def test_search_hit_and_miss(self, db_session, sample_tenant, sample_gl_accounts):
-        first = GLService.list_all_accounts()[0]
-        assert GLService.search_accounts(first.code[:3])
-        assert GLService.search_accounts("COV4-NOPE-ZZZ-999") == []
+    def test_search_hit_and_miss(self, db_session, sample_tenant, sample_gl_accounts, app):
+        from flask import g
+
+        # Account search is tenant-scoped through the active request context;
+        # without an explicit tenant the fail-closed query returns no rows.
+        with app.test_request_context():
+            g.active_tenant_id = sample_tenant.id
+            first = GLService.list_all_accounts()[0]
+            assert GLService.search_accounts(first.code[:3])
+            assert GLService.search_accounts("COV4-NOPE-ZZZ-999") == []
 
     def test_budgets_both_arcs(self, db_session, sample_tenant):
         assert GLService.list_active_budgets(sample_tenant.id) == []

@@ -9,6 +9,30 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 
+def _tenant_admin_role(db_session):
+    """The one role that satisfies @admin_required for a tenant-bound user.
+
+    ``admin_required`` deliberately refuses tenant-bound owners: platform
+    authority requires ``tenant_id=None``. A company user reaches the admin
+    surface only through the shared ``super_admin`` role, so statement tests
+    must attach that role (not a random per-test role) to their user.
+    """
+    from models import Permission, Role
+
+    role = db_session.query(Role).filter_by(slug="super_admin").first()
+    if role is None:
+        role = Role(name="Super Admin", slug="super_admin", is_active=True)
+        db_session.add(role)
+        db_session.flush()
+
+    missing = [p for p in Permission.query.all() if p not in role.permissions]
+    if missing:
+        role.permissions.extend(missing)
+        db_session.add(role)
+        db_session.flush()
+    return role
+
+
 class TestSupplierCreate:
     def test_supplier_create_auto_linked_to_tenant(self, app, db_session, client):
         """New supplier must be auto-linked to the active tenant."""
@@ -271,7 +295,7 @@ class TestSupplierBranchIsolation:
 class TestSupplierStatement:
     def test_statement_shows_purchases_and_payments(self, app, db_session, client):
         """Supplier statement must show purchases (debit) and payments (credit)."""
-        from models import Branch, Payment, Purchase, Role, Supplier, Tenant, User
+        from models import Branch, Payment, Purchase, Supplier, Tenant, User
 
         tid = uuid.uuid4().hex[:12]
         tenant = Tenant(
@@ -288,10 +312,7 @@ class TestSupplierStatement:
         db_session.add(branch)
         db_session.flush()
 
-        role = Role(name=f"R {tid}", slug=f"r-{tid}", is_active=True)
-        db_session.add(role)
-        grant_all_permissions(db_session, role)
-        db_session.flush()
+        role = _tenant_admin_role(db_session)
 
         user = User(
             username=f"acc-{tid}",
@@ -449,7 +470,6 @@ class TestSupplierChequeReport:
             Cheque,
             Payment,
             Purchase,
-            Role,
             Supplier,
             Tenant,
             User,
@@ -470,10 +490,7 @@ class TestSupplierChequeReport:
         db_session.add(branch)
         db_session.flush()
 
-        role = Role(name=f"R {tid}", slug=f"r-{tid}", is_active=True)
-        db_session.add(role)
-        grant_all_permissions(db_session, role)
-        db_session.flush()
+        role = _tenant_admin_role(db_session)
 
         user = User(
             username=f"chq-{tid}",

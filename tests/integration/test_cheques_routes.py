@@ -9,6 +9,23 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 
+def _tenant_admin_role(db_session):
+    """Shared super_admin role: the only role that passes @admin_required with a tenant."""
+    from models import Permission, Role
+
+    role = db_session.query(Role).filter_by(slug="super_admin").first()
+    if role is None:
+        role = Role(name="Super Admin", slug="super_admin", is_active=True)
+        db_session.add(role)
+        db_session.flush()
+    missing = [p for p in Permission.query.all() if p not in role.permissions]
+    if missing:
+        role.permissions.extend(missing)
+        db_session.add(role)
+        db_session.flush()
+    return role
+
+
 class TestChequesCreate:
     def test_create_incoming_cheque_gl_balanced(self, app, db_session, client):
         from models import Branch, Customer, Role, Tenant, User
@@ -751,7 +768,7 @@ class TestChequesViewEdit:
 
 class TestChequesDelete:
     def test_archive_cheque_with_links_soft_deletes(self, app, db_session, client):
-        from models import Branch, Role, Tenant, User
+        from models import Branch, Tenant, User
         from models.cheque import Cheque
         from services.gl_service import GLService
 
@@ -768,10 +785,7 @@ class TestChequesDelete:
         branch = Branch(tenant_id=tenant.id, name=f"B {tid}", code=f"B{tid[:4]}")
         db_session.add(branch)
         db_session.flush()
-        role = Role(name=f"R {tid}", slug=f"r-{tid}", is_active=True)
-        db_session.add(role)
-        grant_all_permissions(db_session, role)
-        db_session.flush()
+        role = _tenant_admin_role(db_session)
         user = User(
             username=f"chqdel-{tid}",
             email=f"chqdel-{tid}@t.com",

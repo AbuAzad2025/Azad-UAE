@@ -246,9 +246,11 @@
 
           {% set _mnt_mgmt = current_user.is_authenticated and current_user.has_permission('manage_maintenance') %}
           {% set _mnt_recv = current_user.is_authenticated and current_user.has_permission('maintenance_receive') %}
-          {% set _mnt_any = _mnt_mgmt or _mnt_recv %}
+          {# Read-only maintenance pages accept view_maintenance as an alternative. #}
+          {% set _mnt_view = current_user.is_authenticated and current_user.has_permission('view_maintenance') %}
+          {% set _mnt_any = _mnt_mgmt or _mnt_recv or _mnt_view %}
           {{ _tree('fas fa-screwdriver-wrench', t('Maintenance'), 'maintenance', _mnt_any) }}
-            {% if _mnt_mgmt %}
+            {% if _mnt_mgmt or _mnt_view %}
             <li class="nav-item">
               <a href="{{ url_for('maintenance.index') }}" class="nav-link">
                 <i class="fas fa-list nav-icon text-info" aria-hidden="true"></i>
@@ -264,7 +266,7 @@
               </a>
             </li>
             {% endif %}
-            {% if _mnt_mgmt %}
+            {% if _mnt_mgmt or _mnt_view %}
             <li class="nav-item">
               <a href="{{ url_for('maintenance.report') }}" class="nav-link">
                 <i class="fas fa-chart-bar nav-icon text-primary" aria-hidden="true"></i>
@@ -289,6 +291,8 @@
                 <p>{{ t('Warranty Audit') }}</p>
               </a>
             </li>
+            {% endif %}
+            {% if _mnt_mgmt %}
             <li class="nav-item">
               <a href="{{ url_for('maintenance.purchases') }}" class="nav-link">
                 <i class="fas fa-cart-arrow-down nav-icon text-secondary" aria-hidden="true"></i>

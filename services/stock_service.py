@@ -1099,6 +1099,10 @@ class StockService:
                 )
                 db.session.add(dest_pwc)
                 db.session.flush()
+                # Register the freshly created valuation row so the cost-history
+                # loop below can read its average cost (it would otherwise find
+                # None and crash with AttributeError).
+                _pwcs[to_wh.id] = dest_pwc
             dest_pwc.total_quantity = (dest_pwc.total_quantity + qty).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
             dest_pwc.total_value = (dest_pwc.total_value + transfer_value).quantize(
                 Decimal("0.001"), rounding=ROUND_HALF_UP

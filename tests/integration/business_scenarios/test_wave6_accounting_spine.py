@@ -102,7 +102,7 @@ def _tenant_scope(app, tenant):
         yield
 
 
-def _post(entry, user_id=None):
+def _post(entry, user_id=None, tenant_id=None):
     """Drive the real two-phase lifecycle: draft -> validated -> posted.
 
     GLService.create_journal_entry writes status="draft" and explicitly says it
@@ -114,14 +114,22 @@ def _post(entry, user_id=None):
     refuses anything not already "validated". So an entry only reaches the ledger
     after two further steps, and a wave-6 test that assumed create_journal_entry
     posted anything was asserting the wrong contract.
+
+    The manager also no longer adopts the tenant from the row it just looked up:
+    a caller must name the tenant (or have an active one), otherwise the lookup
+    answers 404 rather than let a guessed global id cross a tenant boundary.
+    Outside a request there is no active tenant, so the entry's own tenant is
+    passed explicitly - otherwise the row is found and then refused anyway.
     """
     from services.advanced_journal_manager import AdvancedJournalEntryManager
 
     # user_id is the posting user, not the tenant. Both columns are nullable, and
     # the transition is what matters here - who posted is asserted separately in
     # the period-close scenario, where a real user exists.
-    AdvancedJournalEntryManager.validate_entry(entry.id, user_id)
-    AdvancedJournalEntryManager.post_entry(entry.id, user_id)
+    tid = tenant_id if tenant_id is not None else entry.tenant_id
+    assert tid is not None, "the test entry must carry a tenant for the guarded manager"
+    AdvancedJournalEntryManager.validate_entry(entry.id, user_id, tenant_id=tid)
+    AdvancedJournalEntryManager.post_entry(entry.id, user_id, tenant_id=tid)
     return entry
 
 
@@ -228,6 +236,36 @@ class TestS27JournalBalancing:
 
         after = ledger.balance(cash, ledger_tenant.id)
         assert after - cash_before == pytest.approx(100, abs=1), f"cash moved {cash_before} -> {after}, expected 100"
+
+    def test_a_foreign_tenant_cannot_look_up_and_post_our_entry(self, db_session, ledger_tenant):
+        """The manager refuses to adopt a tenant from a row found by global id.
+
+        Passing a different tenant id must not let the caller validate or post
+        somebody else's draft. A 404 is the deliberate answer: the entry does not
+        exist *in that tenant*, so revealing that the id exists elsewhere would
+        itself be a cross-tenant leak.
+        """
+        from werkzeug.exceptions import NotFound
+
+        from services.advanced_journal_manager import AdvancedJournalEntryManager
+        from services.gl_service import GLService
+
+        entry = GLService.create_journal_entry(
+            datetime.now(UTC),
+            "tenant boundary probe",
+            _balanced_lines(ledger_tenant.id, "100"),
+            tenant_id=ledger_tenant.id,
+        )
+        db_session.commit()
+
+        assert entry.status == "draft"
+        with pytest.raises(NotFound):
+            AdvancedJournalEntryManager.post_entry(entry.id, None, tenant_id=99999999)
+
+        db_session.expire_all()
+        assert db_session.get(type(entry), entry.id).status == "draft", (
+            "a foreign tenant's post call moved our entry out of draft"
+        )
 
 
 class TestS28FiscalPeriodClose:

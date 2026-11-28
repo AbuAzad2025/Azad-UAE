@@ -366,6 +366,12 @@ class TestExportService:
             def __getitem__(self, col):
                 return [_BadCell()]
 
+            @staticmethod
+            def iter_rows():
+                # The text-coercion pass reads every cell and does not swallow
+                # errors; the width loop below is the one that does.
+                return [[SimpleNamespace(value="v", data_type="s")]]
+
         class _FakeWB:
             def __init__(self):
                 self.active = _FakeWS()

@@ -234,9 +234,11 @@
       </form>
       {# Clearing a stored secret is its own confirmed POST — never a side
          effect of saving the compliance form. #}
-      <form id="clearSecretForm" method="POST" action="{{ url_for('owner.clear_tax_secret') }}" class="d-none">
+      {# The route takes the secret name as a path segment. Build a URL template
+         once and substitute the clicked secret before submitting. #}
+      <form id="clearSecretForm" method="POST"
+            action="{{ url_for('owner.clear_tax_secret', secret_name='__SECRET_NAME__') }}" class="d-none">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-        <input type="hidden" name="secret_name" value="" aria-label="secret name to clear">
       </form>
     </div>
   </div>
@@ -280,7 +282,7 @@
     if (!btn) return;
     if (!confirm({{ _('سيُحذف السر المخزن نهائياً. هل أنت متأكد؟')|tojson }})) return;
     const form = document.getElementById('clearSecretForm');
-    form.querySelector('input[name="secret_name"]').value = btn.dataset.secret;
+    form.action = form.action.replace('__SECRET_NAME__', encodeURIComponent(btn.dataset.secret));
     form.submit();
   });
 })();

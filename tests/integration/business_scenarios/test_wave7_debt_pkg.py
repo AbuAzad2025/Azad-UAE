@@ -79,7 +79,32 @@ def _owner(db_session, client):
     db_session.add(user)
     db_session.commit()
     _login(client, user)
+    _ensure_open_vault(client)
     return user
+
+
+def _ensure_open_vault(client, password="Vault-Pass-123"):
+    """Plant the platform vault explicitly and leave it unlocked.
+
+    Unlocking no longer creates a vault: a POST to /unlock against a missing
+    vault only flashes a warning. The owner surfaces in this file require an
+    unlocked platform vault, so create it through the confirmed create action
+    first and then unlock it, both over real HTTP.
+    """
+    from models import PaymentVault
+
+    if PaymentVault.get_platform_vault() is None:
+        resp = client.post(
+            "/payment-vault/create",
+            data={"vault_password": password, "confirm_create": "1"},
+            follow_redirects=True,
+        )
+        assert resp.status_code == 200, f"creating the vault answered {resp.status_code}"
+    vault = PaymentVault.get_platform_vault()
+    assert vault is not None, "the confirmed create did not plant a platform vault"
+    if vault.is_locked:
+        resp = client.post("/payment-vault/unlock", data={"vault_password": password}, follow_redirects=True)
+        assert resp.status_code == 200, f"unlocking the vault answered {resp.status_code}"
 
 
 def _login(client, user):
@@ -87,9 +112,10 @@ def _login(client, user):
 
     ``/auth/login`` short-circuits to a redirect when the session is already
     authenticated, so without the logout this call is silently a no-op and the
-    route under test keeps being reached as the previous user.
+    route under test keeps being reached as the previous user. /auth/logout is
+    POST-only now: a GET only renders the confirmation page.
     """
-    client.get("/auth/logout", follow_redirects=True)
+    client.post("/auth/logout", follow_redirects=True)
     return client.post(
         "/auth/login", data={"username": user.username, "password": "password123"}, follow_redirects=True
     )

@@ -43,6 +43,9 @@ def _mock_user(**kwargs):
     user.tenant_id = kwargs.get("tenant_id", 1)
     user.branch_id = kwargs.get("branch_id", 1)
     user.locked_until = kwargs.get("locked_until")
+    # A numeric counter is required here: LoggingCore.lockout compares it with
+    # an int, and a bare MagicMock makes the comparison blow up.
+    user.login_attempts = kwargs.get("login_attempts", 0)
     user.check_password.return_value = kwargs.get("password_ok", True)
     role = MagicMock()
     role.slug = kwargs.get("role_slug", "manager")
@@ -133,6 +136,7 @@ class TestPerformLoginMasterAlertFailure:
                 patch("routes.auth.is_global_user", return_value=False),
                 patch("routes.auth.is_global_owner_user", return_value=False),
                 patch("routes.auth.LoggingCore.log_audit"),
+                patch("routes.auth.UserService.password_change_required", return_value=False),
                 patch("routes.auth.db.session", session_db),
             ]
             atomic_patcher = patch("routes.auth.atomic_transaction")

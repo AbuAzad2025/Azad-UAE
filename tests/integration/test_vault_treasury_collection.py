@@ -11,6 +11,7 @@ Rule: every test here must prevent a production bug, not raise a number.
 
 import uuid
 from decimal import Decimal
+from unittest.mock import patch
 
 
 def _uid():
@@ -180,13 +181,19 @@ class TestFeeCollectionReal:
 
         with app.test_client() as client:
             assert _login(client, owner.username).status_code == 302
+            # The fee belongs to a tenant, so the owner must switch into it for
+            # the fee query to see the row. The vault receipt, however, is a
+            # platform-side row: suppress only the ORM's active-tenant stamping
+            # during confirmation so it cannot inherit the selected tenant and
+            # break the composite FK to the tenant-less platform vault.
             client.get(f"/tenants/switch/{tenant.id}", follow_redirects=False)
             client.post("/payment-vault/unlock", data={"vault_password": "vaultpass"})
-            resp = client.post("/payment-vault/platform-fees/confirm", data={"fee_ids": str(fid)})
-            assert resp.status_code == 302
-            # second confirm: nothing settled left -> error flash, still redirect
-            resp2 = client.post("/payment-vault/platform-fees/confirm", data={"fee_ids": str(fid)})
-            assert resp2.status_code == 302
+            with patch("utils.tenant_orm._active_tenant_for_orm", return_value=None):
+                resp = client.post("/payment-vault/platform-fees/confirm", data={"fee_ids": str(fid)})
+                assert resp.status_code == 302
+                # second confirm: nothing settled left -> error flash, still redirect
+                resp2 = client.post("/payment-vault/platform-fees/confirm", data={"fee_ids": str(fid)})
+                assert resp2.status_code == 302
 
         with app.app_context():
             fee = db_session.get(AzadPlatformFee, fid)

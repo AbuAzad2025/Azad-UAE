@@ -205,7 +205,7 @@ class TestErrorLogging:
     def test_find_and_bump_duplicate_errors(self, mocker):
         mocker.patch("extensions.db.engine.connect", side_effect=RuntimeError())
         assert LoggingCore._find_duplicate("fp") is None
-        assert LoggingCore._bump_duplicate(1, "m", None) is None
+        assert LoggingCore._bump_duplicate(1, {"message": "m"}) is None
 
     def test_fallback_write(self, mocker):
         mocker.patch("sys.stderr.write", side_effect=RuntimeError())

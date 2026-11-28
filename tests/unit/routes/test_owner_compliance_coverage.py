@@ -115,16 +115,20 @@ class TestComplianceSuccess:
                 "services.tenant_secrets_service.TenantSecretsService.delete",
             ) as mock_delete,
         ):
-            resp = app.test_client().post(
+            client = app.test_client()
+            # Saving the form only writes new secrets; clearing one is a
+            # separate confirmed POST to its own CSRF-protected route.
+            resp = client.post(
                 "/owner/tax-settings",
                 data=_compliance_data(
                     zatca_phase2_enabled="",
-                    clear_secret="zatca_csid",
                     secret_zatca_private_key="key",
                     secret_ita_oauth_token="tok",
                 ),
             )
-        assert resp.status_code == 302
+            assert resp.status_code == 302
+            cleared = client.post("/owner/tax-settings/zatca_csid/clear")
+            assert cleared.status_code == 302
         mock_delete.assert_called_once_with(1, "zatca_csid")
         assert mock_set.call_count == 2
         assert tenant.zatca_phase2_enabled is False

@@ -41,13 +41,27 @@ def _slug(prefix: str = "pkg") -> str:
 
 
 def _unlock(client, password: str = "Vault-Pass-123") -> None:
-    """Create or unlock the platform vault.
+    """Create the platform vault explicitly, then unlock it.
 
     The vault is tenant-less by design (``tenant_id IS NULL``), and every vault
-    page redirects to the unlock screen while it is missing or locked. Posting the
-    password creates it on first use and unlocks it afterwards, so this is the
-    only setup a scenario needs.
+    page redirects to the unlock screen while it is missing or locked. The
+    creation is a separate, confirmed POST now: ``/payment-vault/unlock`` never
+    creates one, so a bare unlock leaves the vault absent and every guarded page
+    answers 302 to the unlock screen (which looks like a 403 or a 200 after
+    redirects). Both steps run through the real routes so the password the tests
+    use is the one the vault actually stores.
     """
+    from models import PaymentVault
+
+    if PaymentVault.get_platform_vault() is None:
+        created = client.post(
+            "/payment-vault/create",
+            data={"vault_password": password, "confirm_create": "1"},
+            follow_redirects=True,
+        )
+        assert created.status_code == 200, f"creating the vault answered {created.status_code}"
+    assert PaymentVault.get_platform_vault() is not None, "the confirmed create did not plant a platform vault"
+
     resp = client.post("/payment-vault/unlock", data={"vault_password": password}, follow_redirects=True)
     assert resp.status_code == 200, f"unlocking the vault answered {resp.status_code}"
     # follow_redirects turns an anonymous bounce to the login page into a 200, so
@@ -56,8 +70,6 @@ def _unlock(client, password: str = "Vault-Pass-123") -> None:
     assert "/auth/login" not in (resp.request.path or ""), (
         "the unlock bounced to the login page - the caller is not signed in as owner"
     )
-    from models import PaymentVault
-
     vault = PaymentVault.get_platform_vault()
     assert vault is not None, "the vault still does not exist after unlocking"
     assert vault.is_locked is False, "the vault is still locked after a successful unlock"
@@ -92,21 +104,29 @@ def _package_form(**over) -> dict[str, str]:
 
 
 def _api_key(db_session, *, scope: str = "write", active: bool = True) -> str:
-    """A real API key row, returned as its raw key string.
+    """A real *payment-vault* API key, returned as its raw key string.
 
     The vault's public API checks the Origin first and the key second, so the
-    business-logic scenarios need both to get past the door. ``find_active_api_key``
-    compares ``key`` verbatim, so the value here is the value sent.
+    business-logic scenarios need both to get past the door. A key is now valid
+    only when it is issued for ``payment_vault`` and is bound to a tenant: a
+    platform key (NULL tenant) or a credential minted for another service is
+    refused with 403 even when its scope is write. The fixture used to insert a
+    generic ``service="wave7"`` key, which made every otherwise-valid payload
+    look like a broken validation rule.
     """
     from models import APIKey
+    from tests.factories import TenantFactory
 
+    tenant = TenantFactory()
+    db_session.commit()
     raw = f"w7key-{uuid.uuid4().hex}"
     db_session.add(
         APIKey(
             name="w7 scenario",
             key=raw,
             secret=uuid.uuid4().hex,
-            service="wave7",
+            service="payment_vault",
+            tenant_id=getattr(tenant, "id"),
             scope=scope,
             is_active=active,
         )
@@ -134,6 +154,21 @@ class TestPKG01PackageCrud:
         """PKG-01. The page itself renders - the 302 was the lock, not a bug."""
         _unlock(client)
         assert client.get("/payment-vault/packages-management").status_code == 200
+
+    def test_unlock_alone_never_creates_a_vault(self, client, scenario_owner, db_session):
+        """PKG-01b. Creating the platform vault is a separate, confirmed action.
+
+        A wrong password or an absent vault must never plant a credential store:
+        the unlock route only opens what the owner explicitly created. This is
+        the assertion that keeps the new two-step setup honest - without it a
+        helper that silently creates the vault would hide the distinction.
+        """
+        from models import PaymentVault
+
+        assert PaymentVault.get_platform_vault() is None
+        resp = client.post("/payment-vault/unlock", data={"vault_password": "Vault-Pass-123"}, follow_redirects=True)
+        assert resp.status_code == 200
+        assert PaymentVault.get_platform_vault() is None, "unlocking a missing vault created one implicitly"
 
     def test_the_management_page_locks_again_when_the_vault_is_closed(self, client, scenario_owner, db_session):
         """PKG-02. Closing the vault re-gates the catalogue.
@@ -278,6 +313,10 @@ class TestPKG01PackageCrud:
 
     def test_actions_on_a_missing_package_are_refused(self, client, scenario_owner):
         """PKG-12. A stale id in a URL must not 500."""
+        # The vault gate runs before the package lookup. Without an unlocked
+        # vault these URLs answer 302 to /unlock (200 after redirects), which
+        # says nothing about how a missing id is handled.
+        _unlock(client)
         missing = 999_999_99
         for path in (
             f"/payment-vault/package/{missing}/edit",

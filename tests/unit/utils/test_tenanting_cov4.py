@@ -11,7 +11,9 @@ import utils.tenanting as tn
 
 
 def _user(**kw):
-    base = {"is_authenticated": True, "is_owner": False, "tenant_id": 7, "id": 1}
+    # Platform authority requires tenant_id=None; an owner with a tenant is a
+    # company user and must not be able to switch active tenant context.
+    base = {"is_authenticated": True, "is_owner": False, "tenant_id": None if kw.get("is_owner") else 7, "id": 1}
     base.update(kw)
     return SimpleNamespace(**base)
 

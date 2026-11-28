@@ -57,6 +57,8 @@ def _receipt_mock():
     receipt = MagicMock()
     receipt.amount = Decimal("12.500")
     receipt.receipt_number = "MR-COVERAGE"
+    # An archived (reversed) receipt is not a payment the customer made.
+    receipt.is_archived = False
     return receipt
 
 
@@ -344,6 +346,16 @@ class TestEndpointsWithoutCoverage:
             response = maintenance_client.get(f"/maintenance/{mo_order.id}/receipt-print")
         assert response.status_code == 200
         render.assert_called_once()
+
+    def test_archived_receipts_are_not_printed(self, maintenance_client, mo_order):
+        order = MagicMock()
+        archived = _receipt_mock()
+        archived.is_archived = True
+        order.receipts = [archived]
+        with patch("routes.maintenance._order_or_404", return_value=order):
+            response = maintenance_client.get(f"/maintenance/{mo_order.id}/receipt-print", follow_redirects=False)
+        assert response.status_code == 302
+        assert "/maintenance/" in response.headers.get("Location", "")
 
     def test_a_missing_purchase_order_is_a_404(self, maintenance_client):
         assert maintenance_client.get("/maintenance/purchases/999999").status_code == 404

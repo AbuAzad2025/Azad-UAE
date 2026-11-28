@@ -61,8 +61,9 @@ class TestGenericWebhookDedupCacheError:
     def test_cache_failure_fails_closed(self, client, app, mocker):
         """A public webhook must not be processed with dedup disabled."""
         app.config["BILLING_WEBHOOK_SECRET"] = "cov-secret"
-        mocker.patch("extensions.cache.get", side_effect=RuntimeError("redis down"))
-        mocker.patch("extensions.cache.set", side_effect=RuntimeError("redis down"))
+        # Dedup is an atomic cache.add claim now; a cache outage must fail
+        # closed rather than let the payment through unchecked.
+        mocker.patch("extensions.cache.add", side_effect=RuntimeError("redis down"))
         provision = mocker.patch(
             "services.saas_provisioning_service.SaaSProvisioningService.activate_purchased_package",
             return_value={"tenant_id": 3},

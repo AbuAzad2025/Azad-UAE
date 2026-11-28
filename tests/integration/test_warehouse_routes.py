@@ -332,12 +332,23 @@ class TestWarehouseCreate:
         db_session.add(branch)
         db_session.flush()
 
-        # Use a dedicated role: mutating the shared super_admin role would leak
-        # permissions into every other integration test.
-        role = Role(name=f"Admin {tid}", slug=f"wh-admin-{tid}", is_active=True)
-        db_session.add(role)
-        db_session.flush()
-        _grant_permissions(db_session, role, "manage_warehouse", "manage_products")
+        # /warehouse/create is an admin surface: @admin_required rejects a
+        # tenant-bound owner unless their role is the shared super_admin role.
+        # Add the two codes the route checks without replacing the role's other
+        # permissions, so the shared row stays intact for the rest of the suite.
+        from models import Permission
+
+        role = db_session.query(Role).filter_by(slug="super_admin").first()
+        if role is None:
+            role = Role(name="Super Admin", slug="super_admin", is_active=True)
+            db_session.add(role)
+            db_session.flush()
+        wanted = {"manage_warehouse", "manage_products"}
+        missing = [p for p in Permission.query.filter(Permission.code.in_(wanted)).all() if p not in role.permissions]
+        if missing:
+            role.permissions.extend(missing)
+            db_session.add(role)
+            db_session.flush()
 
         user = User(
             username=f"whadmin-{tid}",

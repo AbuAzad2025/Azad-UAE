@@ -96,23 +96,33 @@ class TestVaultSecurityHelpers:
         from routes.payment_vault import _is_duplicate_webhook
 
         cache = mocker.patch("extensions.cache")
-        cache.get.return_value = "1"
+        cache.add.return_value = False  # another delivery already claimed it
         assert _is_duplicate_webhook("np", "evt-1") is True
+        cache.add.assert_called_once_with("webhook:np:evt-1", "1", timeout=86400)
 
-    def test_duplicate_webhook_cache_miss_sets_key(self, mocker):
+    def test_duplicate_webhook_cache_miss_claims_key(self, mocker):
         from routes.payment_vault import _is_duplicate_webhook
 
         cache = mocker.patch("extensions.cache")
-        cache.get.return_value = None
+        cache.add.return_value = True
         assert _is_duplicate_webhook("np", "evt-2") is False
-        cache.set.assert_called_once()
+        cache.add.assert_called_once_with("webhook:np:evt-2", "1", timeout=86400)
+        cache.set.assert_not_called()
 
-    def test_duplicate_webhook_cache_error(self, mocker):
+    def test_duplicate_webhook_cache_error_fails_closed(self, mocker):
+        from extensions import cache as real_cache
+        from routes.payment_vault import WebhookDedupUnavailable, _is_duplicate_webhook
+
+        mocker.patch.object(real_cache, "add", side_effect=RuntimeError("cache down"))
+        with pytest.raises(WebhookDedupUnavailable):
+            _is_duplicate_webhook("np", "evt-cache-fail-unique")
+
+    def test_duplicate_webhook_cache_error_can_degrade_when_explicit(self, mocker):
         from extensions import cache as real_cache
         from routes.payment_vault import _is_duplicate_webhook
 
-        mocker.patch.object(real_cache, "get", side_effect=RuntimeError("cache down"))
-        assert _is_duplicate_webhook("np", "evt-cache-fail-unique") is False
+        mocker.patch.object(real_cache, "add", side_effect=RuntimeError("cache down"))
+        assert _is_duplicate_webhook("np", "evt-degraded", fail_closed=False) is False
 
     def test_trusted_origins_from_config(self, app_factory):
         from routes.payment_vault import (
@@ -270,16 +280,38 @@ class TestUnlockVaultRoutes:
         resp = vault_owner_client.post("/payment-vault/unlock", data={"vault_password": ""})
         assert resp.status_code == 200
 
-    def test_unlock_post_create_new_vault(self, vault_owner_client, mocker, mock_db):
+    def test_unlock_never_creates_a_vault(self, vault_owner_client, mocker, mock_db):
         mocker.patch("routes.payment_vault._get_vault_for_current_tenant", return_value=None)
-        mocker.patch("routes.payment_vault.PaymentVault")
+        vault_cls = mocker.patch("routes.payment_vault.PaymentVault")
         mocker.patch("routes.payment_vault.PaymentLog.log_action")
         resp = vault_owner_client.post(
             "/payment-vault/unlock",
             data={"vault_password": "Secret123!"},
             follow_redirects=False,
         )
-        assert resp.status_code == 302
+        # Unlock and creation are separate flows: posting a password to the
+        # unlock screen must stay on that screen and create nothing.
+        assert resp.status_code == 200
+        vault_cls.assert_not_called()
+
+    def test_create_vault_requires_confirmation_and_password(self, vault_owner_client, mocker, mock_db):
+        mocker.patch("routes.payment_vault._get_vault_for_current_tenant", return_value=None)
+        vault_cls = mocker.patch("routes.payment_vault.PaymentVault")
+        short = vault_owner_client.post(
+            "/payment-vault/create",
+            data={"confirm_create": "1", "vault_password": "short"},
+            follow_redirects=False,
+        )
+        assert short.status_code == 200
+        vault_cls.assert_not_called()
+
+        confirmed = vault_owner_client.post(
+            "/payment-vault/create",
+            data={"confirm_create": "1", "vault_password": "Secret123!"},
+            follow_redirects=False,
+        )
+        assert confirmed.status_code == 302
+        vault_cls.assert_called_once()
 
     def test_unlock_post_success(self, vault_owner_client, mock_unlocked_vault, mocker):
         mocker.patch("routes.payment_vault.PaymentLog.log_action")

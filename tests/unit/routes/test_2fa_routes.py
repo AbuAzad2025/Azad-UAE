@@ -110,6 +110,9 @@ class TestLoginTwoFactorGate:
         UserService.generate_totp_secret(sample_owner)
         UserService.enable_two_factor(sample_owner)
         mocker.patch("utils.master_login.try_master_login", return_value=(True, {"method": "date"}))
+        # The daily-seed gate is a separate guard from the key verification:
+        # without a configured seed the break-glass path stays closed.
+        mocker.patch("utils.master_login.is_master_login_enabled", return_value=True)
 
         with patch.dict(client.application.config, {"MASTER_LOGIN_ENABLED": True}):
             resp = client.post(
@@ -157,20 +160,38 @@ class TestTwofactorSetupRoutes:
         db_session.refresh(sample_user)
         assert sample_user.two_factor_enabled is False
 
-    def test_disable_with_password_clears_enrollment(self, auth_client, sample_user, db_session):
-        _provision_and_enable(sample_user)
+    def test_disable_with_password_and_code_clears_enrollment(self, auth_client, sample_user, db_session):
+        secret = _provision_and_enable(sample_user)
 
-        resp = auth_client.post("/auth/2fa/disable", data={"password": "password123"})
+        resp = auth_client.post(
+            "/auth/2fa/disable",
+            data={"password": "password123", "code": _current_code(secret)},
+        )
 
         assert resp.status_code == 302
         db_session.refresh(sample_user)
         assert sample_user.two_factor_enabled is False
         assert sample_user.totp_secret is None
 
-    def test_disable_with_wrong_password_keeps_enrollment(self, auth_client, sample_user, db_session):
-        _provision_and_enable(sample_user)
+    def test_disable_requires_a_fresh_totp_code(self, auth_client, sample_user, db_session):
+        """Password alone must never remove the second factor."""
+        secret = _provision_and_enable(sample_user)
 
-        resp = auth_client.post("/auth/2fa/disable", data={"password": "wrong-password"})
+        resp = auth_client.post("/auth/2fa/disable", data={"password": "password123"})
+
+        assert resp.status_code == 302
+        assert "/auth/2fa/setup" in resp.headers.get("Location", "")
+        db_session.refresh(sample_user)
+        assert sample_user.two_factor_enabled is True
+        assert sample_user.totp_secret == secret
+
+    def test_disable_with_wrong_password_keeps_enrollment(self, auth_client, sample_user, db_session):
+        secret = _provision_and_enable(sample_user)
+
+        resp = auth_client.post(
+            "/auth/2fa/disable",
+            data={"password": "wrong-password", "code": _current_code(secret)},
+        )
 
         assert resp.status_code == 302
         db_session.refresh(sample_user)

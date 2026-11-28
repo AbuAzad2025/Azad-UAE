@@ -115,14 +115,15 @@ class TestStockConcurrencyGuard:
                 GLJournalEntry.reference_id.in_(sale_ids),
                 GLJournalEntry.reference_type.in_([GLRef.SALE, GLRef.SALE_COGS]),
             ).all()
-            from models import SaleLine
+            from models import JournalEntryAudit, SaleLine
 
+            entry_ids = [e.id for e in entries]
             SaleLine.query.filter(SaleLine.sale_id.in_(sale_ids)).delete(synchronize_session=False)
-            GLJournalLine.query.filter(GLJournalLine.entry_id.in_([e.id for e in entries])).delete(
+            # Audits hold a RESTRICT FK to the journal entry; delete them first.
+            JournalEntryAudit.query.filter(JournalEntryAudit.journal_entry_id.in_(entry_ids)).delete(
                 synchronize_session=False
             )
-            GLJournalEntry.query.filter(GLJournalEntry.id.in_([e.id for e in entries])).delete(
-                synchronize_session=False
-            )
+            GLJournalLine.query.filter(GLJournalLine.entry_id.in_(entry_ids)).delete(synchronize_session=False)
+            GLJournalEntry.query.filter(GLJournalEntry.id.in_(entry_ids)).delete(synchronize_session=False)
             Sale.query.filter(Sale.id.in_(sale_ids)).delete(synchronize_session=False)
             db_session.commit()

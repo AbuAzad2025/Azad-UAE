@@ -76,14 +76,17 @@ class TestResolveGlConceptAccount:
         with pytest.raises(GLMappingError):
             _resolve_gl_concept_account("INVENTORY_ASSET", "1140", tenant_id=1)
 
-    def test_static_fallback(self, mocker):
+    def test_static_fallback_is_refused(self, mocker):
+        from services.gl_account_resolver import GLMappingError
+
         mocker.patch(
             "services.gl_account_resolver.is_dynamic_gl_mapping_enabled",
             return_value=False,
         )
-        # When dynamic mapping is disabled, falls back to the provided fallback code
-        code = _resolve_gl_concept_account("INVENTORY_ASSET", "9999", tenant_id=1)
-        assert code == "9999"
+        # A concept must resolve through the tenant's mapping; a hardcoded code
+        # would be only unique per tenant and could post to another tenant.
+        with pytest.raises(GLMappingError, match="refusing the legacy account fallback"):
+            _resolve_gl_concept_account("INVENTORY_ASSET", "9999", tenant_id=1)
 
 
 class TestCreateMovement:

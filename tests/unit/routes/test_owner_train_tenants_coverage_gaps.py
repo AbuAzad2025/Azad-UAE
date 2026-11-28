@@ -79,9 +79,11 @@ class TestAdvancedUploadBranches:
             ops.active_ai_tenants.return_value = []
             imp.get_safe_filename.return_value = "t.xlsx"
             imp.import_from_excel.return_value = {"success": True, "processed": 2, "total": 2}
+            # The upload path validates the bytes against the extension; a
+            # minimal xlsx starts with the PK zip signature.
             resp = owner_client.post(
                 "/owner/ai-training/upload?tenant_id=7",
-                data={"file": (io.BytesIO(b"xlsx"), "t.xlsx"), "tenant_id": "7"},
+                data={"file": (io.BytesIO(b"PK\x03\x04fake-xlsx"), "t.xlsx"), "tenant_id": "7"},
                 content_type="multipart/form-data",
             )
         assert resp.status_code == 302
@@ -435,14 +437,15 @@ def _post_integration(client, service, data, *, tenant_id=1):
         patch("routes.owner.settings.get_active_tenant_id", return_value=tenant_id),
         patch("routes.owner.settings._invalidate_owner_changes"),
         patch("services.shipping_config_service.ShippingConfigService") as shipping,
+        patch("services.integration_service.IntegrationService.merge_config") as merge,
     ):
         resp = client.post(f"/owner/integrations/update/{service}", data=data)
-    return resp, integration, shipping
+    return resp, integration, shipping, merge
 
 
 class TestIntegrationCarrierBranches:
     def test_shipping_branch_sets_all_carrier_secrets(self, owner_client):
-        resp, integration, shipping = _post_integration(
+        resp, integration, shipping, merge = _post_integration(
             owner_client,
             "shipping",
             {
@@ -458,10 +461,12 @@ class TestIntegrationCarrierBranches:
         )
         assert resp.status_code == 302
         assert shipping.set_carrier_secret.call_count == 7
-        integration.set_config.assert_called_once_with({})
+        # The non-secret config is merged into the existing row, never replaced.
+        merge.assert_called_once_with("shipping", {})
+        integration.set_config.assert_not_called()
 
     def test_sms_branch_sets_all_sms_secrets(self, owner_client):
-        resp, integration, shipping = _post_integration(
+        resp, integration, shipping, merge = _post_integration(
             owner_client,
             "sms",
             {
@@ -474,12 +479,14 @@ class TestIntegrationCarrierBranches:
         )
         assert resp.status_code == 302
         assert shipping.set_sms_secret.call_count == 3
-        integration.set_config.assert_called_once_with({"provider": "twilio"})
+        merge.assert_called_once_with("sms", {"provider": "twilio"})
+        integration.set_config.assert_not_called()
 
     @pytest.mark.parametrize("service", ["shipping", "sms"])
     def test_carrier_branch_without_active_tenant(self, owner_client, service):
-        resp, _, shipping = _post_integration(owner_client, service, {}, tenant_id=None)
+        resp, _, shipping, merge = _post_integration(owner_client, service, {}, tenant_id=None)
         assert resp.status_code == 400
+        merge.assert_not_called()
         if service == "shipping":
             shipping.set_carrier_secret.assert_not_called()
         else:

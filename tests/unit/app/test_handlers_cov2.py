@@ -38,7 +38,9 @@ class TestTenantIsolationHtmlCov2:
             cov2_handlers_app.test_request_context("/page"),
         ):
             result = handler(TenantIsolationError("cross-tenant denied"))
-        flash_mock.assert_called_once_with("cross-tenant denied", "danger")
+        # Details stay in the security log; the browser only gets the generic
+        # refusal so it cannot be used to probe for cross-tenant records.
+        flash_mock.assert_called_once_with("طلب غير مسموح: تعذر الوصول إلى المورد المطلوب.", "danger")
         render_mock.assert_called_once_with("errors/403.html")
         body, status = result
         assert status == 403

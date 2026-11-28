@@ -123,6 +123,9 @@ def test_purchase_branches(db_session, sample_tenant, sample_user):
 
 def test_summaries_and_numbers_and_factory(db_session, sample_tenant, sample_user):
     ex = _executor(sample_tenant.id, sample_user=sample_user)
+    # Cost prices and margins are privileged data. The helper builds a bare
+    # user stub, so grant the permission on the executor directly here.
+    ex._can_see_costs = MagicMock(return_value=True)
     s = ex.sales_summary()
     assert s["success"] is True and s["count"] >= 0
     p = ex.profit_summary()

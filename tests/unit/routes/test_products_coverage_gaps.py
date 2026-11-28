@@ -325,11 +325,19 @@ class TestImportJobConfirm:
         return job
 
     def test_dry_run_job_is_reset(self, gap_client):
+        from services.import_job_service import _UPLOAD_PAYLOAD_KEY
+
         job = self._job(ProductImportJobStatus.DRY_RUN_COMPLETE)
+        job.tenant_id = 42
+        job.original_filename = "import.xlsx"
+        # Confirming re-queues the bytes persisted on the dry-run job.
+        job.summary = {_UPLOAD_PAYLOAD_KEY: {"content_b64": "Zm9v", "filename": "import.xlsx"}}
         with (
             patch("routes.products.ProductImportJob") as job_cls,
             patch("routes.products.db.session") as session,
+            patch("services.import_job_service.process_product_import_task") as task,
         ):
+            task.delay.return_value.id = "task-1"
             job_cls.query.filter_by.return_value.first_or_404.return_value = job
             resp = gap_client.post("/products/import/jobs/3/confirm")
         assert resp.status_code == 302
@@ -338,6 +346,7 @@ class TestImportJobConfirm:
         assert job.completed_at is None
         assert job.processed_rows == 0
         assert job.errors == []
+        task.delay.assert_called_once()
         session.commit.assert_called()
 
     def test_non_dry_run_job_is_refused(self, gap_client):
@@ -371,6 +380,10 @@ class TestImportJobRollback:
                 "services.import_job_service.ImportJobService.create_rollback_job",
                 return_value=rollback_job,
             ) as create,
+            patch(
+                "services.import_job_service.ImportJobService.rollback_guard_errors",
+                return_value=[],
+            ),
             patch("services.import_job_service.process_product_import_rollback_task") as task_mod,
         ):
             job_cls.query.filter_by.return_value.first_or_404.return_value = job

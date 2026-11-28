@@ -1,3 +1,4 @@
+from contextlib import ExitStack, contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,6 +15,15 @@ def branches_client(app_factory, bypass_admin_auth):
 
     app = app_factory(branches_bp)
     return app.test_client()
+
+
+@contextmanager
+def _non_admin_patches():
+    """Both admin predicates must deny; either one alone admits a super_admin."""
+    with ExitStack() as stack:
+        stack.enter_context(patch("utils.decorators.is_admin_surface_user", return_value=False))
+        stack.enter_context(patch("utils.decorators._tenant_admin_surface_user", return_value=False))
+        yield
 
 
 def _mock_branch(branch_id=1, code="BR01", name="Main Branch"):
@@ -72,7 +82,7 @@ class TestBranchesIndex:
         assert resp.status_code == 401
 
     def test_index_non_admin_403(self, branches_client, mock_user):
-        with patch("utils.decorators.is_admin_surface_user", return_value=False):
+        with _non_admin_patches():
             resp = branches_client.get("/branches/")
         assert resp.status_code == 403
 
@@ -171,7 +181,7 @@ class TestBranchesCreate:
         assert resp.status_code == 401
 
     def test_create_non_admin_403(self, branches_client):
-        with patch("utils.decorators.is_admin_surface_user", return_value=False):
+        with _non_admin_patches():
             resp = branches_client.post("/branches/create", data={"name": "X", "code": "Y"})
         assert resp.status_code == 403
 
@@ -275,6 +285,6 @@ class TestBranchesDelete:
         assert resp.status_code == 401
 
     def test_delete_non_admin_403(self, branches_client):
-        with patch("utils.decorators.is_admin_surface_user", return_value=False):
+        with _non_admin_patches():
             resp = branches_client.post("/branches/delete/1")
         assert resp.status_code == 403

@@ -35,6 +35,9 @@ def trusted_client(app_factory, bypass_owner_auth):
 def _write_api_key(mocker, scope="write"):
     key = MagicMock()
     key.scope = scope
+    # Stricter credential validation: a valid key still has to belong to the
+    # payment vault service and to a tenant.
+    key.service = "payment_vault"
     key.tenant_id = 1
     key.created_by = 9
     key.id = 7
@@ -118,11 +121,15 @@ class TestApiPurchaseCryptoSuccess:
 
 
 class TestApiPurchaseCryptoFailure:
-    """Crypto method but NOWPayments returns failure: covers fallthrough without 1256 block."""
+    """A failed gateway call is never reported as a completed purchase."""
 
-    def test_crypto_failure_no_transaction_update(self, trusted_client, mocker):
+    def test_crypto_failure_returns_502_without_payment_details(self, trusted_client, mocker):
         _write_api_key(mocker)
-        _fresh_idempotency(mocker)
+        save = mocker.patch("routes.payment_vault._save_idempotency_key")
+        mocker.patch(
+            "routes.payment_vault.IdempotencyService.begin",
+            return_value=(MagicMock(), None),
+        )
         _active_package(mocker)
         mocker.patch(
             "routes.payment_vault.VaultQueryService.find_donation_by_transaction_hash",
@@ -148,11 +155,12 @@ class TestApiPurchaseCryptoFailure:
                 "Origin": "http://localhost:5000",
             },
         )
-        assert resp.status_code == 201
+        assert resp.status_code == 502
         body = resp.get_json()
-        assert body["success"] is True
-        # no crypto fields when success false
-        assert "payment_address" not in body["data"]
+        assert body["success"] is False
+        assert "payment_address" not in str(body)
+        # Nothing may be cached as a completed idempotent purchase.
+        save.assert_not_called()
 
 
 class TestApiPurchaseBankElse:

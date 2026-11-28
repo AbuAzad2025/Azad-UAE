@@ -118,7 +118,7 @@ class TestCompanyInfo:
 class TestSystemConfigCurrencyParse:
     """Range 329-330 (default_currency setter raises, caught internally)."""
 
-    def test_default_currency_setter_error_is_swallowed(self, app_factory, bypass_owner_auth):
+    def test_default_currency_setter_error_renders_form(self, app_factory, bypass_owner_auth):
         app = app_factory(owner_bp)
 
         class ExplodingSettings:
@@ -139,7 +139,9 @@ class TestSystemConfigCurrencyParse:
             patch("routes.owner.settings.Tenant", tenant_cls),
         ):
             resp = app.test_client().post("/owner/system-config", data={"default_currency": "AED"})
-        assert resp.status_code == 302
+        # The failure is refused and the form is re-rendered; it is never
+        # reported as a successful save.
+        assert resp.status_code == 200
 
 
 class TestStorePaymentEditMissing:
