@@ -10,7 +10,7 @@ from flask import (
     url_for,
 )
 from flask_babel import gettext
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 from extensions import db
 from models import GLAccount, GLJournalEntry, GLJournalLine
@@ -18,9 +18,10 @@ from models.gl_account_registry import PROTECTED_ACCOUNT_CODES, validate_account
 from services.gl_service import GLService
 from services.logging_core import LoggingCore
 from utils.api_response import success_response
+from utils.branching import get_accessible_branches, user_can_access_branch
 from utils.currency_utils import get_system_default_currency, resolve_default_currency
 from utils.db_safety import atomic_transaction
-from utils.decorators import admin_required
+from utils.decorators import admin_required, report_branch_scope_id
 from utils.error_messages import safe_error
 from utils.feature_guards import install_feature_gate
 from utils.gl_tenant import (
@@ -482,25 +483,31 @@ def income_statement():
         date_from = date.today() - timedelta(days=30)
         date_to = date.today()
 
-    from services.gl_service import GLService
+    # One builder and one renderer for both income-statement pages. Reading
+    # account balances here (with abs() on the revenue side) disagreed with
+    # /ledger/income-statement, where GLService already turns revenue credits
+    # positive: the same period produced two different profits and this page
+    # hid every ordinary revenue row because its template kept only balance<0.
+    scoped_branch_id = report_branch_scope_id()
+    requested_branch_id = request.args.get("branch_id", type=int)
+    if scoped_branch_id is not None:
+        branch_id = scoped_branch_id
+    elif requested_branch_id is not None and user_can_access_branch(requested_branch_id, current_user):
+        branch_id = requested_branch_id
+    else:
+        branch_id = None
 
-    _all_balances = GLService.get_all_account_balances(start_date=date_from, end_date=date_to)
-
-    revenues = _accounts().filter_by(type="revenue", is_active=True, is_header=False).order_by(GLAccount.code).all()
-    revenues_total = sum(abs(_all_balances.get(a.id, 0)) for a in revenues)
-
-    expenses = _accounts().filter_by(type="expense", is_active=True, is_header=False).order_by(GLAccount.code).all()
-    expenses_total = sum(_all_balances.get(a.id, 0) for a in expenses)
-
-    net_income = revenues_total - expenses_total
+    result = GLService.build_income_statement(active_tenant_id(), date_from, date_to, branch_id)
 
     return render_template(
         "admin/ledger/income_statement.html",
-        revenues=revenues,
-        revenues_total=revenues_total,
-        expenses=expenses,
-        expenses_total=expenses_total,
-        net_income=net_income,
+        revenues=result["revenues"],
+        expenses=result["expenses"],
+        total_revenue=float(result["total_revenue"]),
+        total_expense=float(result["total_expense"]),
+        net_profit=float(result["net_profit"]),
+        branches=get_accessible_branches(current_user),
+        selected_branch=branch_id,
         date_from=date_from,
         date_to=date_to,
     )

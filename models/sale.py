@@ -38,6 +38,9 @@ Sale tracks user identity using distinct fields:
   effective_rep = sales_rep_id or sales_rep_name or seller_id.
 """
 
+# Money is stored to three decimals; a payment is settled within a mill.
+_PAYMENT_TOLERANCE = Decimal("0.001")
+
 
 class Sale(db.Model):
     __tablename__ = "sales"
@@ -280,12 +283,92 @@ class Sale(db.Model):
         # Calculate balance and status using the centralized logic
         self.recalculate_payment_status()
 
+    def _post_settlement_residual(self, residual):
+        """Clear a sub-tolerance balance inside the caller's transaction.
+
+        A fraction of a mill cannot be left as an open receivable on a paid
+        invoice: it would keep the sale in the FX revaluation population for
+        ever. A positive residue is written off as a miscellaneous expense; a
+        negative one is booked as a customer prepayment (suspense liability).
+        Both legs are balanced and use the sale's own branch and tenant.
+        """
+        from services.gl_posting import post_or_fail
+        from services.gl_service import GLService
+        from utils.gl_reference_types import GLRef
+
+        amount = abs(residual).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        if amount <= Decimal("0"):
+            return
+        receivable = GLService.get_customer_credit_account(
+            self.customer,
+            branch_id=self.branch_id,
+            tenant_id=self.tenant_id,
+        )
+        if residual > 0:
+            lines = [
+                {
+                    "account": GLService.get_account_code_for_concept(
+                        "MISC_EXPENSE", branch_id=self.branch_id, tenant_id=self.tenant_id
+                    ),
+                    "concept_code": "MISC_EXPENSE",
+                    "debit": amount,
+                    "credit": Decimal("0"),
+                    "description": f"Write-off settlement residual — Sale #{self.sale_number}",
+                },
+                {
+                    "account": receivable,
+                    "concept_code": GLService.get_customer_credit_concept(self.customer),
+                    "debit": Decimal("0"),
+                    "credit": amount,
+                    "description": f"Write-off settlement residual — Sale #{self.sale_number}",
+                },
+            ]
+        else:
+            lines = [
+                {
+                    "account": receivable,
+                    "concept_code": GLService.get_customer_credit_concept(self.customer),
+                    "debit": amount,
+                    "credit": Decimal("0"),
+                    "description": f"Prepayment settlement residual — Sale #{self.sale_number}",
+                },
+                {
+                    "account": GLService.get_account_code_for_concept(
+                        "SUSPENSE", branch_id=self.branch_id, tenant_id=self.tenant_id
+                    ),
+                    "concept_code": "SUSPENSE",
+                    "debit": Decimal("0"),
+                    "credit": amount,
+                    "description": f"Prepayment settlement residual — Sale #{self.sale_number}",
+                },
+            ]
+        with db.session.begin_nested():
+            post_or_fail(
+                lines,
+                description=f"Settlement residual — Sale #{self.sale_number}",
+                reference_type=GLRef.SALE,
+                reference_id=self.id,
+                date=datetime.now(UTC),
+                tenant_id=self.tenant_id,
+                branch_id=self.branch_id,
+                idempotency_key=f"sale-rounding:{self.tenant_id}:{self.id}",
+            )
+            db.session.flush()
+
     def recalculate_payment_status(self):
         """
         Recalculate payment status based on CONFIRMED payments, PENDING CHEQUES, and APPROVED returns
         المعالجة المحاسبية الذكية: خصم المرتجعات من المبلغ المستحق
         States: unpaid, partial, pending_cheque, paid, cancelled
         """
+        if getattr(self, "status", None) == "cancelled":
+            # A cancelled invoice has no payment status to recalculate. The
+            # cancel flow reverses every GL leg first and then asks for this;
+            # re-deriving "partial" from now-rejected payments would flag a
+            # cancelled sale as still owing money.
+            self.payment_status = "cancelled"
+            return
+
         # 1. Calculate Returns Total
         returns_total_aed = Decimal("0")
         if hasattr(self, "returns"):
@@ -328,30 +411,28 @@ class Sale(db.Model):
         )
 
         # 4. Update Status with pending_cheque support
-        if self.balance_due <= Decimal("0.01"):
-            # P0 Fix: Reverse FX revaluation when sale becomes fully paid
+        if self.balance_due <= _PAYMENT_TOLERANCE:
             was_paid = self.payment_status == "paid"
-            self.payment_status = "paid"
-            if self.balance_due < 0:
-                pass
-            else:
+            residual = self.balance_due
+            if abs(residual) <= _PAYMENT_TOLERANCE:
+                # Clear the sub-mill residue through the GL (write-off or
+                # prepayment) BEFORE the invoice can be called paid. The
+                # posting is inside the caller's transaction and idempotent
+                # per sale, so a retried settlement cannot post it twice.
+                if self.id is not None and self.tenant_id is not None and residual != 0:
+                    self._post_settlement_residual(residual)
                 self.balance_due = Decimal("0")
-            # P0 Fix: Reverse unrealized FX revaluation when sale becomes fully paid
-            if not was_paid:
-                try:
-                    # ARCH-LATE-IMPORT (allowlist): settlement reverses posted
-                    # FX journal entries inside a savepoint; no pure model
-                    # helper can reproduce that GL behavior.
-                    from services.fx_revaluation_service import revalue_sale_at_settlement
+            # A genuinely overpaid sale keeps its negative balance (a customer
+            # prepayment handled by the payment flow), but is still paid.
 
-                    revalue_sale_at_settlement(self.id, self.tenant_id)
-                except Exception:
-                    # Log but don't fail the payment status update
-                    import logging
+            # Unwind the unrealized revaluation before declaring the sale paid.
+            # A failure here must abort the settlement: swallowing it left the
+            # unrealized gain/loss on the books alongside the realized one.
+            if not was_paid and self.id is not None:
+                from services.fx_revaluation_service import revalue_sale_at_settlement
 
-                    logging.getLogger(__name__).warning(
-                        "FX revaluation reversal failed for sale %s", self.id, exc_info=True
-                    )
+                revalue_sale_at_settlement(self.id, self.tenant_id)
+            self.payment_status = "paid"
         elif total_pending_cheque_aed > Decimal("0"):
             # Has pending cheques but not fully paid
             self.payment_status = "pending_cheque"

@@ -46,7 +46,7 @@
 
             <i class="fas fa-check-circle" aria-hidden="true"></i> <strong>{{ t('مفعّل') }} {{ t('حالياً') }}</strong>
 
-            <p class="mb-0 text-warning"><small><i class="fas fa-clock" aria-hidden="true"></i> {{ t('ينتهي') }} كل 24 {{ t('ساعة') }} - {{ t('حدّثه') }} {{ t('Daily') }}</small></p>
+            <p class="mb-0 text-muted"><small><i class="fas fa-check-circle" aria-hidden="true"></i> {{ _('المفتاح محفوظ بشكل دائم ولا ينتهي تلقائياً — استبدله فقط عند الحاجة.') }}</small></p>
 
           </div>
 
@@ -68,7 +68,7 @@
 
                      placeholder="gsk_...">
 
-              <button type="button" class="btn btn-outline-secondary toggle-key" data-target="groq_key" title="{{ t('View') }}">
+              <button type="button" class="btn btn-outline-secondary toggle-key" data-target="groq_key" title="{{ t('View') }}" aria-label="{{ t('View') }} {{ t('مفتاح') }} Groq" aria-pressed="false">
 
                 <i class="fas fa-eye" aria-hidden="true"></i>
 
@@ -164,7 +164,7 @@
 
                      placeholder="{{ _('sk-... أو AIza...') }}">
 
-              <button type="button" class="btn btn-outline-secondary toggle-key" data-target="other_key" title="{{ t('View') }}">
+              <button type="button" class="btn btn-outline-secondary toggle-key" data-target="other_key" title="{{ t('View') }}" aria-label="{{ t('View') }} {{ t('مفتاح') }} API" aria-pressed="false">
 
                 <i class="fas fa-eye" aria-hidden="true"></i>
 
@@ -408,9 +408,9 @@ $(document).ready(() => {
 
     const icon = $(this).find('i');
 
+    const revealed = input.attr('type') === 'password';
 
-
-    if (input.attr('type') === 'password') {
+    if (revealed) {
 
       input.attr('type', 'text');
 
@@ -423,6 +423,7 @@ $(document).ready(() => {
       icon.removeClass('fa-eye-slash').addClass('fa-eye');
 
     }
+    $(this).attr('aria-pressed', revealed ? 'true' : 'false');
 
   });
 
@@ -483,9 +484,9 @@ $(document).ready(() => {
             timer: 3000
 
           }).then(() => {
-
-            location.reload();
-
+            // The key is persisted server-side immediately; reloading would
+            // only discard the operator's place and force a fresh page load.
+            submitBtn.closest('form').find('input[name="api_key"]').val('');
           });
 
         } else {

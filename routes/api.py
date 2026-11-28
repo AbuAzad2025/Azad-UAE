@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -37,6 +38,13 @@ _DEV_TRUSTED_ORIGINS = frozenset(
     }
 )
 
+_LOCALHOST_ORIGIN_RE = re.compile(
+    r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?$",
+    re.IGNORECASE,
+)
+_CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
+_MAX_DISPLAY_SYMBOLS = 20
+
 _TELEMETRY_BATCH_MAX_EVENTS = 50
 _TELEMETRY_PAYLOAD_MAX_BYTES = 50 * 1024
 _TELEMETRY_MAX_BREADCRUMBS = 20
@@ -72,6 +80,11 @@ def _split_origins(value) -> set[str]:
     return {str(item).strip().rstrip("/") for item in raw_items if str(item).strip()}
 
 
+def _is_currency_code(value) -> bool:
+    """Only ISO-like 3 uppercase letters reach the rate providers."""
+    return bool(value and _CURRENCY_CODE_RE.fullmatch(str(value)))
+
+
 def _trusted_telemetry_origins() -> frozenset[str]:
     origins: set[str] = set()
     for key in (
@@ -81,11 +94,16 @@ def _trusted_telemetry_origins() -> frozenset[str]:
         "PAYMENT_VAULT_TRUSTED_ORIGINS",
     ):
         origins.update(_split_origins(current_app.config.get(key) or os.environ.get(key)))
+    production = _is_production_env()
+    if production:
+        # A config copied from a developer machine must not carry localhost
+        # into the production telemetry origin policy (CORS_ORIGINS included).
+        origins = {origin for origin in origins if not _LOCALHOST_ORIGIN_RE.match(origin)}
     if origins:
         return frozenset(origins)
-    if _is_production_env():
+    if production:
         base = (current_app.config.get("BASE_URL") or os.environ.get("BASE_URL") or "").strip().rstrip("/")
-        return frozenset({base}) if base else frozenset()
+        return frozenset({base}) if base and not _LOCALHOST_ORIGIN_RE.match(base) else frozenset()
     return _DEV_TRUSTED_ORIGINS
 
 
@@ -276,11 +294,17 @@ def payment_fields(payment_method):
 
 @api_bp.route("/currency-rate/<from_currency>/<to_currency>")
 @login_required
+@limiter.limit("60 per minute")
 # Cashiers need the live rate at checkout; accountants/reporters need it in
 # reports. Both roles are legitimate readers of the same rate lookup.
 @any_permission_required("view_reports", "manage_sales")
 def currency_rate(from_currency, to_currency):
     from services.currency_service import CurrencyService
+
+    from_currency = str(from_currency or "").strip().upper()
+    to_currency = str(to_currency or "").strip().upper()
+    if not (_is_currency_code(from_currency) and _is_currency_code(to_currency)):
+        return error_response(gettext("رمز العملة غير صالح"), status_code=400)
 
     try:
         details = CurrencyService.get_exchange_rate_details(from_currency, to_currency)
@@ -340,7 +364,14 @@ def api_search():
     per_page = 20
 
     if search_type == "products":
+        from utils.branching import ensure_warehouse_access
+
         warehouse_id = request.args.get("warehouse_id", type=int)
+        if warehouse_id:
+            try:
+                ensure_warehouse_access(warehouse_id, user=current_user)
+            except Exception:
+                return error_response(gettext("غير مصرح بالوصول إلى المستودع"), status_code=403)
         purpose = request.args.get("purpose", "").strip()
         warehouse_ids = [warehouse_id] if warehouse_id else get_accessible_warehouse_ids(current_user)
         products_query = PlatformQueryService.products_base_query(current_user, purpose)
@@ -361,6 +392,7 @@ def api_search():
             get_branch_stock_map(
                 product_ids=[p.id for p in products],
                 warehouse_ids=warehouse_ids,
+                user=current_user,
             )
             if warehouse_ids
             else {}
@@ -527,6 +559,7 @@ def products_low_stock():
 
 @api_bp.route("/exchange-rates/display")
 @login_required
+@limiter.limit("60 per minute")
 def exchange_rates_display():
     """
     Display-only exchange rates for the navbar / fxModal.
@@ -538,15 +571,21 @@ def exchange_rates_display():
     from services.exchange_rate_service import ExchangeRateService
     from utils.tenanting import get_active_tenant_id
 
-    # Use tenant's base currency as the base for display
-    tenant_id = get_active_tenant_id(current_user)
-    base = PlatformQueryService.tenant_base_currency(tenant_id, request.args.get("base", "USD").upper())
+    requested_base = (request.args.get("base") or "USD").strip().upper()
+    if not _is_currency_code(requested_base):
+        return error_response(gettext("رمز العملة غير صالح"), status_code=400)
 
     symbols_str = request.args.get("symbols", "")
     if symbols_str:
         symbols = tuple(s.strip().upper() for s in symbols_str.split(",") if s.strip())
+        if len(symbols) > _MAX_DISPLAY_SYMBOLS or not all(_is_currency_code(s) for s in symbols):
+            return error_response(gettext("رموز العملات غير صالحة"), status_code=400)
     else:
         symbols = ExchangeRateService.DISPLAY_CURRENCIES
+
+    # Use tenant's base currency as the base for display
+    tenant_id = get_active_tenant_id(current_user)
+    base = PlatformQueryService.tenant_base_currency(tenant_id, requested_base)
 
     # Ensure the tenant's base currency is included in symbols
     if base not in symbols:
@@ -860,11 +899,22 @@ def _query_products(warehouse_id=None):
         )
     products = products.order_by(Product.name).limit(20).all()
     partners_enabled = feature_enabled("partners")
+    if warehouse_id:
+        from utils.branching import ensure_warehouse_access
+
+        try:
+            ensure_warehouse_access(warehouse_id, user=current_user)
+        except Exception:
+            # This helper cannot return a response; refuse the out-of-scope id
+            # and keep the caller inside their own warehouse scope. The stock
+            # map re-scopes with user= as a second barrier.
+            warehouse_id = None
     warehouse_ids = [warehouse_id] if warehouse_id else get_accessible_warehouse_ids(current_user)
     stock_map = (
         get_branch_stock_map(
             product_ids=[p.id for p in products],
             warehouse_ids=warehouse_ids,
+            user=current_user,
         )
         if warehouse_ids
         else {}
@@ -940,6 +990,7 @@ def api_product_info(pid):
         stock_map = get_branch_stock_map(
             product_ids=[product.id],
             warehouse_ids=[warehouse_id],
+            user=current_user,
         )
         stock = float(stock_map.get(product.id, stock))
     return success_response(

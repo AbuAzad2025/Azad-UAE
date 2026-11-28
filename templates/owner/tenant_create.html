@@ -4,6 +4,7 @@
 
 {% block content %}
 <div class="container-fluid py-4">
+  <a href="#tenant-form" class="sr-only sr-only-focusable">{{ _('تخطي إلى نموذج التينانت') }}</a>
   <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="fw-bold"><i class="bi bi-building-add mr-2"></i>{{ t('Create_New_Tenant') }}</h2>
     <a href="{{ url_for('owner.tenants_list') }}" class="btn btn-outline-secondary">
@@ -11,14 +12,23 @@
     </a>
   </div>
 
+  <nav class="mb-3" aria-label="{{ _('أقسام النموذج') }}">
+    <a href="#section-identity" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Tenant_Data') }}</a>
+    <a href="#section-tax" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Tax_Settings') }}</a>
+    <a href="#section-plan" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Subscription_And_Plan') }}</a>
+    <a href="#section-limits" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Limits_And_Quotas') }}</a>
+    <a href="#section-features" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Features_And_Permissions') }}</a>
+    <a href="#section-print" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Invoice_Print_Profile') }}</a>
+  </nav>
+
   <div class="row">
     <div class="col-lg-8">
-      <form method="POST" class="card shadow-sm">
+      <form method="POST" class="card shadow-sm" id="tenant-form" data-unsaved-guard>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
         <div class="card-header bg-success text-white">
           <i class="bi bi-plus-circle mr-2"></i>{{ t('New_Tenant_Data') }}
         </div>
-        <div class="card-body">
+        <div class="card-body" id="section-identity">
           <div class="row g-3">
             <div class="col-md-6">
               <label class="form-label fw-semibold" for="input_name_ar">{{ t('Arabic_Name_Required') }}</label>
@@ -94,7 +104,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-3"><i class="bi bi-percent mr-2"></i>{{ t('Tax_Settings') }} + {{ t('Logo_URL') }}</h5>
+          <h5 class="fw-semibold text-primary mb-3" id="section-tax"><i class="bi bi-percent mr-2"></i>{{ t('Tax_Settings') }} + {{ t('Logo_URL') }}</h5>
           <p class="text-muted small mb-3">{{ t('Statutory_Rate_Locked') }}</p>
           <div class="row g-3">
             <div class="col-md-6">
@@ -130,7 +140,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-3"><i class="bi bi-box-seam mr-2"></i>{{ t('Subscription_And_Plan') }}</h5>
+          <h5 class="fw-semibold text-primary mb-3" id="section-plan"><i class="bi bi-box-seam mr-2"></i>{{ t('Subscription_And_Plan') }}</h5>
           <div class="row g-3">
             <div class="col-md-4">
               <label class="form-label fw-semibold" for="input_package_id">{{ t('Plan') }}</label>
@@ -140,7 +150,7 @@
                 <option value="{{ pkg.id }}">{{ pkg.icon }} {{ pkg.name_ar }} — ${{ pkg.price }}</option>
                 {% endfor %}
               </select>
-              <small class="text-muted">{{ t('Plan_Selection_Applies_Limits') }}</small>
+              <small class="text-muted">{{ t('Plan_Selection_Applies_Limits') }} {{ _('اختيار باقة يكتب فوق الحدود التي تدخلها يدوياً في القسم التالي.') }}</small>
             </div>
             <div class="col-md-4">
               <label class="form-label fw-semibold" for="input_subscription_plan_duration">{{ t('Subscription_Duration') }}</label>
@@ -154,12 +164,12 @@
             <div class="col-md-4">
               <label class="form-label fw-semibold" for="input_subscription_end">{{ t('Custom_Expiry_Date') }}</label>
               <input type="date" name="subscription_end" class="form-control" id="input_subscription_end" aria-label="subscription end">
-              <small class="text-muted">{{ t('Optional_Overrides_Plan_Date') }}</small>
+              <small class="text-muted">{{ t('Optional_Overrides_Plan_Date') }} {{ _('التاريخ الصريح يفوز دائماً على مدة الباقة.') }}</small>
             </div>
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-1"><i class="bi bi-speedometer2 mr-2"></i>{{ t('Limits_And_Quotas') }}</h5>
+          <h5 class="fw-semibold text-primary mb-1" id="section-limits"><i class="bi bi-speedometer2 mr-2"></i>{{ t('Limits_And_Quotas') }}</h5>
           <p class="text-muted small mb-3"><i class="bi bi-info-circle mr-1"></i>{{ t('Enter') }} <code>-1</code> = {{ t('Unlimited') }} ∞</p>
           <div class="row g-3">
             <div class="col-md-4">
@@ -205,7 +215,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-3"><i class="bi bi-sliders mr-2"></i>{{ t('Features_And_Permissions') }}</h5>
+          <h5 class="fw-semibold text-primary mb-3" id="section-features"><i class="bi bi-sliders mr-2"></i>{{ t('Features_And_Permissions') }}</h5>
           <div class="row g-3">
             <div class="col-md-3">
               <div class="custom-control custom-switch">
@@ -294,7 +304,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-1"><i class="bi bi-shop mr-2"></i>{{ t('Advanced_POS_Features') }}</h5>
+          <h5 class="fw-semibold text-primary mb-1" id="section-pos"><i class="bi bi-shop mr-2"></i>{{ t('Advanced_POS_Features') }}</h5>
           <p class="text-muted small mb-3"><i class="bi bi-info-circle mr-1"></i>{{ t('Plan_Inheritance_Meaning') }}</p>
           <div class="row g-3">
             {% for name, label in [
@@ -315,7 +325,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-1"><i class="bi bi-file-text mr-2"></i>{{ t('Invoice_Print_Profile') }}</h5>
+          <h5 class="fw-semibold text-primary mb-1" id="section-print"><i class="bi bi-file-text mr-2"></i>{{ t('Invoice_Print_Profile') }}</h5>
           <p class="text-muted small mb-3">{{ t('Invoice_Print_Profile_Hint') }}</p>
           <div class="row g-3">
             <div class="col-md-4">
@@ -378,7 +388,7 @@
             </div>
           </div>
         </div>
-        <div class="card-footer d-flex justify-content-between">
+        <div class="card-footer d-flex justify-content-between position-sticky bottom-0 bg-white">
           <a href="{{ url_for('owner.tenants_list') }}" class="btn btn-secondary">{{ t('Cancel') }}</a>
           <button type="submit" class="btn btn-success"><i class="bi bi-plus-circle mr-1"></i>{{ t('Create_Tenant') }}</button>
         </div>
@@ -404,4 +414,10 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{# External script (no inline <script>): ai-sales.js carries the opt-in
+   data-unsaved-guard beforeunload handler used by this long form. #}
+<script src="{{ url_for('static', filename='js/ai-sales.js') }}"></script>
 {% endblock %}

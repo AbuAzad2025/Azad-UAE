@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
+from tests.ai_confirmation import ai_confirmation
+
 
 @pytest.fixture
 def knowledge_path(tmp_path):
@@ -259,17 +261,67 @@ class TestMemorySystem:
 
 
 class TestExpansionCore:
+    @staticmethod
+    def _public_dns():
+        """The SSRF guard resolves the host before any request is made."""
+        return patch(
+            "ai_knowledge.expansion.knowledge_expansion.socket.getaddrinfo",
+            return_value=[
+                (2, 1, 6, "", ("93.184.216.34", 443)),
+            ],
+        )
+
     def test_knowledge_expander_website(self, knowledge_path):
         from ai_knowledge.expansion_core import KnowledgeExpander
 
-        html = "<html><head><title>Test Site</title></head><body><p>heavy equipment parts</p></body></html>"
-        mock_resp = MagicMock(status_code=200, content=html.encode())
-        with patch(
-            "ai_knowledge.expansion.knowledge_expansion.requests.get",
-            return_value=mock_resp,
+        html = b"<html><head><title>Test Site</title></head><body><p>heavy equipment parts</p></body></html>"
+        mock_resp = MagicMock(status_code=200)
+        mock_resp.iter_content.return_value = iter([html])
+        with (
+            self._public_dns(),
+            patch(
+                "ai_knowledge.expansion.knowledge_expansion.requests.get",
+                return_value=mock_resp,
+            ) as get,
         ):
             result = KnowledgeExpander().add_website("example.com", category="parts")
-        assert result["success"] is True
+        assert result["success"] is True, result
+        # No redirect may be followed to an unvalidated target, and the body
+        # is streamed so it can be byte-capped.
+        assert get.call_args.kwargs["allow_redirects"] is False
+        assert get.call_args.kwargs["stream"] is True
+
+    def test_knowledge_expander_private_host_blocked(self, knowledge_path):
+        """A host resolving to loopback is refused before any request."""
+        from ai_knowledge.expansion_core import KnowledgeExpander
+
+        with (
+            patch(
+                "ai_knowledge.expansion.knowledge_expansion.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("127.0.0.1", 443))],
+            ),
+            patch("ai_knowledge.expansion.knowledge_expansion.requests.get") as get,
+        ):
+            result = KnowledgeExpander().add_website("https://example.com", category="parts")
+        assert result["success"] is False
+        get.assert_not_called()
+
+    def test_knowledge_expander_oversized_page_refused(self, knowledge_path):
+        """A streamed body above the 2MB cap is rejected, not buffered."""
+        from ai_knowledge.expansion_core import KnowledgeExpander
+
+        mock_resp = MagicMock(status_code=200)
+        mock_resp.iter_content.return_value = iter([b"x" * (2 * 1024 * 1024 + 1)])
+        with (
+            self._public_dns(),
+            patch(
+                "ai_knowledge.expansion.knowledge_expansion.requests.get",
+                return_value=mock_resp,
+            ),
+        ):
+            result = KnowledgeExpander()._fetch_website_content("https://example.com")
+        assert result["success"] is False
+        assert "2MB" in result["error"]
 
     def test_knowledge_expander_invalid_url(self, knowledge_path):
         from ai_knowledge.expansion_core import KnowledgeExpander
@@ -652,10 +704,11 @@ class TestActionDispatcherHandlers:
             Product.name = MagicMock()
             assert action_dispatcher.dispatch("list_products", {"search": "bolt"}).success is True
 
-    def test_sales_payment_expense(self, permitted, mock_ai_user):
+    def test_sales_payment_expense(self, app, permitted, mock_ai_user):
         from ai_knowledge.action_dispatcher import action_dispatcher
 
         with (
+            ai_confirmation(app) as confirmed,
             permitted[0],
             permitted[1],
             permitted[2],
@@ -674,12 +727,10 @@ class TestActionDispatcherHandlers:
             assert (
                 action_dispatcher.dispatch(
                     "create_sale",
-                    {
-                        "customer_name": "Ali",
-                        "product_name": "Bolt",
-                        "quantity": 2,
-                        "confirmed": True,
-                    },
+                    confirmed(
+                        "create_sale",
+                        {"customer_name": "Ali", "product_name": "Bolt", "quantity": 2},
+                    ),
                 ).success
                 is True
             )
@@ -690,12 +741,10 @@ class TestActionDispatcherHandlers:
             assert (
                 action_dispatcher.dispatch(
                     "create_sale",
-                    {
-                        "customer_name": "Ali",
-                        "product_name": "Bolt",
-                        "quantity": 1,
-                        "confirmed": True,
-                    },
+                    confirmed(
+                        "create_sale",
+                        {"customer_name": "Ali", "product_name": "Bolt", "quantity": 1},
+                    ),
                 ).success
                 is False
             )
@@ -710,21 +759,24 @@ class TestActionDispatcherHandlers:
             }
             assert (
                 action_dispatcher.dispatch(
-                    "receive_payment", {"customer_name": "Ali", "amount": 100, "confirmed": True}
+                    "receive_payment",
+                    confirmed("receive_payment", {"customer_name": "Ali", "amount": 100}),
                 ).success
                 is True
             )
             assert (
                 action_dispatcher.dispatch(
-                    "add_expense", {"description": "fuel", "amount": 50, "confirmed": True}
+                    "add_expense",
+                    confirmed("add_expense", {"description": "fuel", "amount": 50}),
                 ).success
                 is True
             )
 
-    def test_supplier_reports_employee(self, permitted, mock_ai_user):
+    def test_supplier_reports_employee(self, app, permitted, mock_ai_user):
         from ai_knowledge.action_dispatcher import action_dispatcher
 
         with (
+            ai_confirmation(app) as confirmed,
             permitted[0],
             permitted[1],
             permitted[2],
@@ -737,7 +789,10 @@ class TestActionDispatcherHandlers:
             patch("ai_knowledge.action_dispatcher.db.session") as session,
         ):
             Supplier.return_value = MagicMock(id=1)
-            assert action_dispatcher.dispatch("create_supplier", {"name": "Sup", "confirmed": True}).success is True
+            assert (
+                action_dispatcher.dispatch("create_supplier", confirmed("create_supplier", {"name": "Sup"})).success
+                is True
+            )
             session.query.return_value.filter.return_value.scalar.return_value = Decimal("1000")
             Sale.query.filter_by.return_value.count.return_value = 5
             assert action_dispatcher.dispatch("sales_summary", {}).success is True
@@ -750,7 +805,7 @@ class TestActionDispatcherHandlers:
             }
             assert (
                 action_dispatcher.dispatch(
-                    "create_employee", {"name": "Emp", "salary": 3000, "confirmed": True}
+                    "create_employee", confirmed("create_employee", {"name": "Emp", "salary": 3000})
                 ).success
                 is True
             )
@@ -762,18 +817,20 @@ class TestActionDispatcherHandlers:
             assert (
                 action_dispatcher.dispatch(
                     "create_purchase",
-                    {
-                        "supplier_name": "S",
-                        "product_name": "P",
-                        "quantity": 1,
-                        "unit_cost": 10,
-                        "confirmed": True,
-                    },
+                    confirmed(
+                        "create_purchase",
+                        {
+                            "supplier_name": "S",
+                            "product_name": "P",
+                            "quantity": 1,
+                            "unit_cost": 10,
+                        },
+                    ),
                 ).success
                 is True
             )
 
-    def test_create_user_and_helpers(self, permitted, mock_ai_user):
+    def test_create_user_and_helpers(self, app, permitted, mock_ai_user):
         from ai_knowledge.action_dispatcher import (
             _get_active_tenant_id,
             _is_owner,
@@ -790,6 +847,7 @@ class TestActionDispatcherHandlers:
         with patch("ai_knowledge.action_dispatcher.current_user", user):
             assert _is_owner() is False
         with (
+            ai_confirmation(app) as confirmed,
             permitted[0],
             permitted[1],
             permitted[2],
@@ -803,12 +861,7 @@ class TestActionDispatcherHandlers:
             assert (
                 action_dispatcher.dispatch(
                     "create_user",
-                    {
-                        "username": "user1",
-                        "password": "secret",
-                        "role": "seller",
-                        "confirmed": True,
-                    },
+                    confirmed("create_user", {"username": "user1", "password": "secret", "role": "seller"}),
                 ).success
                 is True
             )

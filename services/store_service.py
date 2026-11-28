@@ -348,6 +348,12 @@ class StoreService:
         tenant = db.session.get(Tenant, store.tenant_id)
         if not tenant or not getattr(tenant, "is_active", True) or getattr(tenant, "is_suspended", False):
             return False
+        # The store module is an entitlement: an anonymous storefront visit is
+        # governed by the tenant's own flag, not only by an authenticated
+        # active-tenant context. Without this check a tenant could disable the
+        # module and still serve a published storefront.
+        if not getattr(tenant, "enable_store", False):
+            return False
         online_wh = db.session.get(Warehouse, store.warehouse_id)
         if not online_wh or not online_wh.is_active or not online_wh.is_online:
             return False

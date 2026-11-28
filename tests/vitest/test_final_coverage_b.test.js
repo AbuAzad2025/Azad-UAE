@@ -26,6 +26,8 @@ vi.mock('../../static/js/pos/core.js', () => ({
   sessionHeaders: () =>
     m.state.sessionToken ? { 'X-POS-Session-Token': m.state.sessionToken } : {},
   state: m.state,
+  // Idempotency keys for cash movements / session actions are generated here.
+  newCartKey: () => 'test-key-' + Math.random().toString(36).slice(2),
   toNum: (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? n : 0;
@@ -292,7 +294,12 @@ describe('toolkit: cash movements', () => {
     expect(url).toBe('/pos/api/cash-movements');
     expect(opts.headers['X-CSRFToken']).toBe('csrf-test-token');
     expect(opts.headers['X-POS-Session-Token']).toBe('STOK');
-    expect(JSON.parse(opts.body)).toEqual({ type: 'pay_in', amount: 10, reason: 'sale' });
+    // The cash-movement POST now carries a stable idempotency key in both the
+    // body and the header so an offline retry cannot double-post money.
+    const postedBody = JSON.parse(opts.body);
+    expect(postedBody).toMatchObject({ type: 'pay_in', amount: 10, reason: 'sale' });
+    expect(postedBody.idempotency_key).toBeTruthy();
+    expect(opts.headers['Idempotency-Key']).toBe(postedBody.idempotency_key);
     expect(m.showAlert).toHaveBeenCalledWith('تم تسجيل الحركة', 'success');
     expect(document.getElementById('cashMovementAmount').value).toBe('0');
     expect(document.getElementById('cashMovementReason').value).toBe('');

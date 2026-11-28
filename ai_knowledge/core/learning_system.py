@@ -157,9 +157,24 @@ class AzadLearningSystem:
                 logger.debug("Could not load feedback file: %s", exc)
         return []
 
+    @staticmethod
+    def _resolve_active_tenant_id():
+        """Resolve the request's tenant without importing Flask at module load."""
+        try:
+            from utils.tenanting import get_active_tenant_id
+
+            return get_active_tenant_id()
+        except Exception:
+            logger.debug("Active tenant lookup unavailable", exc_info=True)
+            return None
+
     def learn_from_interaction(self, question, response, user_feedback=None, context=None, tenant_id=None):
         """التعلم من كل تفاعل"""
         ctx = dict(context or {})
+        # P2: stamp the active tenant even when the caller forgets to pass it,
+        # otherwise the interaction is unreadable by the tenant-scoped filter.
+        if tenant_id is None:
+            tenant_id = ctx.get("tenant_id") or self._resolve_active_tenant_id()
         if tenant_id is not None:
             ctx["tenant_id"] = tenant_id
         interaction = {
@@ -359,10 +374,17 @@ class AzadLearningSystem:
         }
 
     def get_learning_insights(self, tenant_id=None):
-        """الحصول على رؤى التعلم"""
-        interactions = self.interactions
+        """الحصول على رؤى التعلم (مقيدة بالمستأجر النشط دائماً)"""
+        # P2: read-time tenant filtering. The in-process interaction list is
+        # shared by every tenant in the worker; without this filter one
+        # tenant's questions and answers surface in another tenant's insights.
+        if tenant_id is None:
+            tenant_id = self._resolve_active_tenant_id()
+        interactions = list(self.interactions)
         if tenant_id is not None:
-            interactions = [i for i in self.interactions if i.get("context", {}).get("tenant_id") == tenant_id]
+            interactions = [
+                i for i in interactions if str((i.get("context") or {}).get("tenant_id") or "") == str(tenant_id)
+            ]
         total_interactions = len(interactions)
         successful_answers = sum(1 for i in interactions if i.get("success", False))
         stats = {

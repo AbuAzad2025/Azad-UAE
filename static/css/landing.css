@@ -359,10 +359,18 @@ body.en-lang {
 	right: 0;
 }
 
-.azad-nav-dropdown:hover .azad-dropdown-menu {
+.azad-nav-dropdown:hover .azad-dropdown-menu,
+.azad-nav-dropdown:focus-within .azad-dropdown-menu {
 	opacity: 1;
 	pointer-events: auto;
 	transform: translateY(4px);
+}
+
+.azad-dropdown-trigger:focus-visible {
+	outline: 2px solid var(--azad-accent);
+	outline-offset: 2px;
+	color: var(--azad-accent-light);
+	background: rgba(212, 160, 23, 0.08);
 }
 
 .azad-dropdown-menu a {
@@ -1622,6 +1630,16 @@ body.en-lang {
 	font-weight: 600;
 	font-size: 0.95rem;
 	color: var(--azad-text-primary);
+	width: 100%;
+	background: transparent;
+	border: 0;
+	font-family: inherit;
+	text-align: start;
+}
+
+.azad-faq-q:focus-visible {
+	outline: 2px solid var(--azad-accent);
+	outline-offset: -2px;
 }
 
 .azad-faq-q i {

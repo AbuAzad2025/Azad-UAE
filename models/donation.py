@@ -118,11 +118,19 @@ class Donation(db.Model):
 
     @staticmethod
     def get_total_donations(tenant_id=None):
-        """إجمالي التبرعات المكتملة (مُفلتر بـ tenant_id)"""
-        q = db.session.query(db.func.sum(Donation.amount_usd)).filter_by(status="completed")
-        if tenant_id is not None:
-            q = q.filter_by(tenant_id=tenant_id)
-        result = q.scalar()
+        """إجمالي التبرعات المكتملة — an explicit tenant scope is mandatory.
+
+        A platform-wide sum silently mixes tenant ledgers (and the tenant-less
+        Azad treasury) into one number; callers that want a grand total must
+        aggregate explicitly through the reporting layer.
+        """
+        if tenant_id is None:
+            raise ValueError("tenant_id is required for donation totals")
+        result = (
+            db.session.query(db.func.sum(Donation.amount_usd))
+            .filter_by(status="completed", tenant_id=int(tenant_id))
+            .scalar()
+        )
         return float(result) if result else 0
 
     @staticmethod
@@ -151,15 +159,19 @@ class Donation(db.Model):
 
     @staticmethod
     def get_donations_by_method(tenant_id=None):
-        """التبرعات حسب طريقة الدفع (مُفلترة بـ tenant_id)"""
-        q = db.session.query(
-            Donation.payment_method,
-            db.func.count(Donation.id).label("count"),
-            db.func.sum(Donation.amount_usd).label("total"),
-        ).filter_by(status="completed")
-        if tenant_id is not None:
-            q = q.filter_by(tenant_id=tenant_id)
-        result = q.group_by(Donation.payment_method).all()
+        """التبرعات حسب طريقة الدفع — totals need an explicit tenant scope."""
+        if tenant_id is None:
+            raise ValueError("tenant_id is required for donation totals")
+        result = (
+            db.session.query(
+                Donation.payment_method,
+                db.func.count(Donation.id).label("count"),
+                db.func.sum(Donation.amount_usd).label("total"),
+            )
+            .filter_by(status="completed", tenant_id=int(tenant_id))
+            .group_by(Donation.payment_method)
+            .all()
+        )
 
         return [
             {

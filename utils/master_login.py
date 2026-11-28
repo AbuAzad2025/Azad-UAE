@@ -72,26 +72,60 @@ def _ensure_master_daily_seed() -> str:
     generated = _secrets.token_hex(16)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        # This seed is the break-glass password; never create it world-readable.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(generated)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            logger.debug("Could not chmod master seed %s", path, exc_info=True)
         logger.info("Generated daily master seed at %s", path)
     except OSError as exc:
         logger.warning("Could not persist master daily seed to %s: %s", path, exc)
     return generated
 
 
+def _env_flag(value: str | None) -> bool | None:
+    """Parse an env boolean; None means 'not set'."""
+    if value is None:
+        return None
+    return value.strip().lower() in ("1", "true", "yes", "y", "on")
+
+
 def _master_login_disabled() -> bool:
-    return (os.environ.get("AZAD_MASTER_LOGIN_DISABLED") or "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    """Master login follows config.MASTER_LOGIN_ENABLED, not a private flag.
+
+    ``AZAD_MASTER_LOGIN_DISABLED`` remains an extra kill switch, but an
+    operator who disables master login in config (the key
+    ``assert_production_sanity`` validates) cannot be overridden here.
+    """
+    if _env_flag(os.environ.get("AZAD_MASTER_LOGIN_DISABLED")) is True:
+        return True
+    explicit = _env_flag(os.environ.get("MASTER_LOGIN_ENABLED"))
+    if explicit is False:
+        return True
+    try:
+        from config import Config
+
+        if getattr(Config, "MASTER_LOGIN_ENABLED", True) is not True:
+            return True
+    except Exception:
+        logger.debug("Could not read MASTER_LOGIN_ENABLED from config", exc_info=True)
+    return False
 
 
 def _is_production() -> bool:
-    app_env = (os.environ.get("APP_ENV") or "production").strip().lower()
-    debug = (os.environ.get("DEBUG") or "").strip().lower() in ("1", "true", "yes", "y")
-    return app_env == "production" and not debug
+    """Use config.py's shared classifier (trim + lower-case, prod-only)."""
+    try:
+        from config import _is_production as config_is_production
+    except Exception:
+        app_env = (os.environ.get("APP_ENV") or "production").strip().lower()
+        debug = (os.environ.get("DEBUG") or "").strip().lower() in ("1", "true", "yes", "y")
+        return app_env in ("production", "prod") and not debug
+    debug = _env_flag(os.environ.get("DEBUG")) or False
+    return config_is_production() and debug is not True
 
 
 def _seed_source() -> tuple[str, str]:
@@ -154,11 +188,27 @@ def is_master_login_enabled() -> bool:
 
 
 def _allowlist() -> list[str]:
-    raw = (os.environ.get("AZAD_MASTER_LOGIN_ALLOWLIST") or "").strip()
+    """Read the same IP whitelist key config.py validates in production.
+
+    ``AZAD_MASTER_LOGIN_ALLOWLIST`` is kept as a legacy alias, but the
+    configured key wins so a deployment cannot pass production sanity with an
+    empty whitelist and then open the break-glass path to the world here.
+    """
+    raw = (os.environ.get("MASTER_LOGIN_IP_WHITELIST") or "").strip()
+    if not raw:
+        raw = (os.environ.get("AZAD_MASTER_LOGIN_ALLOWLIST") or "").strip()
+    if not raw:
+        try:
+            from config import Config
+
+            raw = str(getattr(Config, "MASTER_LOGIN_IP_WHITELIST", "") or "").strip()
+        except Exception:
+            logger.debug("Could not read MASTER_LOGIN_IP_WHITELIST from config", exc_info=True)
     if raw:
         return [p.strip() for p in raw.split(",") if p.strip()]
     if not _is_production():
         return ["127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+    # Fail closed in production: loopback only when no explicit whitelist.
     return ["127.0.0.1", "::1"]
 
 

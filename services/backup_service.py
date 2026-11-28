@@ -26,6 +26,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -39,6 +40,13 @@ from utils.backup_crypto import BackupCrypto, BackupCryptoError
 from utils.tenanting import get_active_tenant_id
 
 logger = logging.getLogger(__name__)
+
+# Per-call encryption key override. A ContextVar keeps it scoped to one
+# backup/restore operation (and one Celery task) without repointing global
+# config or leaking the key into another tenant's backup.
+_BACKUP_KEY_OVERRIDE: ContextVar[str | None] = ContextVar("backup_encryption_key", default=None)
+# Retention is the only legitimate path for deleting an automatic backup.
+_RETENTION_DELETE: ContextVar[bool] = ContextVar("backup_retention_delete", default=False)
 
 BACKUP_VERSION = 3
 BACKUP_BASENAME_RE = re.compile(
@@ -71,6 +79,7 @@ class BackupService:
     TENANT_MANUAL_RATE_MINUTES = 60
     TENANT_MANUAL_KEEP_LAST = 5
     _crypto_instance: BackupCrypto | None = None
+    _last_encryption_fallback: str | None = None
 
     @classmethod
     def get_list_backups_context(cls, user) -> dict[str, Any]:
@@ -236,6 +245,9 @@ class BackupService:
                 "auto_count": max(0, len(backups) - manual_count),
                 "total_size_mb": round(total_size_bytes / (1024 * 1024), 2),
                 "latest_backup": latest,
+                "encryption_fallback": next(
+                    (b.get("encryption_fallback") for b in backups if b.get("encryption_fallback")), None
+                ),
             }
         except Exception:
             return {
@@ -256,8 +268,21 @@ class BackupService:
             return False
 
     @classmethod
+    @contextlib.contextmanager
+    def with_encryption_key(cls, key: str | None):
+        """Use a one-off encryption key for backups created in this context."""
+        token = _BACKUP_KEY_OVERRIDE.set(key)
+        try:
+            yield
+        finally:
+            _BACKUP_KEY_OVERRIDE.reset(token)
+
+    @classmethod
     def _get_crypto(cls) -> BackupCrypto:
-        """Return a cached BackupCrypto instance for the current process."""
+        """Return crypto for this call, preferring the per-call key override."""
+        override = _BACKUP_KEY_OVERRIDE.get()
+        if override is not None:
+            return BackupCrypto(override or None)
         if cls._crypto_instance is None:
             key = ""
             try:
@@ -277,6 +302,7 @@ class BackupService:
         is removed when encryption succeeds.
         """
         crypto = cls._get_crypto()
+        cls._last_encryption_fallback = None
         if not crypto.enabled:
             return archive_path, False
         encrypted_path = archive_path + ".enc"
@@ -285,6 +311,8 @@ class BackupService:
             os.remove(archive_path)
             return encrypted_path, True
         except Exception as exc:
+            # Falling back to a plaintext archive is recorded, never silent.
+            cls._last_encryption_fallback = f"encryption failed, stored unencrypted: {type(exc).__name__}"
             logger.error("Backup encryption failed for %s: %s", archive_path, exc)
             if os.path.exists(encrypted_path):
                 with contextlib.suppress(OSError):
@@ -1030,6 +1058,8 @@ class BackupService:
                 description,
             )
             sidecar["encrypted"] = was_encrypted
+            if cls._last_encryption_fallback:
+                sidecar["encryption_fallback"] = cls._last_encryption_fallback
             if was_encrypted:
                 sidecar["encryption"] = "aes-256-gcm"
             with open(archive_path + ".meta.json", "w", encoding="utf-8") as f:
@@ -1395,6 +1425,8 @@ class BackupService:
                 description,
             )
             sidecar["encrypted"] = was_encrypted
+            if cls._last_encryption_fallback:
+                sidecar["encryption_fallback"] = cls._last_encryption_fallback
             if was_encrypted:
                 sidecar["encryption"] = "aes-256-gcm"
             with open(archive_path + ".meta.json", "w", encoding="utf-8") as f:
@@ -1482,10 +1514,17 @@ This archive does NOT include secrets, .env, or AI runtime memory.
     def _apply_retention(cls) -> None:
         keep = cls.retention_count()
         modern = [b for b in cls.list_backups() if b.get("format") == "azad_tar_v1"]
-        if len(modern) <= keep:
+        # Protected (keep-pinned) files stay out of the retention candidate set.
+        candidates = [b for b in modern if not cls.backup_is_protected(b["filename"])]
+        if len(candidates) <= keep:
             return
-        for b in sorted(modern, key=lambda x: x.get("timestamp", ""))[: len(modern) - keep]:
-            cls.delete_backup(b["filename"])
+        token = _RETENTION_DELETE.set(True)
+        try:
+            for b in sorted(candidates, key=lambda x: x.get("timestamp", ""))[: len(candidates) - keep]:
+                cls.delete_backup(b["filename"])
+                logger.info("Retention removed backup %s", b["filename"])
+        finally:
+            _RETENTION_DELETE.reset(token)
 
     @classmethod
     def auto_backup_daily(cls) -> dict | None:
@@ -2079,9 +2118,62 @@ This archive does NOT include secrets, .env, or AI runtime memory.
         return False
 
     @classmethod
-    def delete_backup(cls, backup_filename: str) -> bool:
+    def backup_is_protected(cls, backup_filename: str) -> bool:
+        """A backup pinned with ``keep`` is never deleted, even by retention."""
+        safe = cls._safe_filename(backup_filename)
+        name = safe or (str(backup_filename) if re.fullmatch(r"[A-Za-z0-9_.-]+", str(backup_filename or "")) else "")
+        if not name:
+            return True
+        meta_path = os.path.join(cls.BACKUP_DIR, name) + ".meta.json"
+        try:
+            if os.path.isfile(meta_path):
+                with open(meta_path, encoding="utf-8") as f:
+                    meta = json.load(f)
+                if meta.get("keep") or meta.get("protected"):
+                    return True
+            else:
+                # No marker at all: the file is simply not pinned.
+                return False
+            info = cls.get_backup_info(name) or {}
+            manifest = info.get("manifest") or {}
+            return bool(manifest.get("keep") or manifest.get("protected"))
+        except Exception:
+            # Fail closed: an unreadable marker must never unlock a delete.
+            return True
+
+    @classmethod
+    def set_backup_keep(cls, backup_filename: str, keep: bool = True) -> bool:
+        """Pin (or unpin) a manual backup against retention and deletion."""
+        safe = cls._safe_filename(backup_filename)
+        if not safe or not os.path.isfile(os.path.join(cls.BACKUP_DIR, safe)):
+            return False
+        meta_path = os.path.join(cls.BACKUP_DIR, safe) + ".meta.json"
+        meta: dict[str, Any] = {}
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, encoding="utf-8") as f:
+                    meta = json.load(f) or {}
+            except (OSError, ValueError):
+                meta = {}
+        meta["keep"] = bool(keep)
+        return cls._write_json_file(meta_path, meta)
+
+    @classmethod
+    def delete_backup(
+        cls,
+        backup_filename: str,
+        allow_auto: bool = False,
+        allow_protected: bool = False,
+    ) -> bool:
         safe = cls._safe_filename(backup_filename)
         if not safe:
+            return False
+        is_auto = safe.startswith(cls.BACKUP_PREFIX) and "auto" in safe.lower()
+        if is_auto and not (allow_auto or _RETENTION_DELETE.get()):
+            logger.warning("Refusing manual deletion of automatic backup %s", safe)
+            return False
+        if not allow_protected and cls.backup_is_protected(safe):
+            logger.warning("Refusing deletion of protected backup %s", safe)
             return False
         backup_path = os.path.join(cls.BACKUP_DIR, safe)
         meta_path = backup_path + ".meta.json"

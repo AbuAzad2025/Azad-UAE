@@ -164,16 +164,45 @@ class KnowledgeExpander:
             # The initial URL passed is_public_http_url(); following a 3xx
             # would re-fetch an unvalidated target (e.g. a public URL that
             # redirects to a link-local metadata endpoint) — an SSRF bypass.
-            response = requests.get(url, headers=headers, timeout=30, allow_redirects=False)
-            if 300 <= response.status_code < 400:
-                return {
-                    "success": False,
-                    "error": "Redirects are not followed for safety (SSRF guard).",
-                }
-            response.raise_for_status()
+            # stream=True lets us cap the bytes actually read instead of
+            # buffering an unbounded response body in memory.
+            response = requests.get(url, headers=headers, timeout=30, allow_redirects=False, stream=True)
+            try:
+                if 300 <= response.status_code < 400:
+                    return {
+                        "success": False,
+                        "error": "Redirects are not followed for safety (SSRF guard).",
+                    }
+                response.raise_for_status()
+
+                max_bytes = 2 * 1024 * 1024
+                parts: list[bytes] = []
+                total = 0
+                streamed = False
+                for chunk in response.iter_content(chunk_size=8192):
+                    if not chunk:
+                        continue
+                    streamed = True
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return {
+                            "success": False,
+                            "error": "الصفحة تتجاوز الحد الأقصى المسموح به للتحميل (2MB).",
+                        }
+                    parts.append(chunk)
+                # Unit tests (and non-conforming adapters) may expose only
+                # ``content``; honour it under the same byte cap.
+                body = b"".join(parts) if streamed else (response.content or b"")
+                if len(body) > max_bytes:
+                    return {
+                        "success": False,
+                        "error": "الصفحة تتجاوز الحد الأقصى المسموح به للتحميل (2MB).",
+                    }
+            finally:
+                response.close()
 
             # تحليل المحتوى
-            soup = BeautifulSoup(response.content, "html.parser")
+            soup = BeautifulSoup(body, "html.parser")
 
             # إزالة العلامات غير المرغوبة
             for tag in soup(["script", "style", "nav", "footer", "header"]):

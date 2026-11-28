@@ -69,6 +69,8 @@
               {% endif %}
             </td>
           </tr>
+          {% else %}
+          <tr><td colspan="5" class="text-center text-muted py-4">{{ t('No_items_found') }}</td></tr>
           {% endfor %}
         </tbody>
         <tfoot class="fin-total-row">

@@ -11,7 +11,10 @@ class RoleService:
         from models import Tenant
         from utils.constants import PERMISSION_FEATURE_MAP
 
-        roles = Role.query.filter_by(is_active=True).options(joinedload(Role.permissions)).order_by(Role.name).all()
+        # Retired roles stay visible to the owner so they can be reactivated;
+        # tenant surfaces use UserService.roles_visible_to_level, which keeps
+        # the is_active filter.
+        roles = Role.query.options(joinedload(Role.permissions)).order_by(Role.name).all()
         all_permissions = Permission.query.order_by(Permission.category, Permission.name).all()
 
         tenant = None
@@ -30,6 +33,17 @@ class RoleService:
         # feature gate on the blueprint is the second line of defence; this
         # is the first.
         permissions = [p for p in all_permissions if _feature_enabled(p.code)]
+        visible_codes = {p.code for p in permissions}
+
+        # A role made entirely of disabled features must not appear on this
+        # tenant's role page — otherwise the UI offers a role whose every
+        # permission the blueprint gate refuses.
+        roles = [
+            r
+            for r in roles
+            if not getattr(r, "permissions", None)
+            or any(getattr(p, "code", None) in visible_codes for p in r.permissions)
+        ]
 
         perm_categories: dict[str, list[Permission]] = {}
         for p in permissions:

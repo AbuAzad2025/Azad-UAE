@@ -24,8 +24,8 @@
 
     <p>
       {{ t('stock') }}:
-      {% if (product.current_stock or 0) > 0 %}
-      <span class="ps-stock-badge ps-stock-in">{{ '{:,.3f}'.format(product.current_stock) }}</span>
+      {% if available_stock > 0 %}
+      <span class="ps-stock-badge ps-stock-in">{{ '{:,.3f}'.format(available_stock) }}</span>
       {% else %}
       <span class="ps-stock-badge ps-stock-out">{{ t('out_of_stock') }}</span>
       {% endif %}
@@ -39,11 +39,11 @@
 
     <div class="ps-form-group">
       <label for="qtyInput">{{ t('quantity') }}</label>
-      <input type="number" id="qtyInput" value="1" min="1" max="{{ product.current_stock or 1 }}"
+      <input type="number" id="qtyInput" value="1" min="1" max="{{ available_stock or 1 }}"
              class="ps-qty-input" aria-label="{{ t('quantity') }}">
     </div>
 
-    {% if (product.current_stock or 0) > 0 %}
+    {% if available_stock > 0 %}
     <form method="post" action="{{ url_for('store.public_cart_add') }}" data-ajax-cart class="ps-card-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="product_id" value="{{ product.id }}">
@@ -113,36 +113,18 @@
 {% block extra_js %}
 <script nonce="{{ csp_nonce() }}">
 document.addEventListener('DOMContentLoaded', function () {
-  const csrf = document.querySelector('meta[name="csrf-token"]');
+  // The delegated handler in shop-cart.js performs the add. This listener only
+  // keeps the hidden form quantity in sync with the visible quantity input so
+  // the two never add the product twice.
   const qty = document.getElementById('qtyInput');
-  document.querySelectorAll('form[data-ajax-cart]').forEach(function (form) {
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      const data = new FormData(form);
-      const quantity = qty ? parseInt(qty.value, 10) : parseInt(data.get('quantity'), 10);
-      fetch(form.action, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRFToken': csrf ? csrf.getAttribute('content') : ''
-        },
-        body: JSON.stringify({
-          product_id: parseInt(data.get('product_id'), 10),
-          quantity: quantity,
-          currency_code: data.get('currency_code')
-        })
-      })
-      .then(function (response) { return response.json(); })
-      .then(function (result) {
-        if (result && result.success) {
-          window.location.href = '{{ url_for('store.public_cart', store=store.store_slug) }}';
-        }
-      })
-      .catch(function () {
-        window.alert('{{ t('error_adding_to_cart') }}');
-      });
-    });
-  });
+  const hiddenQty = document.querySelector('form[data-ajax-cart] input[name="quantity"]');
+  if (!qty || !hiddenQty) return;
+  function syncQuantity() {
+    hiddenQty.value = qty.value;
+  }
+  qty.addEventListener('change', syncQuantity);
+  qty.addEventListener('input', syncQuantity);
+  syncQuantity();
 });
 </script>
 {% endblock %}

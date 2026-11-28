@@ -11,6 +11,7 @@
 {% endblock %}
 
 {% block content %}
+<div id="restoreErrorAlert" class="alert alert-danger d-none" role="alert" aria-live="polite"></div>
 <div class="card">
     <div class="card-body">
         <div class="table-responsive">
@@ -76,8 +77,12 @@ $(document).ready(() => {
     e.stopPropagation();
     
     const id = $(this).data('id');
+    const number = $(this).closest('tr').find('td:first').text().trim();
     const csrfToken = $('meta[name=csrf-token]').attr('content');
-    
+
+    if (!confirm({{ _('هل أنت متأكد من استعادة هذا المصروف؟')|tojson }} + ' ' + number)) return;
+
+    $('#restoreErrorAlert').addClass('d-none').text('');
     $.ajax({
       url: '/expenses/' + id + '/restore',
       type: 'POST',
@@ -87,8 +92,11 @@ $(document).ready(() => {
       success: () => {
         location.reload();
       },
-      error: () => {
-        location.reload();
+      error: (xhr) => {
+        const message =
+          (xhr.responseJSON && xhr.responseJSON.message) ||
+          {{ _('تعذر استعادة المصروف. يرجى المحاولة مرة أخرى.')|tojson }};
+        $('#restoreErrorAlert').text(message).removeClass('d-none');
       }
     });
   });

@@ -329,6 +329,156 @@ class MaintenanceGLService:
 
         return entry
 
+    # ── deposit cancellation ──────────────────────────────────────────────
+    @staticmethod
+    def post_deposit_cancellation(receipt, user_id: int) -> GLJournalEntry:
+        """عكس العربون عند إلغاء أمر الصيانة.
+
+        The deposit was taken as Dr cash / Cr MAINTENANCE_DEPOSIT (2171).
+        Cancelling the job means the liability is no longer needed and the
+        money goes back to the customer, so the entry is the mirror image
+        of the original deposit:
+
+        Dr: MAINTENANCE_DEPOSIT (2171) — clear the liability
+        Cr: CASH / BANK — pay the money back out of the drawer
+
+        The order's own currency and rate are used because this reverses the
+        original deposit posting exactly; no second currency conversion is
+        introduced.
+        """
+        if receipt is None:
+            raise ValueError(gettext("لا يمكن عكس عربون بدون سند"))
+        tid = receipt.tenant_id
+        order = receipt.order
+        amount = Decimal(str(receipt.amount or 0))
+        if amount <= 0:
+            raise GlPostingError(gettext("لا يمكن عكس عربون بقيمة صفرية"))
+
+        cash_account, cash_concept, resolved_branch = MaintenanceGLService._liquidity_account(
+            receipt.payment_mode, tid, order.branch_id if order is not None else None
+        )
+        deposit_account = MaintenanceGLService._require_account("MAINTENANCE_DEPOSIT", tid, resolved_branch)
+        currency = order.currency if order is not None else "AED"
+        exchange_rate = order.exchange_rate if order is not None else Decimal("1")
+
+        entry = post_or_fail(
+            lines=[
+                {
+                    "account": deposit_account,
+                    "concept_code": "MAINTENANCE_DEPOSIT",
+                    "debit": amount,
+                    "description": gettext("عكس عربون صيانة - سند {number}").format(number=receipt.receipt_number),
+                },
+                {
+                    "account": cash_account,
+                    "concept_code": cash_concept,
+                    "credit": amount,
+                    "description": gettext("استرداد عربون صيانة - سند {number}").format(number=receipt.receipt_number),
+                },
+            ],
+            description=gettext("عكس عربون صيانة - سند {number}").format(number=receipt.receipt_number),
+            reference_type=GLRef.MAINTENANCE_RECEIPT,
+            reference_id=receipt.id,
+            date=receipt.receipt_date,
+            currency=currency,
+            exchange_rate=exchange_rate,
+            branch_id=resolved_branch,
+            user_id=user_id,
+            tenant_id=tid,
+        )
+
+        receipt.gl_posted = True
+        receipt.gl_posted_at = datetime.now(UTC)
+        receipt.gl_entry_id = entry.id
+        db.session.flush()
+
+        log_financial(
+            message=f"Maintenance deposit cancelled: {receipt.receipt_number} amount {amount}",
+            tenant_id=tid,
+            level="INFO",
+            source="services.maintenance_gl_service.MaintenanceGLService.post_deposit_cancellation",
+            extra={"receipt_id": receipt.id, "gl_entry_id": entry.id, "amount": float(amount)},
+        )
+        return entry
+
+    # ── reception cash difference ─────────────────────────────────────────
+    @staticmethod
+    def post_cash_difference(order, difference: Decimal, user_id: int) -> GLJournalEntry | None:
+        """ترحيل فرق صندوق استقبال الصيانة إلى الحساب 6560.
+
+        A cashier rounding the cash handed over can leave a few fils over or
+        short of the exact amount due. That difference is the reception
+        drawer's, not the customer's receivable: it lands in the module's own
+        ``MAINTENANCE_CASH_DIFFERENCE`` account (6560) and never in the POS
+        account 6550. The entry is balanced in both directions and, like the
+        other stock/drawer legs, is valued in the tenant's base currency at
+        rate 1.
+        """
+        if order is None:
+            raise ValueError(gettext("لا يمكن ترحيل فرق صندوق بدون أمر"))
+        diff = Decimal(str(difference or 0)).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+        if diff == 0:
+            return None
+
+        tid = order.tenant_id
+        branch_id = order.branch_id
+        cash_account, cash_concept, resolved_branch = MaintenanceGLService._liquidity_account("cash", tid, branch_id)
+        diff_account = MaintenanceGLService._require_account("MAINTENANCE_CASH_DIFFERENCE", tid, resolved_branch)
+        magnitude = abs(diff)
+        if diff > 0:
+            # Over: the drawer holds more cash than the receivable gave up.
+            lines = [
+                {
+                    "account": cash_account,
+                    "concept_code": cash_concept,
+                    "debit": magnitude,
+                    "description": gettext("فائض صندوق صيانة - أمر {number}").format(number=order.order_number),
+                },
+                {
+                    "account": diff_account,
+                    "concept_code": "MAINTENANCE_CASH_DIFFERENCE",
+                    "credit": magnitude,
+                    "description": gettext("تسوية فائض صندوق صيانة - أمر {number}").format(number=order.order_number),
+                },
+            ]
+        else:
+            # Short: the customer handed over less than the exact total.
+            lines = [
+                {
+                    "account": diff_account,
+                    "concept_code": "MAINTENANCE_CASH_DIFFERENCE",
+                    "debit": magnitude,
+                    "description": gettext("عجز صندوق صيانة - أمر {number}").format(number=order.order_number),
+                },
+                {
+                    "account": cash_account,
+                    "concept_code": cash_concept,
+                    "credit": magnitude,
+                    "description": gettext("تسوية عجز صندوق صيانة - أمر {number}").format(number=order.order_number),
+                },
+            ]
+
+        entry = post_or_fail(
+            lines=lines,
+            description=gettext("فرق صندوق صيانة - أمر {number}").format(number=order.order_number),
+            reference_type=GLRef.MAINTENANCE,
+            reference_id=order.id,
+            date=order.order_date,
+            currency=getattr(order, "base_currency", None) or "AED",
+            exchange_rate=Decimal("1"),
+            branch_id=resolved_branch,
+            user_id=user_id,
+            tenant_id=tid,
+        )
+        log_financial(
+            message=f"Maintenance cash difference posted: order {order.order_number} diff {diff}",
+            tenant_id=tid,
+            level="INFO",
+            source="services.maintenance_gl_service.MaintenanceGLService.post_cash_difference",
+            extra={"order_id": order.id, "gl_entry_id": entry.id, "difference": float(diff)},
+        )
+        return entry
+
     # ── purchase receipt ──────────────────────────────────────────────────
     @staticmethod
     def post_purchase_receipt(order, user_id: int) -> GLJournalEntry:
@@ -508,6 +658,12 @@ class MaintenanceGLService:
         cogs_account = MaintenanceGLService._require_account("MAINTENANCE_COGS", tid, branch_id)
         inventory_account = MaintenanceGLService._require_account("INVENTORY_ASSET", tid, branch_id)
 
+        # The MWAC cost is already carried in the tenant's BASE currency
+        # (``line.cost_aed``). Posting it under the order's foreign currency
+        # and exchange rate would convert the base amount a second time and
+        # overstate COGS and the inventory credit by the rate. Both cost legs
+        # therefore post in base currency at rate 1.
+        base_currency = getattr(order, "base_currency", None) or "AED"
         entry = post_or_fail(
             lines=[
                 {
@@ -527,8 +683,8 @@ class MaintenanceGLService:
             reference_type=GLRef.MAINTENANCE_COGS,
             reference_id=order.id,
             date=order.order_date,
-            currency=order.currency,
-            exchange_rate=order.exchange_rate,
+            currency=base_currency,
+            exchange_rate=Decimal("1"),
             branch_id=branch_id,
             user_id=user_id,
             tenant_id=tid,
@@ -638,6 +794,11 @@ class MaintenanceGLService:
         """
         if maintenance_return is None:
             raise ValueError(gettext("لا يمكن ترحيل مرتجع صيانة بدون مستند"))
+        # A return is reversed exactly once. Posting the same credit note
+        # twice would credit the receivable, reverse the revenue and put the
+        # parts back on the shelf a second time.
+        if getattr(maintenance_return, "posted", False):
+            raise GlPostingError(gettext("تم ترحيل مرتجع الصيانة مسبقاً"))
         tid = maintenance_return.tenant_id
         order = maintenance_return.order
         branch_id = order.branch_id if order is not None else None
@@ -725,8 +886,11 @@ class MaintenanceGLService:
                 reference_type=GLRef.MAINTENANCE_RETURN,
                 reference_id=maintenance_return.id,
                 date=maintenance_return.return_date,
-                currency=order.currency if order is not None else "AED",
-                exchange_rate=order.exchange_rate if order is not None else Decimal("1"),
+                # Same base-currency rail as the outgoing parts leg: the cost
+                # is already a base-currency MWAC amount, so converting it by
+                # the order's rate here would reverse more than was posted.
+                currency=(getattr(order, "base_currency", None) or "AED") if order is not None else "AED",
+                exchange_rate=Decimal("1"),
                 branch_id=branch_id,
                 user_id=user_id,
                 tenant_id=tid,

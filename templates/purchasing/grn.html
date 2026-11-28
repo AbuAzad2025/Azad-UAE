@@ -21,10 +21,18 @@
       <h5>{{ t('Received Items') }}</h5>
       <div id="grn-lines">
       <div class="row g-2 mb-2 grn-line-row">
-        <div class="col-md-3"><input type="number" name="line_0_po_line_id" class="form-control" aria-label="{{ t('PO Line ID') }}" placeholder="{{ t('PO Line ID') }}" required></div>
-        <div class="col-md-3"><input type="number" step="0.001" name="line_0_received_quantity" class="form-control" aria-label="{{ t('Received Qty') }}" placeholder="{{ t('Received Qty') }}" required></div>
-        <div class="col-md-3"><select name="line_0_condition" class="form-select" aria-label="{{ t('Condition') }}"><option value="acceptable">{{ t('Acceptable') }}</option><option value="damaged">{{ t('Damaged') }}</option></select></div>
-        <div class="col-md-3"><button type="button" class="btn btn-sm btn-danger remove-line">X</button></div>
+        <div class="col-md-4">
+          <label class="form-label small" for="grn_product_0">{{ t('Product') }}</label>
+          {# The posted field stays a hidden id; the visible control is a named dropdown. #}
+          <input type="hidden" name="line_0_po_line_id" class="grn-po-line-id" value="">
+          <select id="grn_product_0" class="form-select grn-product-select" aria-label="{{ t('Product') }}" required>
+            <option value="">{{ t('Select') }} {{ t('Product') }}</option>
+          </select>
+          <small class="form-text text-muted grn-line-hint"></small>
+        </div>
+        <div class="col-md-2"><label class="form-label small" for="grn_qty_0">{{ t('Received Qty') }}</label><input type="number" id="grn_qty_0" step="0.001" name="line_0_received_quantity" class="form-control grn-received-qty" aria-label="{{ t('Received Qty') }}" placeholder="{{ t('Received Qty') }}" required></div>
+        <div class="col-md-3"><label class="form-label small" for="grn_condition_0">{{ t('Condition') }}</label><select id="grn_condition_0" name="line_0_condition" class="form-select" aria-label="{{ t('Condition') }}"><option value="acceptable">{{ t('Acceptable') }}</option><option value="damaged">{{ t('Damaged') }}</option></select></div>
+        <div class="col-md-3 d-flex align-items-end"><button type="button" class="btn btn-sm btn-danger remove-line" aria-label="{{ t('Delete') }}">{{ t('Delete') }}</button></div>
       </div>
 
       </div>
@@ -37,8 +45,9 @@
   <div class="card">
     <div class="table-responsive">
       <table class="table table-hover mb-0">
+        <caption class="sr-only">{{ t('Goods Receipt Notes') }}</caption>
         <thead class="table-light">
-          <tr><th>{{ t('Number') }}</th><th>{{ t('PO') }}</th><th>{{ t('Date') }}</th><th>{{ t('Receiver') }}</th><th class="text-center">{{ t('Status') }}</th><th class="text-center">{{ t('Actions') }}</th></tr>
+          <tr><th scope="col">{{ t('Number') }}</th><th scope="col">{{ t('PO') }}</th><th scope="col">{{ t('Date') }}</th><th scope="col">{{ t('Receiver') }}</th><th scope="col" class="text-center">{{ t('Status') }}</th><th scope="col" class="text-center">{{ t('Actions') }}</th></tr>
         </thead>
         <tbody>
           {% for grn in receipts|default([]) %}
@@ -65,11 +74,85 @@
 {% endblock %}
 {% block extra_js %}
 <script nonce="{{ csp_nonce() }}">
+const GRN_PO_LINES = {{ po_lines|default({})|tojson }};
+const GRN_LABELS = {
+  select: {{ t('Select')|tojson }},
+  product: {{ t('Product')|tojson }},
+  ordered: {{ t('Quantity')|tojson }},
+  received: {{ t('Received')|tojson }},
+  remaining: {{ t('Remaining')|tojson }},
+  condition: {{ t('Condition')|tojson }},
+  receivedQty: {{ t('Received Qty')|tojson }},
+  del: {{ t('Delete')|tojson }}
+};
+function grnEscape(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function grnOptions(poId) {
+  return (GRN_PO_LINES[poId] || []).map((line) =>
+    '<option value="' + line.id + '">' + grnEscape(line.product) +
+    ' — ' + GRN_LABELS.ordered + ': ' + line.ordered +
+    ' / ' + GRN_LABELS.received + ': ' + line.received +
+    ' / ' + GRN_LABELS.remaining + ': ' + line.remaining + '</option>'
+  ).join('');
+}
+function grnSyncRow(row, poId) {
+  const select = row.querySelector('.grn-product-select');
+  const hidden = row.querySelector('.grn-po-line-id');
+  const hint = row.querySelector('.grn-line-hint');
+  const qty = row.querySelector('.grn-received-qty');
+  hidden.value = select.value || '';
+  const line = (GRN_PO_LINES[poId] || []).find((l) => String(l.id) === String(select.value));
+  if (line) {
+    hint.textContent = GRN_LABELS.ordered + ': ' + line.ordered + ' — ' +
+      GRN_LABELS.received + ': ' + line.received + ' — ' +
+      GRN_LABELS.remaining + ': ' + line.remaining;
+    qty.max = line.remaining;
+    if (parseFloat(qty.value) > line.remaining) qty.value = line.remaining;
+  } else {
+    hint.textContent = '';
+    qty.removeAttribute('max');
+  }
+}
+function grnRefreshAll() {
+  const poId = document.getElementById('f_po_id') ? document.getElementById('f_po_id').value : '';
+  document.querySelectorAll('.grn-line-row').forEach((row) => {
+    const select = row.querySelector('.grn-product-select');
+    const previous = select.dataset.selected || '';
+    select.innerHTML = '<option value="">' + grnEscape(GRN_LABELS.select + ' ' + GRN_LABELS.product) + '</option>' + grnOptions(poId);
+    select.value = Array.from(select.options).some((o) => o.value === previous) ? previous : '';
+    select.dataset.selected = select.value;
+    grnSyncRow(row, poId);
+  });
+}
+document.getElementById('f_po_id')?.addEventListener('change', grnRefreshAll);
+document.addEventListener('change', (e) => {
+  if (e.target.classList.contains('grn-product-select')) {
+    e.target.dataset.selected = e.target.value;
+    grnSyncRow(e.target.closest('.grn-line-row'), document.getElementById('f_po_id').value);
+  }
+});
 document.getElementById('add-grn-line')?.addEventListener('click', function() {
   const idx = document.querySelectorAll('.grn-line-row').length;
-  const html = '<div class="row g-2 mb-2 grn-line-row"><div class="col-md-3"><input type="number" name="line_'+idx+'_po_line_id" class="form-control" aria-label="{{ t("PO Line ID") }}" placeholder="{{ t("PO Line ID") }}" required></div><div class="col-md-3"><input type="number" step="0.001" name="line_'+idx+'_received_quantity" class="form-control" aria-label="{{ t("Received Qty") }}" placeholder="{{ t("Received Qty") }}" required></div><div class="col-md-3"><select name="line_'+idx+'_condition" class="form-select" aria-label="{{ t("Condition") }}"><option value="acceptable">{{ t("Acceptable") }}</option><option value="damaged">{{ t("Damaged") }}</option></select></div><div class="col-md-3"><button type="button" class="btn btn-sm btn-danger remove-line">X</button></div></div>';
+  const html =
+    '<div class="row g-2 mb-2 grn-line-row">' +
+      '<div class="col-md-4"><label class="form-label small" for="grn_product_' + idx + '">' + grnEscape(GRN_LABELS.product) + '</label>' +
+        '<input type="hidden" name="line_' + idx + '_po_line_id" class="grn-po-line-id" value="">' +
+        '<select id="grn_product_' + idx + '" class="form-select grn-product-select" aria-label="' + grnEscape(GRN_LABELS.product) + '" required>' +
+          '<option value="">' + grnEscape(GRN_LABELS.select + ' ' + GRN_LABELS.product) + '</option>' +
+        '</select><small class="form-text text-muted grn-line-hint"></small></div>' +
+      '<div class="col-md-2"><label class="form-label small" for="grn_qty_' + idx + '">' + grnEscape(GRN_LABELS.receivedQty) + '</label>' +
+        '<input type="number" id="grn_qty_' + idx + '" step="0.001" name="line_' + idx + '_received_quantity" class="form-control grn-received-qty" aria-label="' + grnEscape(GRN_LABELS.receivedQty) + '" placeholder="' + grnEscape(GRN_LABELS.receivedQty) + '" required></div>' +
+      '<div class="col-md-3"><label class="form-label small" for="grn_condition_' + idx + '">' + grnEscape(GRN_LABELS.condition) + '</label>' +
+        '<select id="grn_condition_' + idx + '" name="line_' + idx + '_condition" class="form-select" aria-label="' + grnEscape(GRN_LABELS.condition) + '"><option value="acceptable">{{ t("Acceptable") }}</option><option value="damaged">{{ t("Damaged") }}</option></select></div>' +
+      '<div class="col-md-3 d-flex align-items-end"><button type="button" class="btn btn-sm btn-danger remove-line" aria-label="' + grnEscape(GRN_LABELS.del) + '">{{ t("Delete") }}</button></div>' +
+    '</div>';
   document.getElementById('grn-lines').insertAdjacentHTML('beforeend', html);
+  grnRefreshAll();
 });
 document.addEventListener('click', function(e) { if (e.target.classList.contains('remove-line')) e.target.closest('.grn-line-row').remove(); });
+grnRefreshAll();
 </script>
 {% endblock %}

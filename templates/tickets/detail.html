@@ -7,19 +7,21 @@
       <h5>{% if ticket %}<i class="fas fa-ticket-alt" aria-hidden="true"></i> {{ t('ticket') }} #{{ ticket.number }}{% else %}<i class="fas fa-plus" aria-hidden="true"></i> {{ t('new_ticket') }}{% endif %}</h5>
       <div>
         {% if ticket %}
-        <span class="badge badge-{{ 'success' if ticket.status == 'resolved' or ticket.status == 'closed' else ('warning' if ticket.status == 'waiting' else 'info') }} badge-lg">{{ ticket.status }}</span>
+        <span class="badge badge-{{ 'success' if ticket.status == 'resolved' or ticket.status == 'closed' else ('warning' if ticket.status == 'waiting' else 'info') }} badge-lg">{{ t(ticket.status) }}</span>
         {% endif %}
       </div>
     </div>
     <div class="card-body">
       {% if ticket %}
+      {% if current_user.has_permission('support.manage') %}
       <form method="POST" action="{{ url_for('tickets.add_comment', ticket_id=ticket.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="form-group"><label for="comment_body">{{ t('comment') }}</label>
-          <textarea id="comment_body" name="body" class="form-control" rows="2" required></textarea></div>
-        <div class="checkbox mb-2"><label for="f_is_internal"><input type="checkbox" name="is_internal" value="1" id="f_is_internal"> {{ t('internal') }}</label></div>
+          <textarea id="comment_body" name="body" class="form-control" rows="2" required>{{ (form_data or request.form).get('body', '') }}</textarea></div>
+        <div class="checkbox mb-2"><label for="f_is_internal"><input type="checkbox" name="is_internal" value="1" id="f_is_internal" {% if (form_data or request.form).get('is_internal') %}checked{% endif %}> {{ t('internal') }}</label></div>
         <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-reply" aria-hidden="true"></i> {{ t('add_comment') }}</button>
       </form>
+      {% endif %}
       <hr>
       <div class="ticket-timeline">
         {% for c in ticket.comments %}
@@ -41,6 +43,7 @@
         </div>
       </div>
       <hr>
+      {% if current_user.has_permission('support.manage') %}
       <form class="form-inline" method="POST" action="{{ url_for('tickets.assign_ticket', ticket_id=ticket.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="assigned_user_id" class="sr-only">{{ t('assign_to_user') }}</label>
@@ -72,20 +75,21 @@
         </form>
         {% endif %}
       </div>
+      {% endif %}
       {% else %}
       <form method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="form-group"><label for="subject">{{ t('subject') }} <span class="text-danger">*</span></label>
-          <input id="subject" name="subject" class="form-control" required></div>
-        <div class="form-group"><label for="body">{{ t('description') }}</label>
-          <textarea id="body" name="body" class="form-control" rows="4"></textarea></div>
+          <input id="subject" name="subject" class="form-control" value="{{ (form_data or request.form).get('subject', '') }}" required></div>
+        <div class="form-group"><label for="body">{{ t('description') }} <span class="text-danger">*</span></label>
+          <textarea id="body" name="body" class="form-control" rows="4" required>{{ (form_data or request.form).get('body', '') }}</textarea></div>
         <div class="row">
           <div class="col-md-4">
             <div class="form-group"><label for="customer_id">{{ t('customer') }}</label>
               <select name="customer_id" id="customer_id" class="form-control">
                 <option value="">{{ t('select') }}</option>
                 {% for c in customers %}
-                <option value="{{ c.id }}">{{ c.name | e }}</option>
+                <option value="{{ c.id }}" {% if (form_data or request.form).get('customer_id')|string == c.id|string %}selected{% endif %}>{{ c.name | e }}</option>
                 {% endfor %}
               </select></div>
           </div>
@@ -94,7 +98,7 @@
               <select name="category_id" id="category_id" class="form-control">
                 <option value="">{{ t('select') }}</option>
                 {% for c in categories %}
-                <option value="{{ c.id }}">{{ (c.name_ar or c.name) | e }}</option>
+                <option value="{{ c.id }}" {% if (form_data or request.form).get('category_id')|string == c.id|string %}selected{% endif %}>{{ (c.name_ar or c.name) | e }}</option>
                 {% endfor %}
               </select></div>
           </div>
@@ -103,7 +107,7 @@
               <select name="priority_id" id="priority_id" class="form-control">
                 <option value="">{{ t('select') }}</option>
                 {% for p in priorities %}
-                <option value="{{ p.id }}">{{ (p.name_ar or p.name) | e }}</option>
+                <option value="{{ p.id }}" {% if (form_data or request.form).get('priority_id')|string == p.id|string %}selected{% endif %}>{{ (p.name_ar or p.name) | e }}</option>
                 {% endfor %}
               </select></div>
           </div>

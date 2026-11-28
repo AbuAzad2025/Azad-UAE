@@ -66,19 +66,19 @@
       
       <div class="row mb-4 justify-content-center">
         <div class="col-md-5">
-          <div class="card type-card text-center p-3 selected" id="card-incoming" data-action="select-direction" data-direction="incoming">
+          <div class="card type-card text-center p-3 selected" id="card-incoming" data-action="select-direction" data-direction="incoming" role="radio" tabindex="0" aria-checked="true" aria-label="{{ _('سند قبض وارد') }}">
             <i class="fas fa-arrow-down fa-2x text-success mb-2" aria-hidden="true"></i>
             <h4>{{ _('سند قبض (وارد)') }}</h4>
             <p class="text-muted small mb-0">{{ _('استلام أموال من عميل أو مورد') }}</p>
-            <input type="radio" name="direction" value="incoming" checked aria-label="direction" class="sr-only">
+            <input type="radio" name="direction" value="incoming" checked aria-label="{{ _('سند قبض وارد') }}" class="sr-only">
           </div>
         </div>
         <div class="col-md-5">
-          <div class="card type-card text-center p-3" id="card-outgoing" data-action="select-direction" data-direction="outgoing">
+          <div class="card type-card text-center p-3" id="card-outgoing" data-action="select-direction" data-direction="outgoing" role="radio" tabindex="0" aria-checked="false" aria-label="{{ _('سند صرف منصرف') }}">
             <i class="fas fa-arrow-up fa-2x text-danger mb-2" aria-hidden="true"></i>
             <h4>{{ _('سند صرف (منصرف)') }}</h4>
             <p class="text-muted small mb-0">{{ _('دفع أموال لمورد أو عميل') }}</p>
-            <input type="radio" name="direction" value="outgoing" aria-label="direction" class="sr-only">
+            <input type="radio" name="direction" value="outgoing" aria-label="{{ _('سند صرف منصرف') }}" class="sr-only">
           </div>
         </div>
       </div>
@@ -90,7 +90,7 @@
         <div class="col-md-4">
           <div class="form-group">
             <label class="font-weight-bold" for="party_type">{{ _('نوع الجهة') }}</label>
-            <select class="form-control" name="party_type" id="party_type" data-action="update-party-list" aria-label="party type">
+            <select class="form-control" name="party_type" id="party_type" data-action="update-party-list" aria-label="{{ _('نوع الجهة') }}">
               <option value="customer">{{ _('عميل/شريك/تاجر') }}</option>
               <option value="supplier">{{ _('مورد') }}</option>
             </select>
@@ -99,7 +99,7 @@
         <div class="col-md-8">
           <div class="form-group">
             <label class="font-weight-bold" for="party_id">{{ _('اسم الجهة') }}</label>
-            <select class="form-control select2" name="party_id" id="party_id" required aria-label="party id">
+            <select class="form-control select2" name="party_id" id="party_id" required aria-label="{{ _('اسم الجهة') }}">
               <option value="">{{ _('اختر الجهة...') }}</option>
               
             </select>
@@ -110,9 +110,8 @@
       <div class="row">
         <div class="col-md-4">
           <div class="form-group">
-            <label class="font-weight-bold">{{ _('المبلغ') }}</label>
+            <label class="font-weight-bold" for="amount">{{ _('المبلغ') }}</label>
             <div class="input-group">
-              <label for="amount" class="sr-only">{{ _('المبلغ') }}</label>
               <input type="number" step="0.01" class="form-control font-weight-bold text-center" name="amount" id="amount" required placeholder="0.00" min="0">
               <div class="input-group-append">
                 <span class="input-group-text" id="amount_currency_label">{{ preselected_currency or tenant_default_currency or 'AED' }}</span>
@@ -134,13 +133,13 @@
         <div class="col-md-4">
           <div class="form-group">
             <label class="font-weight-bold" for="exchange_rate">{{ _('سعر الصرف') }}</label>
-            <input type="number" step="0.000001" min="0.000001" class="form-control" name="exchange_rate" id="exchange_rate" value="{{ preselected_exchange_rate or 1 }}" aria-label="exchange rate">
+            <input type="number" step="0.000001" min="0.000001" class="form-control" name="exchange_rate" id="exchange_rate" value="{{ preselected_exchange_rate or 1 }}" aria-label="{{ _('سعر الصرف') }}">
           </div>
         </div>
         <div class="col-md-4">
           <div class="form-group">
             <label class="font-weight-bold" for="payment_method">{{ _('طريقة الدفع') }}</label>
-            <select class="form-control" name="payment_method" id="payment_method" data-action="toggle-cheque-fields" aria-label="payment method">
+            <select class="form-control" name="payment_method" id="payment_method" data-action="toggle-cheque-fields" aria-label="{{ _('طريقة الدفع') }}">
               <option value="cash">{{ _('نقدي') }}</option>
               <option value="bank_transfer">{{ _('تحويل بنكي') }}</option>
               <option value="cheque">{{ _('شيك') }}</option>
@@ -151,7 +150,7 @@
         <div class="col-md-4">
           <div class="form-group">
             <label for="input_date">{{ _('التاريخ') }}</label>
-            <input type="date" class="form-control" name="date" value="{{ today_date }}" id="input_date" aria-label="date">
+            <input type="date" class="form-control" name="date" value="{{ today_date }}" id="input_date" aria-label="{{ _('التاريخ') }}">
           </div>
         </div>
       </div>
@@ -160,20 +159,41 @@
       <div class="row bg-light p-3 rounded mb-3 cheque-fields-hidden" id="cheque_fields">
         <div class="col-md-4">
           <div class="form-group mb-0">
-            <label for="input_cheque_number">{{ _('رقم الشيك') }}</label>
-            <input type="text" class="form-control" name="cheque_number" id="input_cheque_number" aria-label="cheque number">
+            <label for="input_cheque_number">{{ _('رقم الشيك') }} <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" name="cheque_number" id="input_cheque_number" aria-label="{{ _('رقم الشيك') }}" required data-required-for-cheque>
           </div>
         </div>
         <div class="col-md-4">
           <div class="form-group mb-0">
-            <label for="input_cheque_date">{{ _('تاريخ الاستحقاق') }}</label>
-            <input type="date" class="form-control" name="cheque_date" id="input_cheque_date" aria-label="cheque date">
+            <label for="input_cheque_date">{{ _('تاريخ الاستحقاق') }} <span class="text-danger">*</span></label>
+            <input type="date" class="form-control" name="cheque_date" id="input_cheque_date" aria-label="{{ _('تاريخ الاستحقاق') }}" required data-required-for-cheque>
           </div>
         </div>
         <div class="col-md-4">
           <div class="form-group mb-0">
-            <label for="input_bank_name">{{ _('اسم البنك') }}</label>
-            <input type="text" class="form-control" name="bank_name" id="input_bank_name" aria-label="bank name" minlength="2" maxlength="100">
+            <label for="input_bank_name">{{ _('اسم البنك') }} <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" name="bank_name" id="input_bank_name" aria-label="{{ _('اسم البنك') }}" minlength="2" maxlength="100" required data-required-for-cheque>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-4">
+          <div class="form-group">
+            <label for="input_reference_number">{{ _('رقم المرجع') }}</label>
+            <input type="text" class="form-control" name="reference_number" id="input_reference_number" aria-label="{{ _('رقم المرجع') }}" maxlength="100">
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="form-group">
+            <label for="input_bank_name_transfer">{{ _('اسم البنك (تحويل)') }}</label>
+            <input type="text" class="form-control" name="bank_name_transfer" id="input_bank_name_transfer" aria-label="{{ _('اسم البنك (تحويل)') }}" maxlength="100">
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="form-group">
+            <label for="input_card_last4">{{ _('آخر 4 أرقام من البطاقة') }}</label>
+            <input type="text" class="form-control" name="card_last4" id="input_card_last4" aria-label="{{ _('آخر 4 أرقام من البطاقة') }}" inputmode="numeric" maxlength="4" pattern="[0-9]{0,4}">
           </div>
         </div>
       </div>
@@ -210,6 +230,14 @@ document.addEventListener('click', (e) => {
   selectDirection(el.dataset.direction);
 });
 
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target.closest('[data-action="select-direction"]');
+  if (!el) return;
+  e.preventDefault();
+  selectDirection(el.dataset.direction);
+});
+
 document.addEventListener('change', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
@@ -221,15 +249,21 @@ document.addEventListener('change', (e) => {
 function selectDirection(dir) {
   $('.type-card').removeClass('selected');
   $('#card-' + dir).addClass('selected');
+  document.querySelectorAll('[data-action="select-direction"]').forEach((card) => {
+    card.setAttribute('aria-checked', card.dataset.direction === dir ? 'true' : 'false');
+  });
   $('input[name="direction"][value="' + dir + '"]').prop('checked', true);
 }
 
 function toggleChequeFields() {
-  if ($('#payment_method').val() === 'cheque') {
+  const isCheque = $('#payment_method').val() === 'cheque';
+  if (isCheque) {
     $('#cheque_fields').slideDown();
   } else {
     $('#cheque_fields').slideUp();
   }
+  // A hidden field must not block submission; the service still validates it.
+  $('#cheque_fields [data-required-for-cheque]').prop('required', isCheque);
 }
 
 // Parse data
@@ -316,6 +350,7 @@ $(document).ready(() => {
   if (preExchangeRate) {
     $('#exchange_rate').val(preExchangeRate);
   }
+  toggleChequeFields();
   $('#currency').on('change', loadVoucherRate);
   if (!preExchangeRate) {
     loadVoucherRate();

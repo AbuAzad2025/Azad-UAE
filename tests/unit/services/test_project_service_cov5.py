@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import pytest
 
 
@@ -53,8 +55,12 @@ def test_list_projects_no_tenant(mocker, sample_user):
     mocker.patch("services.project_service.get_active_tenant_id", return_value=None)
     mocker.patch("services.project_service.is_global_owner_user", return_value=False)
     mocker.patch("services.project_service.branch_scope_id_for", return_value=None)
-    q = mocker.patch("services.project_service.Project.query")
+    # The list is tenant-scoped at the query boundary: filter -> filter ->
+    # order_by -> all. With no tenant and no platform authority it is empty.
+    q = MagicMock()
     q.filter.return_value.order_by.return_value.all.return_value = []
+    q.filter.return_value.filter.return_value.order_by.return_value.all.return_value = []
+    mocker.patch("services.project_service.tenant_query", return_value=q)
     assert ProjectService.list_projects(sample_user) == []
 
 

@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import tarfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -303,8 +304,59 @@ def _remap_row(
     return out
 
 
-def ensure_target_schema(target_database_url: str) -> tuple[bool, str]:
-    """Apply schema to empty target DB via schema-only pg_dump from source (preferred) or flask db upgrade."""
+@contextmanager
+def _isolated_target_env(target_database_url: str):
+    """Snapshot both DB env vars and yield an isolated copy for subprocesses.
+
+    The parent process environment is NEVER repointed at the restore target.
+    A child gets the copy; on exit we put both variables back to the exact
+    values they had on entry (belt-and-braces if a helper touched them).
+    """
+    keys = ("DATABASE_URL", "SQLALCHEMY_DATABASE_URI")
+    snapshot = {key: os.environ.get(key) for key in keys}
+    child_env = os.environ.copy()
+    child_env["DATABASE_URL"] = target_database_url
+    child_env["SQLALCHEMY_DATABASE_URI"] = target_database_url
+    child_env.setdefault("SKIP_SYSTEM_INTEGRITY", "1")
+    try:
+        yield child_env
+    finally:
+        for key, original in snapshot.items():
+            if original is None:
+                os.environ.pop(key, None)
+            elif os.environ.get(key) != original:
+                os.environ[key] = original
+
+
+def _target_config(target_database_url: str):
+    """A config class bound to the target URL without touching os.environ."""
+    from config import Config
+
+    class _TargetConfig(Config):
+        DATABASE_URL = target_database_url
+        SQLALCHEMY_DATABASE_URI = target_database_url
+
+    return _TargetConfig
+
+
+def ensure_target_schema(target_database_url: str, *, dry_run: bool = False) -> tuple[bool, str]:
+    """Apply schema to an empty target DB (pg_dump preferred, else db upgrade).
+
+    ``dry_run`` never mutates the target: it only probes the target through a
+    dedicated connection so the preview cannot create tables or seed data.
+    """
+    if dry_run:
+        # A preview must not create tables or seed rows on the target. Only a
+        # dedicated verification connection is opened, read-only.
+        from sqlalchemy import create_engine
+
+        try:
+            with create_engine(target_database_url).connect() as verification_conn:
+                verification_conn.execute(text("SELECT 1"))
+            return True, "dry-run: schema preparation skipped; target reachable (no writes)"
+        except Exception as exc:
+            return False, f"dry-run target verification failed: {str(exc)[:500]}"
+
     from services.backup_service import BackupService
 
     source_url = os.environ.get("DATABASE_URL") or os.environ.get("SQLALCHEMY_DATABASE_URI") or ""
@@ -318,95 +370,96 @@ def ensure_target_schema(target_database_url: str) -> tuple[bool, str]:
 
             with tempfile.NamedTemporaryFile(mode="w", suffix=".sql", delete=False, encoding="utf-8") as schema_tmp:
                 schema_file = schema_tmp.name
-            env = os.environ.copy()
-            if src.get("password"):
-                env["PGPASSWORD"] = src["password"]
-            dump_cmd = [
-                pg_dump,
-                "--host",
-                src["host"],
-                "--port",
-                src["port"],
-                "--username",
-                src["username"],
-                "--dbname",
-                src["dbname"],
-                "--schema-only",
-                "--no-owner",
-                "--no-privileges",
-                "-f",
-                schema_file,
-            ]
-            from services.backup_exec import run_pg_tool
-
-            proc = run_pg_tool(dump_cmd, env=env, timeout=600)
-            if proc.returncode == 0 and os.path.isfile(schema_file):
-                env2 = os.environ.copy()
-                if tgt.get("password"):
-                    env2["PGPASSWORD"] = tgt["password"]
-                psql = BackupService._resolve_pg_tool("psql", "PSQL_PATH") or "psql"
-                restore_cmd = [
-                    psql,
+            # The file holds a full schema dump. Remove it on every exit —
+            # failed dump, failed restore, a probe exception or an early
+            # return — not only on the successful restore path.
+            try:
+                env = os.environ.copy()
+                if src.get("password"):
+                    env["PGPASSWORD"] = src["password"]
+                dump_cmd = [
+                    pg_dump,
                     "--host",
-                    tgt["host"],
+                    src["host"],
                     "--port",
-                    tgt["port"],
+                    src["port"],
                     "--username",
-                    tgt["username"],
+                    src["username"],
                     "--dbname",
-                    tgt["dbname"],
-                    "-v",
-                    "ON_ERROR_STOP=1",
+                    src["dbname"],
+                    "--schema-only",
+                    "--no-owner",
+                    "--no-privileges",
                     "-f",
                     schema_file,
                 ]
-                proc2 = run_pg_tool(restore_cmd, env=env2, timeout=600)
+                from services.backup_exec import run_pg_tool
+
+                proc = run_pg_tool(dump_cmd, env=env, timeout=600)
+                if proc.returncode == 0 and os.path.isfile(schema_file):
+                    env2 = os.environ.copy()
+                    if tgt.get("password"):
+                        env2["PGPASSWORD"] = tgt["password"]
+                    psql = BackupService._resolve_pg_tool("psql", "PSQL_PATH") or "psql"
+                    restore_cmd = [
+                        psql,
+                        "--host",
+                        tgt["host"],
+                        "--port",
+                        tgt["port"],
+                        "--username",
+                        tgt["username"],
+                        "--dbname",
+                        tgt["dbname"],
+                        "-v",
+                        "ON_ERROR_STOP=1",
+                        "-f",
+                        schema_file,
+                    ]
+                    proc2 = run_pg_tool(restore_cmd, env=env2, timeout=600)
+                    if proc2.returncode == 0:
+                        return True, ""
+                    # pg_restore may warn on existing objects; check alembic table
+                    from sqlalchemy import create_engine
+
+                    try:
+                        with create_engine(target_database_url).connect() as conn:
+                            if conn.execute(
+                                text(
+                                    "SELECT 1 FROM information_schema.tables "
+                                    "WHERE table_schema='public' AND table_name='alembic_version'"
+                                )
+                            ).scalar():
+                                return True, ""
+                    except Exception as exc:
+                        logger.debug("alembic_version probe after pg_restore: %s", exc)
+                    err = (proc2.stderr or proc2.stdout or "pg_restore schema failed")[:800]
+                    return False, err
+            finally:
                 try:
                     os.remove(schema_file)
                 except OSError:
                     logger.debug("Could not remove temp schema file %s", schema_file, exc_info=True)
-                if proc2.returncode == 0:
-                    return True, ""
-                # pg_restore may warn on existing objects; check alembic table
-                from sqlalchemy import create_engine, text
 
-                try:
-                    with create_engine(target_database_url).connect() as conn:
-                        if conn.execute(
-                            text(
-                                "SELECT 1 FROM information_schema.tables "
-                                "WHERE table_schema='public' AND table_name='alembic_version'"
-                            )
-                        ).scalar():
-                            return True, ""
-                except Exception as exc:
-                    logger.debug("alembic_version probe after pg_restore: %s", exc)
-                err = (proc2.stderr or proc2.stdout or "pg_restore schema failed")[:800]
-                return False, err
-
-    env = os.environ.copy()
-    env["DATABASE_URL"] = target_database_url
-    env["SQLALCHEMY_DATABASE_URI"] = target_database_url
-    env.setdefault("SKIP_SYSTEM_INTEGRITY", "1")
     from services.backup_exec import run_python_module
 
-    proc = run_python_module("flask", ["db", "upgrade"], cwd=ROOT, env=env, timeout=600)
+    # The child process gets an isolated env; the parent's DATABASE_URL and
+    # SQLALCHEMY_DATABASE_URI are never repointed (and are restored in finally).
+    with _isolated_target_env(target_database_url) as child_env:
+        proc = run_python_module("flask", ["db", "upgrade"], cwd=ROOT, env=child_env, timeout=600)
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "flask db upgrade failed")[:800]
         return False, err
     try:
-        prev = os.environ.get("DATABASE_URL")
-        os.environ["DATABASE_URL"] = target_database_url
-        os.environ["SQLALCHEMY_DATABASE_URI"] = target_database_url
         from app import create_app
 
-        app = create_app()
+        # A config class bound to the target keeps this in-process seed off the
+        # live app's database without ever changing a process environment var.
+        app = create_app(_target_config(target_database_url))
         with app.app_context():
             from utils.system_init import _ensure_core_data
 
             _ensure_core_data()
-        if prev:
-            os.environ["DATABASE_URL"] = prev
     except Exception as exc:
         logger.warning("ensure_core_data on target: %s", exc)
     return True, ""
@@ -448,10 +501,12 @@ def restore_scoped_to_target(
         outcome["errors"].append("Target database must differ from current DATABASE_URL")
         return outcome
 
-    ok_schema, schema_err = ensure_target_schema(target_database_url)
+    ok_schema, schema_err = ensure_target_schema(target_database_url, dry_run=dry_run)
     if not ok_schema:
-        outcome["errors"].append(f"schema upgrade failed: {schema_err}")
+        outcome["errors"].append(f"schema preparation failed: {schema_err}")
         return outcome
+    if dry_run:
+        outcome["warnings"].append(schema_err)
 
     from sqlalchemy import create_engine
 

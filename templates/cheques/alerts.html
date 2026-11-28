@@ -96,10 +96,10 @@
           {% endif %}
           <td>
             <div class="btn-group btn-group-sm">
-              <a href="{{ url_for('cheques.view', id=cheque.id) }}" class="btn btn-info" title="{{ t('View') }}">
+              <a href="{{ url_for('cheques.view', id=cheque.id) }}" class="btn btn-info" title="{{ t('View') }}" aria-label="{{ t('عرض الشيك') }} {{ cheque.cheque_bank_number }}">
                 <i class="fas fa-eye" aria-hidden="true"></i>
               </a>
-              <button type="button" class="btn btn-danger delete-cheque-btn" data-id="{{ cheque.id }}" title="{{ t('Delete') }}">
+              <button type="button" class="btn btn-danger" data-delete-item="{{ cheque.id }}" data-item-type="cheques" data-item-name="{{ cheque.cheque_bank_number|tojson|forceescape }}" title="{{ t('Delete') }}" aria-label="{{ t('حذف الشيك') }} {{ cheque.cheque_bank_number }}">
                 <i class="fas fa-trash" aria-hidden="true"></i>
               </button>
             </div>
@@ -175,10 +175,10 @@
           {% endif %}
           <td>
             <div class="btn-group btn-group-sm">
-              <a href="{{ url_for('cheques.view', id=cheque.id) }}" class="btn btn-info" title="{{ t('View') }}">
+              <a href="{{ url_for('cheques.view', id=cheque.id) }}" class="btn btn-info" title="{{ t('View') }}" aria-label="{{ t('عرض الشيك') }} {{ cheque.cheque_bank_number }}">
                 <i class="fas fa-eye" aria-hidden="true"></i>
               </a>
-              <button type="button" class="btn btn-danger delete-cheque-btn" data-id="{{ cheque.id }}" title="{{ t('Delete') }}">
+              <button type="button" class="btn btn-danger" data-delete-item="{{ cheque.id }}" data-item-type="cheques" data-item-name="{{ cheque.cheque_bank_number|tojson|forceescape }}" title="{{ t('Delete') }}" aria-label="{{ t('حذف الشيك') }} {{ cheque.cheque_bank_number }}">
                 <i class="fas fa-trash" aria-hidden="true"></i>
               </button>
             </div>
@@ -244,10 +244,10 @@
           {% endif %}
           <td>
             <div class="btn-group btn-group-sm">
-              <a href="{{ url_for('cheques.view', id=cheque.id) }}" class="btn btn-info" title="{{ t('View') }}">
+              <a href="{{ url_for('cheques.view', id=cheque.id) }}" class="btn btn-info" title="{{ t('View') }}" aria-label="{{ t('عرض الشيك') }} {{ cheque.cheque_bank_number }}">
                 <i class="fas fa-eye" aria-hidden="true"></i>
               </a>
-              <button type="button" class="btn btn-danger delete-cheque-btn" data-id="{{ cheque.id }}" title="{{ t('Delete') }}">
+              <button type="button" class="btn btn-danger" data-delete-item="{{ cheque.id }}" data-item-type="cheques" data-item-name="{{ cheque.cheque_bank_number|tojson|forceescape }}" title="{{ t('Delete') }}" aria-label="{{ t('حذف الشيك') }} {{ cheque.cheque_bank_number }}">
                 <i class="fas fa-trash" aria-hidden="true"></i>
               </button>
             </div>

@@ -1,3 +1,5 @@
+from decimal import DecimalException
+
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_babel import gettext
 from flask_login import current_user, login_required
@@ -11,6 +13,24 @@ from utils.error_messages import safe_error
 from utils.tenanting import get_active_tenant_id, tenant_query
 
 projects_bp = Blueprint("projects", __name__, url_prefix="/projects")
+
+_BAD_INPUT = (ValueError, KeyError, TypeError, DecimalException)
+
+
+def _detail_redirect(project_id):
+    try:
+        return redirect(url_for("projects.project_detail", project_id=int(project_id)))
+    except (TypeError, ValueError):
+        return redirect(url_for("projects.list_projects"))
+
+
+def _timesheet_redirect(entry, posted_project_id):
+    """Prefer the task's project over a caller-controlled project_id."""
+    task = getattr(entry, "task", None) if entry is not None else None
+    project_id = getattr(task, "project_id", None) if task is not None else None
+    if not isinstance(project_id, int):
+        project_id = posted_project_id
+    return _detail_redirect(project_id)
 
 
 @projects_bp.route("/")
@@ -28,13 +48,14 @@ def create_project():
     if request.method == "POST":
         try:
             with atomic_transaction("project_create"):
-                ProjectService.create_project(request.form, current_user)
+                project = ProjectService.create_project(request.form, current_user)
             flash(gettext("تم إنشاء المشروع بنجاح"), "success")
-            return redirect(url_for("projects.list_projects"))
+            return redirect(url_for("projects.project_detail", project_id=project.id))
         except Exception as e:
             flash(gettext(f"حدث خطأ: {safe_error(e, context=__name__)}"), "danger")
-    customers = tenant_query(Customer).filter_by(is_active=True).order_by(Customer.name).all()
-    return render_template("projects/task_form.html", customers=customers)
+    customers = tenant_query(Customer, current_user).filter_by(is_active=True).order_by(Customer.name).all()
+    users = ProjectService.active_users_for_tenant(get_active_tenant_id(current_user))
+    return render_template("projects/task_form.html", customers=customers, users=users, form_data=request.form)
 
 
 @projects_bp.route("/<int:project_id>")
@@ -46,10 +67,11 @@ def project_detail(project_id):
     except ValueError as e:
         flash(safe_error(e, context=__name__), "danger")
         return redirect(url_for("projects.list_projects"))
-    stages = ProjectService.stages_for_project(project.id)
-    tasks = ProjectService.tasks_for_project(project.id)
+    stages = ProjectService.stages_for_project(project.id, current_user)
+    tasks = ProjectService.tasks_for_project(project.id, current_user)
     tid = get_active_tenant_id(current_user)
-    members = ProjectService.members_for_project(project.id)
+    members = ProjectService.members_for_project(project.id, current_user)
+    timesheets = ProjectService.timesheets_for_project(project.id, current_user)
     users = ProjectService.active_users_for_tenant(tid)
     return render_template(
         "projects/detail.html",
@@ -57,6 +79,7 @@ def project_detail(project_id):
         stages=stages,
         tasks=tasks,
         members=members,
+        timesheets=timesheets,
         users=users,
     )
 
@@ -76,10 +99,45 @@ def edit_project(project_id):
                 ProjectService.update_project(project_id, request.form, current_user)
             flash(gettext("تم تحديث المشروع"), "success")
             return redirect(url_for("projects.project_detail", project_id=project_id))
+        except _BAD_INPUT as e:
+            flash(str(e), "danger")
         except Exception as e:
             flash(gettext(f"حدث خطأ: {safe_error(e, context=__name__)}"), "danger")
-    customers = tenant_query(Customer).filter_by(is_active=True).all()
-    return render_template("projects/task_form.html", project=project, customers=customers)
+    customers = tenant_query(Customer, current_user).filter_by(is_active=True).all()
+    users = ProjectService.active_users_for_tenant(get_active_tenant_id(current_user))
+    return render_template(
+        "projects/task_form.html",
+        project=project,
+        customers=customers,
+        users=users,
+        form_data=request.form,
+    )
+
+
+@projects_bp.route("/<int:project_id>/archive", methods=["POST"])
+@login_required
+@permission_required("project.manage")
+def archive_project(project_id):
+    try:
+        with atomic_transaction("project_archive"):
+            ProjectService.archive_project(project_id, current_user)
+        flash(gettext("تم أرشفة المشروع"), "success")
+    except _BAD_INPUT as e:
+        flash(str(e), "danger")
+    return _detail_redirect(project_id)
+
+
+@projects_bp.route("/<int:project_id>/restore", methods=["POST"])
+@login_required
+@permission_required("project.manage")
+def restore_project(project_id):
+    try:
+        with atomic_transaction("project_restore"):
+            ProjectService.restore_project(project_id, current_user)
+        flash(gettext("تمت استعادة المشروع"), "success")
+    except _BAD_INPUT as e:
+        flash(str(e), "danger")
+    return _detail_redirect(project_id)
 
 
 @projects_bp.route("/<int:project_id>/tasks", methods=["POST"])
@@ -90,9 +148,9 @@ def add_task(project_id):
         with atomic_transaction("project_add_task"):
             ProjectService.create_task(project_id, request.form, current_user)
         flash(gettext("تم إنشاء المهمة"), "success")
-    except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
-    return redirect(url_for("projects.project_detail", project_id=project_id))
+    except _BAD_INPUT as e:
+        flash(str(e), "danger")
+    return _detail_redirect(project_id)
 
 
 @projects_bp.route("/api/move-task", methods=["POST"])
@@ -104,7 +162,7 @@ def api_move_task():
         with atomic_transaction("project_move_task"):
             ProjectService.move_task(data["task_id"], data["stage_id"], current_user)
         return success_response()
-    except (ValueError, KeyError) as e:
+    except _BAD_INPUT as e:
         return error_response(message=str(e), status_code=400)
 
 
@@ -112,13 +170,61 @@ def api_move_task():
 @login_required
 @permission_required("project.manage")
 def api_log_timesheet():
-    data = request.get_json(silent=True) or {}
+    # The modal posts ordinary form data; API clients keep sending JSON.
+    is_form = not request.is_json and bool(request.form)
+    data = request.get_json(silent=True) or request.form or {}
     try:
         with atomic_transaction("project_log_timesheet"):
             ts = ProjectService.log_timesheet(data["task_id"], data, current_user)
-        return success_response(data={"id": ts.id, "hours": float(ts.hours)})
-    except (ValueError, KeyError) as e:
+        if is_form:
+            flash(gettext("تم تسجيل الساعات"), "success")
+            return _timesheet_redirect(ts, data.get("project_id"))
+        status = getattr(ts, "status", None)
+        payload = {"id": ts.id, "hours": float(ts.hours)}
+        if isinstance(status, str):
+            payload["status"] = status
+        return success_response(data=payload)
+    except _BAD_INPUT as e:
+        if is_form:
+            flash(str(e), "danger")
+            return _timesheet_redirect(None, data.get("project_id"))
         return error_response(message=str(e), status_code=400)
+
+
+def _timesheet_decision(timesheet_id, action, *, correction=False):
+    data = request.get_json(silent=True) or request.form or {}
+    try:
+        with atomic_transaction(f"project_timesheet_{action}"):
+            if correction:
+                entry = ProjectService.correct_timesheet(timesheet_id, data, current_user)
+            elif action == "approve":
+                entry = ProjectService.approve_timesheet(timesheet_id, current_user)
+            else:
+                entry = ProjectService.reject_timesheet(timesheet_id, current_user)
+        return success_response(data={"id": entry.id, "status": entry.status})
+    except _BAD_INPUT as e:
+        return error_response(message=str(e), status_code=400)
+
+
+@projects_bp.route("/api/timesheet/<int:timesheet_id>/approve", methods=["POST"])
+@login_required
+@permission_required("project.manage")
+def approve_timesheet(timesheet_id):
+    return _timesheet_decision(timesheet_id, "approve")
+
+
+@projects_bp.route("/api/timesheet/<int:timesheet_id>/reject", methods=["POST"])
+@login_required
+@permission_required("project.manage")
+def reject_timesheet(timesheet_id):
+    return _timesheet_decision(timesheet_id, "reject")
+
+
+@projects_bp.route("/api/timesheet/<int:timesheet_id>/correct", methods=["POST"])
+@login_required
+@permission_required("project.manage")
+def correct_timesheet(timesheet_id):
+    return _timesheet_decision(timesheet_id, "correct", correction=True)
 
 
 @projects_bp.route("/<int:project_id>/gantt")
@@ -145,6 +251,32 @@ def add_member(project_id):
                 current_user,
             )
         flash(gettext("تم إضافة العضو"), "success")
-    except (ValueError, KeyError) as e:
-        flash(safe_error(e, context=__name__), "danger")
-    return redirect(url_for("projects.project_detail", project_id=project_id))
+    except _BAD_INPUT as e:
+        flash(str(e), "danger")
+    return _detail_redirect(project_id)
+
+
+@projects_bp.route("/<int:project_id>/members/<int:member_id>/remove", methods=["POST"])
+@login_required
+@permission_required("project.manage")
+def remove_member(project_id, member_id):
+    try:
+        with atomic_transaction("project_remove_member"):
+            ProjectService.remove_member(project_id, member_id, current_user)
+        flash(gettext("تمت إزالة العضو"), "success")
+    except _BAD_INPUT as e:
+        flash(str(e), "danger")
+    return _detail_redirect(project_id)
+
+
+@projects_bp.route("/<int:project_id>/members/<int:member_id>/role", methods=["POST"])
+@login_required
+@permission_required("project.manage")
+def change_member_role(project_id, member_id):
+    try:
+        with atomic_transaction("project_change_member_role"):
+            ProjectService.change_member_role(project_id, member_id, request.form.get("role", "member"), current_user)
+        flash(gettext("تم تغيير دور العضو"), "success")
+    except _BAD_INPUT as e:
+        flash(str(e), "danger")
+    return _detail_redirect(project_id)

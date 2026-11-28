@@ -517,6 +517,13 @@ class TestRollbackCeleryTask:
         original_job = MagicMock()
         original_job.id = 5
         original_job.created_product_ids = [101]
+        original_job.summary = {
+            "_rollback_artifacts": {
+                "stock_movement_ids": [501],
+                "gl_entry_ids": [301, 302],
+                "warehouse_stock_ids": [701],
+            }
+        }
         snapshot = {
             "name": "Old name",
             "regular_price": "10.00",
@@ -535,6 +542,10 @@ class TestRollbackCeleryTask:
         gl_entry_1.id = 301
         gl_entry_2 = MagicMock()
         gl_entry_2.id = 302
+        movement = MagicMock()
+        movement.id = 501
+        warehouse_stock = MagicMock()
+        warehouse_stock.id = 701
 
         with (
             patch("app.create_app", return_value=_fake_app()),
@@ -544,14 +555,19 @@ class TestRollbackCeleryTask:
             patch("services.import_job_service.StockMovement") as movement_cls,
             patch("services.import_job_service.ProductWarehouseStock") as stock_cls,
             patch("services.import_job_service.GLJournalEntry") as gl_cls,
-            patch("services.import_job_service.db"),
+            patch("services.import_job_service.db") as db_mock,
+            patch("services.import_job_service.ImportJobService.rollback_guard_errors", return_value=[]),
             patch("models.product_import_job.ProductImportRollbackLog") as log_cls,
         ):
             self._configure_jobs(job_cls, rollback_job, original_job)
+            # No existing rollback log means this is the first attempt.
+            log_cls.query.filter_by.return_value.first.return_value = None
             product_cls.query.filter_by.return_value.first.side_effect = [created_product, restored_product]
-            movement_cls.query.filter_by.return_value.delete.return_value = 2
-            stock_cls.query.filter_by.return_value.delete.return_value = 1
+            movement_cls.query.filter.return_value.all.return_value = [movement]
+            movement_cls.query.filter.return_value.delete.return_value = 1
+            stock_cls.query.filter.return_value.delete.return_value = 1
             gl_cls.query.filter.return_value.all.return_value = [gl_entry_1, gl_entry_2]
+            gl_cls.query.filter.return_value.delete.return_value = 2
 
             result = process_product_import_rollback_task.run(44)
 
@@ -560,18 +576,27 @@ class TestRollbackCeleryTask:
             "deleted_products": 1,
             "restored_products": 1,
         }
+        # Deletes are scoped to the tenant and the exact recorded ids, never
+        # a broad query against every product/movement/entry in the tenant.
         product_cls.query.filter_by.assert_any_call(id=101, tenant_id=11)
-        movement_cls.query.filter_by.assert_called_once_with(product_id=101, tenant_id=11)
-        stock_cls.query.filter_by.assert_called_once_with(product_id=101, tenant_id=11)
-        gl_cls.query.filter.return_value.delete.assert_called_once()
-        product_cls.query.filter_by.return_value.first.assert_called()
+        db_mock.session.delete.assert_called_once_with(created_product)
+        # The tenant and exact-id criteria are passed as filter predicates, so
+        # what matters here is that the scoped filter and its bulk delete ran.
+        movement_cls.query.filter.assert_called()
+        movement_cls.query.filter.return_value.delete.assert_called_once_with(synchronize_session=False)
+        stock_cls.query.filter.assert_called()
+        stock_cls.query.filter.return_value.delete.assert_called_once_with(synchronize_session=False)
+        gl_cls.query.filter.assert_called()
+        gl_cls.query.filter.return_value.delete.assert_called_once_with(synchronize_session=False)
         assert restored_product.name == "Old name"
         assert restored_product.sku == "SKU-OLD"
         assert restored_product.regular_price == Decimal("10.00")
         assert restored_product.cost_price == Decimal("5.00")
+        # Both jobs reach a terminal state, so a redelivered task is a no-op.
         assert rollback_job.status == ProductImportJobStatus.ROLLED_BACK
+        assert original_job.status == ProductImportJobStatus.ROLLED_BACK
         assert log_cls.call_args.kwargs["rolled_back_gl_entries"] == [301, 302]
-        assert log_cls.call_args.kwargs["rolled_back_stock_movements"] == [101, 101]
+        assert log_cls.call_args.kwargs["rolled_back_stock_movements"] == [501]
 
     def test_missing_original_job_raises(self):
         rollback_job = MagicMock()

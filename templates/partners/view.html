@@ -110,7 +110,7 @@
               <td>{{ d.period_start }} – {{ d.period_end }}</td>
               <td>{{ format_currency(d.net_profit or 0) }}</td>
               <td>{{ format_currency(d.net_due or 0) }}</td>
-              <td><span class="badge bg-{{ {'draft':'secondary','approved':'info','paid':'success','cancelled':'danger'}[d.status] }}">{{ d.status_label }}</span></td>
+              <td><span class="badge bg-{{ {'draft':'secondary','approved':'info','paid':'success','cancelled':'danger'}.get(d.status, 'secondary') }}">{{ d.status_label }}</span></td>
             </tr>
             {% else %}
             <tr><td colspan="4" class="text-center text-muted">{{ _('لا توجد توزيعات.') }}</td></tr>
@@ -141,6 +141,94 @@
         </table></div>
       </div>
     </div>
+  </div>
+</div>
+
+<div class="row mt-4">
+  {% if current_user.has_permission('manage_payments') %}
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-header"><i class="fas fa-plus-circle mr-2" aria-hidden="true"></i>{{ _('إضافة حركة مالية') }}</div>
+      <div class="card-body">
+        <form method="POST" action="{{ url_for('partners.add_transaction', id=partner.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+          <div class="form-group">
+            <label for="tx_type">{{ _('نوع الحركة') }}</label>
+            <select name="transaction_type" id="tx_type" class="form-control" required>
+              <option value="adjustment">{{ _('تسوية') }}</option>
+              <option value="withdrawal">{{ _('مسحوبات') }}</option>
+              <option value="additional_investment">{{ _('استثمار إضافي') }}</option>
+              {% if current_user.has_permission('manage_approvals') %}
+              <option value="profit_share">{{ _('توزيع أرباح') }}</option>
+              <option value="loss_share">{{ _('توزيع خسارة') }}</option>
+              <option value="sale_commission">{{ _('عمولة مبيعات') }}</option>
+              {% endif %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="tx_distribution">{{ _('التوزيع المرتبط (للحصص فقط)') }}</label>
+            <select name="distribution_id" id="tx_distribution" class="form-control">
+              <option value="">{{ _('اختر') }}</option>
+              {% for d in distributable_distributions %}
+              <option value="{{ d.id }}">{{ d.period_start }} – {{ d.period_end }} ({{ d.status_label }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="tx_amount">{{ _('المبلغ') }}</label>
+            <input type="number" name="amount" id="tx_amount" class="form-control" step="0.01" required>
+          </div>
+          <div class="form-group">
+            <label for="tx_notes">{{ _('ملاحظات') }}</label>
+            <textarea name="notes" id="tx_notes" class="form-control" rows="2" maxlength="500"></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1" aria-hidden="true"></i>{{ _('حفظ الحركة') }}</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-header"><i class="fas fa-layer-group mr-2" aria-hidden="true"></i>{{ _('الحساب الموحد') }}</div>
+      <div class="card-body">
+        <p class="text-muted">{{ _('أرباح الشركة + عمولات المنتجات للشريك نفسه.') }}</p>
+        <a href="{{ url_for('partners.api_unified', id=partner.id) }}" class="btn btn-outline-primary" target="_blank" rel="noopener">{{ _('عرض الحساب الموحد') }}</a>
+      </div>
+    </div>
+    {% if current_user.has_permission('manage_users') %}
+    <div class="card mt-3">
+      <div class="card-header"><i class="fas fa-link mr-2" aria-hidden="true"></i>{{ _('ربط شريك المنتجات') }}</div>
+      <div class="card-body">
+        <form method="POST" action="{{ url_for('partners.link_customer', id=partner.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+          <label for="link_customer_id" class="sr-only">{{ _('العميل الشريك') }}</label>
+          <select name="customer_id" id="link_customer_id" class="form-control mb-2" required>
+            <option value="">{{ _('اختر') }}</option>
+            {% for c in linkable_customers %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-info">{{ _('ربط') }}</button>
+        </form>
+        {% if linked_customers %}
+        <hr>
+        <ul class="list-group list-group-flush">
+          {% for c in linked_customers %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span>{{ c.name }}</span>
+            <form method="POST" action="{{ url_for('partners.unlink_customer', id=partner.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+              <input type="hidden" name="customer_id" value="{{ c.id }}" aria-label="customer id">
+              <button type="submit" class="btn btn-sm btn-outline-danger">{{ _('فك الربط') }}</button>
+            </form>
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

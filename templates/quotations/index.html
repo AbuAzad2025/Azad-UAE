@@ -32,6 +32,9 @@
               <span class="badge {% if q.status == 'accepted' %}bg-success{% elif q.status == 'rejected' %}bg-danger{% elif q.status == 'sent' %}bg-info{% elif q.status == 'converted_to_sale' %}bg-primary{% else %}bg-secondary{% endif %}">
                 {{ q.status_ar }}
               </span>
+              {% if q.is_expired %}
+              <span class="badge bg-dark d-block mt-1" title="{{ t('This quotation has expired') }}">{{ t('Expired') }}</span>
+              {% endif %}
             </td>
             <td class="text-center">
               <a href="{{ url_for('quotations.detail', quotation_id=q.id) }}" class="btn btn-sm btn-outline-primary">{{ t('View') }}</a>

@@ -10,10 +10,14 @@ Design:
     revaluation entries (unwinds them before the new month's revaluation).
 """
 
+import calendar
 import logging
+import re
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from contextvars import ContextVar
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from extensions import db
 from services.exchange_rate_service import ExchangeRateService
@@ -30,6 +34,49 @@ logger = logging.getLogger(__name__)
 
 _REVALUATION_TAG = "FX_REVALUATION"
 _THRESHOLD = Decimal("0.01")
+_PERIOD_RE = re.compile(r"^\d{4}-\d{2}$")
+_ENTRY_PERIOD_RE = re.compile(rf"{_REVALUATION_TAG}\|(\d{{4}}-\d{{2}})\|")
+
+# The period being revalued is threaded through the rate helper without
+# changing the three-argument shape callers (and their test doubles) use.
+_ACTIVE_PERIOD: ContextVar[str | None] = ContextVar("fx_revaluation_period", default=None)
+
+
+def _normalize_period(period_month: str | None) -> str:
+    """Validate a YYYY-MM period, defaulting to the current UTC month."""
+    if period_month is None or not str(period_month).strip():
+        return datetime.now(UTC).strftime("%Y-%m")
+    text = str(period_month).strip()
+    if not _PERIOD_RE.match(text):
+        raise ValueError(f"period_month must be YYYY-MM, got {text!r}")
+    year, month = (int(part) for part in text.split("-"))
+    if not 1 <= month <= 12:
+        raise ValueError(f"period_month has an invalid month: {text!r}")
+    return f"{year:04d}-{month:02d}"
+
+
+def _period_end_date(period_month: str) -> str:
+    """Last calendar day of the period — the date a stored rate must carry."""
+    year, month = (int(part) for part in period_month.split("-"))
+    return date(year, month, calendar.monthrange(year, month)[1]).isoformat()
+
+
+def _period_is_closed(period_month: str, tenant_id: int | None) -> bool:
+    """Whether the period is locked, so only a stored period-end rate is legal."""
+    try:
+        from models.gl import GLPeriod
+
+        year, month = (int(part) for part in period_month.split("-"))
+        query = tenant_query(GLPeriod) if tenant_id is not None else GLPeriod.query
+        query = query.filter_by(year=year, month=month, is_closed=True)
+        if tenant_id is not None:
+            query = query.filter(GLPeriod.tenant_id == tenant_id)
+        return query.first() is not None
+    except Exception:
+        # A rate lookup on an uninitialised database must not 500 the caller;
+        # an open period is the conservative default for the read-only probe.
+        logger.debug("Could not read period closure for %s", period_month, exc_info=True)
+        return False
 
 
 # Backward-compat re-export for tests that patch atomic_transaction.
@@ -41,27 +88,72 @@ def atomic_transaction(name: str):
         yield
 
 
-def _current_rate(from_currency: str, to_currency: str, tenant_id: int | None) -> Decimal | None:
-    """Current rate for the pair, or None when no rate can be resolved (needs_input).
+def _resolve_rate(
+    from_currency: str,
+    to_currency: str,
+    tenant_id: int | None,
+    period_month: str,
+) -> tuple[Decimal | None, str | None]:
+    """Resolve the period-end rate and the reason it could not be resolved.
 
-    Uses a simple LRU cache to avoid N+1 queries when revaluing multiple
-    sales/purchases with the same currency pair in a single run.
+    A closed period may only be revalued with a rate stored for that exact
+    period end. Calling the live provider (or falling back to the last known
+    rate) would write a current rate into a locked period — a stale number that
+    silently changes the reported unrealized result.
     """
-    from functools import lru_cache
+    effective_date = _period_end_date(period_month)
+    closed = _period_is_closed(period_month, tenant_id)
+    if closed:
+        stored = ExchangeRateService._get_admin_rate(from_currency, to_currency, tenant_id, effective_date)
+        if not stored:
+            return None, (
+                f"No stored exchange rate for {from_currency} -> {to_currency} at {effective_date} "
+                f"(closed period {period_month}); live rates are not used for a closed period."
+            )
 
-    @lru_cache(maxsize=128)
-    def _cached_rate(from_curr: str, to_curr: str, tenant: int | None) -> Decimal | None:
-        rate_info = ExchangeRateService.resolve_exchange_rate_for_transaction(
-            from_curr,
-            to_curr,
-            tenant_id=tenant,
+    rate_info = ExchangeRateService.resolve_exchange_rate_for_transaction(
+        from_currency,
+        to_currency,
+        tenant_id=tenant_id,
+        effective_date=effective_date,
+    )
+    source = rate_info.get("source")
+    rate = rate_info.get("rate")
+    if closed and source != "admin_manual":
+        return None, (
+            f"Only a stored period-end rate is valid for closed period {period_month}; "
+            f"{from_currency} -> {to_currency} resolved from {source or 'unknown'}."
         )
-        rate = rate_info.get("rate")
-        if rate is None:
-            return None
-        return Decimal(str(rate))
+    if rate_info.get("stale"):
+        return None, f"Stale exchange rate for {from_currency} -> {to_currency} at {effective_date}."
+    if rate is None:
+        return None, f"No exchange rate for {from_currency} -> {to_currency} at {effective_date}."
+    return Decimal(str(rate)), None
 
-    return _cached_rate(from_currency, to_currency, tenant_id)
+
+def _current_rate(
+    from_currency: str,
+    to_currency: str,
+    tenant_id: int | None,
+    *,
+    period_month: str | None = None,
+) -> Decimal | None:
+    """Period-end rate for the pair, or None when no valid rate is available."""
+    period = _normalize_period(period_month if period_month is not None else _ACTIVE_PERIOD.get())
+    rate, _error = _resolve_rate(from_currency, to_currency, tenant_id, period)
+    return rate
+
+
+def _rate_error(
+    from_currency: str,
+    to_currency: str,
+    tenant_id: int | None,
+    period_month: str | None = None,
+) -> str:
+    """Human-readable reason a rate was missing, for summary['errors']."""
+    period = _normalize_period(period_month if period_month is not None else _ACTIVE_PERIOD.get())
+    _rate, error = _resolve_rate(from_currency, to_currency, tenant_id, period)
+    return error or f"No exchange rate for {from_currency} -> {to_currency} at {_period_end_date(period)}."
 
 
 def _open_sales(tenant_id: int | None, base_currency: str):
@@ -132,15 +224,49 @@ def _posted_period_entries(period_month: str, tenant_id: int | None) -> list[int
     return [e.id for e in q.all()]
 
 
-def revaluate_open_items(tenant_id: int | None = None) -> dict:
+def _live_revaluation_periods(period_month: str, tenant_id: int | None) -> list[str]:
+    """Periods with live (posted, non-reversed) revaluation entries before *period_month*.
+
+    The period is recovered from the entry notes rather than a separate table:
+    that is the same tag the posting and the reversal both key off.
+    """
+    from models.gl import GLJournalEntry
+
+    found = set()
+    try:
+        query = tenant_query(GLJournalEntry) if tenant_id is not None else GLJournalEntry.query
+        query = query.filter(
+            GLJournalEntry.notes.like(f"%{_REVALUATION_TAG}|%"),
+            GLJournalEntry.status == "posted",
+            GLJournalEntry.is_reversed.is_(False),
+        )
+        if tenant_id is not None:
+            query = query.filter(GLJournalEntry.tenant_id == tenant_id)
+        entries = query.all()
+    except Exception:
+        # The reversal scan is a read-only pre-step: a caller with mocked DB
+        # boundaries (or a not-yet-initialised database) still gets a fresh
+        # revaluation rather than a 500 from this auxiliary query.
+        logger.debug("Could not scan earlier FX revaluation periods", exc_info=True)
+        return []
+    for entry in entries:
+        match = _ENTRY_PERIOD_RE.search(entry.notes or "")
+        if match and match.group(1) < period_month:
+            found.add(match.group(1))
+    return sorted(found)
+
+
+def revaluate_open_items(tenant_id: int | None = None, period_month: str | None = None) -> dict:
     """Run month-end revaluation for all open foreign-currency AR/AP.
 
-    Idempotent per period: if live revaluation entries already exist for the
-    current YYYY-MM period, the run is skipped — reverse them first via
-    ``reverse_previous_revaluation``.
+    ``period_month`` (YYYY-MM) defaults to the current month. Every earlier
+    period with live revaluation entries is unwound first, so the new result
+    is the difference for this period alone instead of a cumulative double
+    count. Same-period idempotency is unchanged: an existing live run for the
+    requested period is skipped.
 
     Returns a summary dict with keys: ar_count, ap_count, ar_diff, ap_diff,
-    entry_ids.
+    entry_ids, reversed_periods and errors.
     """
     if tenant_id is None:
         # Require explicit tenant_id for tenant isolation; platform owner may scan all
@@ -149,10 +275,19 @@ def revaluate_open_items(tenant_id: int | None = None) -> dict:
             if resolved is None:
                 raise ValueError("tenant_id is required for FX revaluation")
             tenant_id = resolved
+    period = _normalize_period(period_month)
+    token = _ACTIVE_PERIOD.set(period)
+    try:
+        return _revaluate_for_period(tenant_id, period)
+    finally:
+        _ACTIVE_PERIOD.reset(token)
+
+
+def _revaluate_for_period(tenant_id: int | None, period: str) -> dict:
     base_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
     now = datetime.now(UTC)
-    period = now.strftime("%Y-%m")
-    summary = {
+    summary: dict[str, Any] = {
+        "period": period,
         "ar_count": 0,
         "ap_count": 0,
         "ar_diff": Decimal("0"),
@@ -160,6 +295,7 @@ def revaluate_open_items(tenant_id: int | None = None) -> dict:
         "entry_ids": [],
         "errors": [],
         "skipped_existing_period": False,
+        "reversed_periods": [],
     }
 
     existing = _posted_period_entries(period, tenant_id)
@@ -172,6 +308,14 @@ def revaluate_open_items(tenant_id: int | None = None) -> dict:
         summary["skipped_existing_period"] = True
         summary["entry_ids"] = existing
         return summary
+
+    # An unrealized gain/loss is a *balance-sheet snapshot*, not a cumulative
+    # running total. Restore the prior carrying amounts before revaluing to the
+    # new period end, otherwise each month adds the previous month's move again.
+    for prior_period in _live_revaluation_periods(period, tenant_id):
+        reversed_ids = reverse_previous_revaluation(prior_period, tenant_id)
+        if reversed_ids:
+            summary["reversed_periods"].append(prior_period)
 
     open_sales = _open_sales(tenant_id, base_currency)
     open_purchases = _open_purchases(tenant_id, base_currency)
@@ -259,7 +403,7 @@ def _post_ar_revaluation(open_sales, base_currency, tenant_id, now, ar_concept, 
         current = _current_rate(sale.currency, base_currency, tenant_id)
         if current is None:
             summary["errors"].append(
-                f"No exchange rate for {sale.currency} -> {base_currency}; skipped Sale #{sale.sale_number}"
+                f"{_rate_error(sale.currency, base_currency, tenant_id)} Skipped Sale #{sale.sale_number}."
             )
             continue
         original = Decimal(str(sale.exchange_rate or 1))
@@ -306,7 +450,7 @@ def _post_ar_revaluation(open_sales, base_currency, tenant_id, now, ar_concept, 
             branch_id=sale.branch_id,
             tenant_id=tenant_id,
         )
-        entry.notes = f"{_REVALUATION_TAG}|{now.strftime('%Y-%m')}|sale:{sale.id}"
+        entry.notes = f"{_REVALUATION_TAG}|{_normalize_period(_ACTIVE_PERIOD.get())}|sale:{sale.id}"
         db.session.flush()
         summary["entry_ids"].append(entry.id)
 
@@ -321,8 +465,8 @@ def _post_ap_revaluation(open_purchases, base_currency, tenant_id, now, ap_conce
         current = _current_rate(purchase.currency, base_currency, tenant_id)
         if current is None:
             summary["errors"].append(
-                f"No exchange rate for {purchase.currency} -> {base_currency}; "
-                f"skipped Purchase #{purchase.purchase_number}"
+                f"{_rate_error(purchase.currency, base_currency, tenant_id)} "
+                f"Skipped Purchase #{purchase.purchase_number}."
             )
             continue
         original = Decimal(str(purchase.exchange_rate or 1))
@@ -375,7 +519,7 @@ def _post_ap_revaluation(open_purchases, base_currency, tenant_id, now, ap_conce
             branch_id=purchase.branch_id,
             tenant_id=tenant_id,
         )
-        entry.notes = f"{_REVALUATION_TAG}|{now.strftime('%Y-%m')}|purchase:{purchase.id}"
+        entry.notes = f"{_REVALUATION_TAG}|{_normalize_period(_ACTIVE_PERIOD.get())}|purchase:{purchase.id}"
         db.session.flush()
         summary["entry_ids"].append(entry.id)
 

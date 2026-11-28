@@ -212,6 +212,9 @@
 </div>
 
 <script nonce="{{ csp_nonce() }}">
+// Server-owned source of truth: a role promoted to platform scope must never
+// be duplicated in client-side JavaScript.
+const GLOBAL_ROLE_SLUGS = {{ global_role_slugs|default([])|tojson }};
 const i18n = {{ {
   'passwords_match': t('Passwords_Match'),
   'passwords_mismatch': t('Passwords_Mismatch'),
@@ -407,7 +410,7 @@ $(document).ready(() => {
 
   function branchRequiredForSelectedRole() {
     const slug = $('#role_select option:selected').data('role-slug');
-    return !$('#is_owner').is(':checked') && slug && !['developer', 'super_admin'].includes(slug);
+    return !$('#is_owner').is(':checked') && slug && !GLOBAL_ROLE_SLUGS.includes(slug);
   }
 
   function syncBranchRequirement() {

@@ -26,11 +26,13 @@ class TestRoleHelpers:
         assert role_level_for_user(user) >= 100
 
     def test_is_admin_surface_owner(self):
-        assert is_admin_surface_user(MagicMock(is_owner=True)) is True
+        # Platform predicates require a tenantless owner; a tenant-bound owner
+        # is a tenant user and must not gain platform authority.
+        assert is_admin_surface_user(MagicMock(is_owner=True, tenant_id=None)) is True
 
     def test_is_admin_surface_super_admin(self):
         role = MagicMock(slug="super_admin")
-        assert is_admin_surface_user(MagicMock(is_owner=False, role=role)) is True
+        assert is_admin_surface_user(MagicMock(is_owner=False, role=role, tenant_id=None)) is True
 
     def test_is_admin_surface_regular(self):
         role = MagicMock(slug="accountant")
@@ -42,7 +44,7 @@ class TestRoleHelpers:
 
     def test_is_global_owner_developer_role(self):
         role = MagicMock(slug="developer")
-        assert is_global_owner_user(MagicMock(is_owner=False, role=role)) is True
+        assert is_global_owner_user(MagicMock(is_owner=False, role=role, tenant_id=None)) is True
 
     def test_user_may_have_null_tenant(self):
         assert user_may_have_null_tenant(is_owner=True) is True

@@ -38,9 +38,10 @@
           </li>
           <li class="list-group-item">
             <b>{{ t('Balance') }}</b>
-            <span class="float-left {% if customer.get_balance_base() > 0 %}text-success{% elif customer.get_balance_base() < 0 %}text-danger{% else %}text-muted{% endif %}">
-              {{ format_currency(customer.get_balance_base()) }}
-              {% if customer.get_balance_base() > 0 %}<small class="text-success ml-1">({{ t('Balance_3') }} {{ t('للعميل') }})</small>{% elif customer.get_balance_base() < 0 %}<small class="text-danger ml-1">({{ t('ذمة') }} على {{ t('Customer') }})</small>{% endif %}
+            <small class="d-block text-muted">{{ t('Branch') }}: {{ scope_label }}</small>
+            <span class="float-left {% if balance > 0 %}text-success{% elif balance < 0 %}text-danger{% else %}text-muted{% endif %}">
+              {{ format_currency(balance) }}
+              {% if balance > 0 %}<small class="text-success ml-1">({{ t('Balance_3') }} {{ t('للعميل') }})</small>{% elif balance < 0 %}<small class="text-danger ml-1">({{ t('ذمة') }} على {{ t('Customer') }})</small>{% endif %}
             </span>
           </li>
           <li class="list-group-item">
@@ -48,13 +49,13 @@
             <span class="float-left">{{ format_currency(customer.total_purchases) }}</span>
           </li>
         </ul>
-        {% if customer.get_balance_base() > 0 %}
+        {% if balance > 0 %}
         {% if current_user.has_permission('manage_payments') %}
         <a href="{{ url_for('payments.create_voucher', direction='incoming', party_type='customer', party_id=customer.id) }}" class="btn btn-primary btn-block">
           <i class="fas fa-money-bill-wave" aria-hidden="true"></i> {{ t('استلام') }} {{ t('دفعة') }} ({{ t('للعميل') }} {{ t('Balance_3') }})
         </a>
         {% endif %}
-        {% elif customer.get_balance_base() < 0 %}
+        {% elif balance < 0 %}
         {% if current_user.has_permission('manage_payments') %}
         <a href="{{ url_for('payments.create_voucher', direction='outgoing', party_type='customer', party_id=customer.id) }}" class="btn btn-warning btn-block">
           <i class="fas fa-money-bill-wave" aria-hidden="true"></i> {{ t('صرف') }} {{ t('دفعة') }} ({{ t('ذمة') }} على {{ t('Customer') }})
@@ -64,7 +65,7 @@
         <a href="{{ url_for('customers.edit', id=customer.id) }}" class="btn btn-warning btn-block"><i class="fas fa-edit" aria-hidden="true"></i> {{ t('Edit') }}</a>
         <a href="{{ url_for('customers.statement', id=customer.id) }}" class="btn btn-success btn-block"><i class="fas fa-file-alt" aria-hidden="true"></i> {{ t('كشف') }} {{ t('Account') }}</a>
         <button type="button" class="btn btn-danger btn-block" 
-                data-delete-item="{{customer.id}}" data-item-type="customers" data-item-name="{{customer.name|tojson}}" data-redirect-url="{{url_for('customers.index')|tojson}}">
+                data-delete-item="{{customer.id}}" data-item-type="customers" data-item-name="{{customer.name|tojson|forceescape}}" data-redirect-url="{{url_for('customers.index')|tojson|forceescape}}">
           <i class="fas fa-trash" aria-hidden="true"></i> {{ t('Delete') }}
         </button>
       </div>
@@ -92,7 +93,7 @@
 
     <div class="card">
       <div class="card-header">
-        <h3 class="card-title">{{ t('Last') }} {{ t('Sales') }}</h3>
+        <h3 class="card-title">{{ t('Last') }} {{ t('Sales') }} <small class="text-muted">({{ t('Branch') }}: {{ scope_label }})</small></h3>
       </div>
       <div class="card-body p-0">
         <div class="table-responsive"><table class="table table-sm">
@@ -106,7 +107,7 @@
             </tr>
           </thead>
           <tbody>
-            {% for sale in customer.sales[:10] %}
+            {% for sale in sales %}
             <tr>
               {% if current_user.has_permission('manage_sales') %}
               <td><a href="{{ url_for('sales.view', id=sale.id) }}">{{ sale.sale_number }}</a></td>

@@ -1,13 +1,17 @@
 <link rel="stylesheet" href="{{ dist_url('css/print-base.css') }}">
+{# Single owner of @page. Values are allow-listed here as a second line of
+   defence for rows saved before the Python-side validation existed, so a
+   legacy/tampered database value can never inject arbitrary CSS. #}
+{% set _paper = settings.paper_size if settings is defined and settings and settings.paper_size in ['A3', 'A4', 'A5', 'Letter'] else 'A4' %}
+{% set _orientation = settings.orientation if settings is defined and settings and settings.orientation in ['portrait', 'landscape'] else 'portrait' %}
 <style nonce="{{ csp_nonce() }}">
 @page {
-  {% if settings is defined and settings %}
-  size: {{ settings.paper_size or 'A4' }} {{ settings.orientation or 'portrait' }};
-  {% else %}
-  size: A4 portrait;
-  {% endif %}
+  size: {{ _paper }} {{ _orientation }};
   margin: 5mm;
   orphans: 3;
   widows: 3;
 }
+
+/* Numeric cells must stay LTR inside an RTL document. */
+.ltr-value { direction: ltr; unicode-bidi: embed; }
 </style>

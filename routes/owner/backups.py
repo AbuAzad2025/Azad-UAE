@@ -1,7 +1,10 @@
 """Backup management routes for the owner blueprint."""
 
+import hashlib
 import logging
 import os
+import time
+import uuid
 
 from flask_babel import gettext
 
@@ -26,6 +29,60 @@ from .shared import (
 )
 
 logger = logging.getLogger(__name__)
+
+# A live restore is only allowed after a successful preview of the *same*
+# archive, target, tenant and remap choice. Tokens are one-shot and short
+# lived; they die with the process, which is safer than a persistent bypass.
+_RESTORE_PREVIEWS: dict[str, dict] = {}
+_PREVIEW_TTL_SECONDS = 30 * 60
+
+
+def _restore_signature(user_id, filename: str, target_url: str, remap: bool, tenant_id) -> str:
+    raw = f"{user_id}|{filename}|{target_url}|{int(bool(remap))}|{tenant_id or ''}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _remember_preview(signature: str) -> str:
+    now = time.time()
+    for key, entry in list(_RESTORE_PREVIEWS.items()):
+        if float(entry.get("expires", 0)) < now:
+            _RESTORE_PREVIEWS.pop(key, None)
+    token = uuid.uuid4().hex
+    _RESTORE_PREVIEWS[signature] = {"token": token, "expires": now + _PREVIEW_TTL_SECONDS}
+    return token
+
+
+def _consume_preview(signature: str, token: str) -> bool:
+    entry = _RESTORE_PREVIEWS.get(signature)
+    if not entry or float(entry.get("expires", 0)) < time.time():
+        _RESTORE_PREVIEWS.pop(signature, None)
+        return False
+    if (
+        not token
+        or hashlib.sha256(str(token).encode("utf-8")).digest()
+        != hashlib.sha256(str(entry.get("token")).encode("utf-8")).digest()
+    ):
+        return False
+    _RESTORE_PREVIEWS.pop(signature, None)
+    return True
+
+
+def _safe_uploads_destination(raw: str) -> str | None:
+    """Only allow an uploads destination inside the repo's own directories."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    from services.backup_service import BackupService
+
+    candidate = os.path.abspath(value)
+    roots = [
+        os.path.abspath(BackupService._BASEDIR),
+        os.path.abspath("static"),
+        os.path.abspath("instance"),
+    ]
+    if any(candidate == root or candidate.startswith(root + os.sep) for root in roots):
+        return candidate
+    return None
 
 
 @owner_bp.route("/backup-now", methods=["POST"])
@@ -243,6 +300,9 @@ def prepare_restore_backup(filename):
         commands=payload.get("commands", []),
         warning=payload.get("warning"),
         info=BackupService.get_backup_info(safe),
+        confirmation_required=payload.get("confirmation_required") or "RESTORE CONFIRM",
+        backup_scope=(payload.get("mode") or "").replace("_restore_to_new_db", "") or "system",
+        remap=bool(payload.get("remap")),
     )
 
 
@@ -272,14 +332,61 @@ def restore_backup_target(filename):
     remap = request.form.get("remap") == "1"
     target_tenant_id = request.form.get("target_tenant_id", type=int)
     dry_run = request.form.get("dry_run") == "1"
-    if scope in ("tenant", "branch", "store"):
+    restore_uploads = request.form.get("restore_uploads") == "1"
+    uploads_destination = (
+        _safe_uploads_destination(request.form.get("uploads_destination") or "") if restore_uploads else None
+    )
+    if restore_uploads and request.form.get("uploads_destination") and not uploads_destination:
+        _audit_owner_db_action("restore_uploads_path_denied", {"filename": safe})
+        flash(gettext("❌ مسار رفع الملفات خارج المسموح."), "danger")
+        return redirect(url_for("owner.list_backups"))
+
+    # Scoped remaps use a different typed string from a plain restore. This is
+    # also what the prepare-restore page tells the operator to type.
+    scoped = scope in ("tenant", "branch", "store")
+    expected_confirm = "REMAP CONFIRM" if (scoped and remap) else "RESTORE CONFIRM"
+    if confirmation != expected_confirm:
+        _audit_owner_db_action(
+            "restore_confirmation_denied",
+            {"filename": safe, "expected": expected_confirm, "scope": scope},
+        )
+        flash(gettext(f"❌ يلزم تأكيد نصي: {expected_confirm}"), "danger")
+        return redirect(url_for("owner.list_backups"))
+
+    signature = _restore_signature(current_user.id, safe, target_url, remap, target_tenant_id)
+    if not dry_run:
+        token = (request.form.get("preview_token") or "").strip()
+        if not _consume_preview(signature, token):
+            _audit_owner_db_action("restore_preview_required", {"filename": safe, "scope": scope})
+            flash(gettext("❌ يجب تشغيل معاينة جافة ناجحة قبل الاستعادة الفعلية."), "danger")
+            return redirect(url_for("owner.list_backups"))
+
+    checksum = ""
+    backup_path = os.path.join(BackupService.BACKUP_DIR, safe)
+    if os.path.isfile(backup_path):
+        try:
+            checksum = BackupService._sha256_file(backup_path)
+        except Exception:
+            logger.warning("Could not checksum backup %s", safe, exc_info=True)
+
+    audit_payload = {
+        "filename": safe,
+        "scope": scope,
+        "remap": remap,
+        "dry_run": dry_run,
+        "checksum": checksum,
+        "uploads_destination": uploads_destination or "",
+        "target_tenant_id": target_tenant_id,
+    }
+    if scoped:
         result = BackupService.restore_scoped_backup_to_target_db(
             safe,
             target_url,
             confirmation=confirmation,
             remap=remap,
             target_tenant_id=target_tenant_id,
-            restore_uploads=request.form.get("restore_uploads") == "1",
+            restore_uploads=restore_uploads,
+            uploads_dest_root=uploads_destination,
             dry_run=dry_run,
         )
     else:
@@ -287,19 +394,28 @@ def restore_backup_target(filename):
             safe,
             target_url,
             confirmation=confirmation,
-            restore_uploads=request.form.get("restore_uploads") == "1",
+            restore_uploads=restore_uploads,
         )
+    audit_payload["target_db"] = result.get("target_db")
+    audit_payload["masked_host"] = result.get("masked_host")
+
     if result.get("ok"):
-        _audit_owner_db_action(
-            "restore_backup_target",
-            {
-                "filename": safe,
-                "target_db": result.get("target_db"),
-                "masked_host": result.get("masked_host"),
-            },
-        )
-        flash(gettext("✅ تمت الاستعادة إلى قاعدة الهدف"), "success")
+        if dry_run:
+            preview_token = _remember_preview(signature)
+            audit_payload["preview_token"] = preview_token
+            _audit_owner_db_action("restore_backup_dry_run", audit_payload)
+            if request.is_json or "application/json" in request.headers.get("Accept", ""):
+                return success_response(data={**result, "preview_token": preview_token})
+            flash(
+                gettext("✅ نجحت المعاينة الجافة. رمز المتابعة: ") + preview_token,
+                "success",
+            )
+        else:
+            _audit_owner_db_action("restore_backup_target", audit_payload)
+            flash(gettext("✅ تمت الاستعادة إلى قاعدة الهدف"), "success")
     else:
+        audit_payload["errors"] = result.get("errors") or []
+        _audit_owner_db_action("restore_backup_failed", audit_payload)
         err = "; ".join(result.get("errors") or ["restore failed"])
         flash(gettext(f"❌ فشلت الاستعادة: {err[:300]}"), "danger")
     return redirect(url_for("owner.list_backups"))
@@ -318,16 +434,42 @@ def delete_backup():
         return redirect(url_for("owner.list_backups"))
 
     backups = BackupService.list_backups_for_user(current_user)
-    backup_exists = any(b["filename"] == safe for b in backups)
-
-    if not backup_exists:
+    record = next((b for b in backups if b["filename"] == safe), None)
+    if not record:
         flash(gettext("❌ النسخة الاحتياطية غير موجودة!"), "danger")
         return redirect(url_for("owner.list_backups"))
 
+    # Deletion is manual-only, typed, and audited. Retention is the only path
+    # that may remove automatic backups.
+    typed = (request.form.get("confirm_delete") or "").strip()
+    if typed != "DELETE BACKUP":
+        _audit_owner_db_action("delete_backup_confirmation_denied", {"filename": safe})
+        flash(gettext("❌ يلزم كتابة DELETE BACKUP للتأكيد."), "danger")
+        return redirect(url_for("owner.list_backups"))
+    if not record.get("manual"):
+        _audit_owner_db_action("delete_backup_auto_denied", {"filename": safe})
+        flash(gettext("❌ لا يمكن حذف نسخة تلقوية يدوياً — النسخ التلقائية تُحذف بالاحتفاظ فقط."), "danger")
+        return redirect(url_for("owner.list_backups"))
+    if BackupService.backup_is_protected(safe):
+        _audit_owner_db_action("delete_backup_protected_denied", {"filename": safe})
+        flash(gettext("❌ هذه النسخة محمية علامة الاحتفاظ (keep)."), "danger")
+        return redirect(url_for("owner.list_backups"))
+
+    checksum = ""
+    backup_path = os.path.join(BackupService.BACKUP_DIR, safe)
+    if os.path.isfile(backup_path):
+        try:
+            checksum = BackupService._sha256_file(backup_path)
+        except Exception:
+            logger.warning("Could not checksum backup before delete %s", safe, exc_info=True)
+
     success = BackupService.delete_backup(safe)
+    _audit_owner_db_action(
+        "delete_backup" if success else "delete_backup_failed",
+        {"filename": safe, "checksum": checksum, "manual": bool(record.get("manual"))},
+    )
 
     if success:
-        _audit_owner_db_action("delete_backup", {"filename": safe})
         flash(gettext(f"✅ تم حذف النسخة الاحتياطية: {safe}"), "success")
     else:
         flash(gettext("❌ فشل حذف النسخة الاحتياطية!"), "danger")

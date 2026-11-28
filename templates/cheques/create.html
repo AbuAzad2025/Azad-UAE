@@ -19,6 +19,9 @@
 {% block extra_css %}
 {% include 'partials/select2_assets.html' %}
 <style nonce="{{ csp_nonce() }}">
+/* Bootstrap's .d-none uses !important, which jQuery slideUp/slideDown cannot
+   override; use a plain modifier class toggled by classList instead. */
+.party-fields.is-hidden { display: none; }
 .cheque-create-form .form-control,
 .cheque-create-form .form-select {
   min-height: 48px;
@@ -191,7 +194,7 @@
       </div>
 
       
-      <div id="incomingFields" class="d-none">
+      <div id="incomingFields" class="party-fields is-hidden">
         <div class="row">
           <div class="col-md-6">
             <div class="form-group">
@@ -221,7 +224,7 @@
         </div>
       </div>
 
-      <div id="outgoingFields" class="d-none">
+      <div id="outgoingFields" class="party-fields is-hidden">
         <div class="row">
           <div class="col-md-6">
             <div class="form-group">
@@ -273,20 +276,16 @@ const TENANT_BASE_CURRENCY = {{ tenant_default_currency|tojson }} || 'ILS';
 
 $(() => {
   // {{ t('Change') }} {{ t('الحقول') }} {{ t('حسب') }} {{ t('نوع') }} {{ t('Cheque') }}
+  function showPartyFields(type) {
+    const incoming = document.getElementById('incomingFields');
+    const outgoing = document.getElementById('outgoingFields');
+    if (incoming) incoming.classList.toggle('is-hidden', type !== 'incoming');
+    if (outgoing) outgoing.classList.toggle('is-hidden', type !== 'outgoing');
+  }
   $('#cheque_type').on('change', function() {
-    const type = $(this).val();
-    
-    if (type === 'incoming') {
-      $('#incomingFields').slideDown();
-      $('#outgoingFields').slideUp();
-    } else if (type === 'outgoing') {
-      $('#outgoingFields').slideDown();
-      $('#incomingFields').slideUp();
-    } else {
-      $('#incomingFields').slideUp();
-      $('#outgoingFields').slideUp();
-    }
-  }).trigger('change');
+    showPartyFields($(this).val());
+  });
+  showPartyFields($('#cheque_type').val());
   
   // Select2 {{ t('للعملاء') }} {{ t('and Suppliers') }} ({{ t('تأكد') }} من {{ t('Download') }} {{ t('Add_2') }})
   if (window.jQuery && $.fn && $.fn.select2) {

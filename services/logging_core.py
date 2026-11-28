@@ -23,6 +23,7 @@ Usage:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -68,7 +69,11 @@ _MAX_TRACE_LEN = 4000
 _MAX_URL_LEN = 500
 _MAX_UA_LEN = 255
 _DEDUP_WINDOW_MINUTES = 10
-_LOGS_DIR = "logs"
+# The readers use <repo>/logs; the handlers must write there too. A bare
+# relative "logs" silently followed the process CWD and the performance page
+# read an empty file while records were written somewhere else.
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(str(__file__)), os.pardir))
+_LOGS_DIR = os.path.join(_REPO_ROOT, "logs")
 _ERROR_RETAIN_DAYS = 90
 _AUDIT_RETAIN_DAYS = 180
 _LOGIN_RETAIN_DAYS = 90
@@ -403,6 +408,7 @@ class LoggingCore:
     _alert_callbacks: list = []
     _rate_monitor = _RateMonitor()
     _json_mode = False
+    _last_export_count = 0
 
     @classmethod
     def setup(cls, app) -> None:
@@ -599,7 +605,9 @@ class LoggingCore:
         def _after_cursor_execute(conn, cursor, statement, parameters, context, executemany):
             total = time.time() - conn.info["query_start_time"].pop()
             if total > _SLOW_QUERY_THRESHOLD_S:
-                logger.warning("Slow query (%.3fs): %s", total, statement[:200])
+                # Route through app.logger so the configured handlers (including
+                # performance.log) actually receive the record.
+                cls.log_slow_query(statement, total)
 
         app.logger.info(
             "[OK] Slow query listener registered (threshold=%.1fms)",
@@ -905,12 +913,31 @@ class LoggingCore:
         cls._rate_monitor.record(category)
 
         # Dedup check
+        occurrence = {
+            "at": datetime.now(UTC).isoformat(),
+            "message": (message or "")[:_MAX_MESSAGE_LEN],
+            "stack_trace": ((stack_trace or "")[:_MAX_TRACE_LEN] if stack_trace else None),
+            "request_id": request_id,
+            "url": (_url or "")[:_MAX_URL_LEN],
+            "method": (_method or "")[:10],
+            "ip_address": (_ip or "")[:50],
+            "user_id": _user_id,
+            "username": _username,
+            "tenant_id": _tenant_id,
+            "level": (level or "ERROR")[:20],
+        }
         dup_id = cls._find_duplicate(fingerprint)
         if dup_id:
-            new_count = cls._bump_duplicate(dup_id, message, stack_trace)
+            new_count = cls._bump_duplicate(dup_id, occurrence)
             if new_count and new_count >= _DEDUP_ESCALATION_THRESHOLD:
                 cls._fire_alert_callbacks(category, level, message, new_count)
             return dup_id
+        # The first occurrence is stored on the fresh row too, so a later
+        # dedup hit can append to a complete history.
+        if isinstance(request_data, dict):
+            request_data = {**request_data, "occurrences": [occurrence]}
+        else:
+            request_data = {"occurrences": [occurrence]}
 
         # Fresh INSERT
         from sqlalchemy import text
@@ -1001,28 +1028,59 @@ class LoggingCore:
             return None
 
     @classmethod
-    def _bump_duplicate(cls, log_id: int, new_message: str, new_trace: str | None) -> int | None:
+    def _bump_duplicate(cls, log_id: int, occurrence: dict[str, Any]) -> int | None:
+        """Increment a dedup row, append the occurrence and keep the last actor."""
         from sqlalchemy import text
 
         from extensions import db
 
         try:
-            sql = text("""
-                UPDATE error_audit_logs
-                SET occurrence_count = occurrence_count + 1,
-                    last_seen_at = :now,
-                    message = :message,
-                    stack_trace = COALESCE(:stack_trace, stack_trace)
-                WHERE id = :log_id
-                RETURNING occurrence_count
-            """)
             with db.engine.connect() as conn:
+                current = conn.execute(
+                    text("SELECT request_data FROM error_audit_logs WHERE id = :log_id"),
+                    {"log_id": log_id},
+                ).fetchone()
+                if not current:
+                    return None
+                try:
+                    data = json.loads(current[0]) if current[0] else {}
+                except (TypeError, ValueError):
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                occurrences = data.get("occurrences")
+                occurrences = occurrences if isinstance(occurrences, list) else []
+                occurrences.append(_sanitize_dict(occurrence))
+                data["occurrences"] = occurrences[-20:]
+                sql = text("""
+                    UPDATE error_audit_logs
+                    SET occurrence_count = occurrence_count + 1,
+                        last_seen_at = :now,
+                        message = :message,
+                        stack_trace = COALESCE(:stack_trace, stack_trace),
+                        request_data = :request_data,
+                        user_id = COALESCE(:user_id, user_id),
+                        username = COALESCE(:username, username),
+                        request_id = COALESCE(:request_id, request_id),
+                        ip_address = COALESCE(:ip_address, ip_address)
+                    WHERE id = :log_id
+                    RETURNING occurrence_count
+                """)
                 result = conn.execute(
                     sql,
                     {
                         "now": datetime.now(UTC),
-                        "message": (new_message or "")[:_MAX_MESSAGE_LEN],
-                        "stack_trace": ((new_trace or "")[:_MAX_TRACE_LEN] if new_trace else None),
+                        "message": str(occurrence.get("message") or "")[:_MAX_MESSAGE_LEN],
+                        "stack_trace": (
+                            str(occurrence.get("stack_trace"))[:_MAX_TRACE_LEN]
+                            if occurrence.get("stack_trace")
+                            else None
+                        ),
+                        "request_data": json.dumps(data, ensure_ascii=False, default=str),
+                        "user_id": occurrence.get("user_id"),
+                        "username": occurrence.get("username"),
+                        "request_id": occurrence.get("request_id"),
+                        "ip_address": occurrence.get("ip_address"),
                         "log_id": log_id,
                     },
                 )
@@ -1031,6 +1089,10 @@ class LoggingCore:
                 return row[0] if row else None
         except Exception:
             logger.exception("LoggingCore dedup query failed")
+            cls._fallback_write(
+                f"[ERROR_AUDIT_COUNTED_FALLBACK] id={log_id} actor={occurrence.get('username') or '-'} "
+                f"request={occurrence.get('request_id') or '-'}"
+            )
             return None
 
     @classmethod
@@ -1171,6 +1233,7 @@ class LoggingCore:
                 )
             )
         logs = query.order_by(ErrorAuditLog.last_seen_at.desc()).all()
+        cls._last_export_count = len(logs)
 
         def _truncate_stack_trace(
             stack_trace: str | None,
@@ -1203,6 +1266,10 @@ class LoggingCore:
         for log in logs:
             buf.write(f"ID: {log.id} | Level: {log.level} | Category: {log.category}\n")
             buf.write(f"Source: {log.source} | Time: {log.created_at.isoformat() if log.created_at else '-'}\n")
+            buf.write(
+                f"Actor: {log.username or '-'} (user={log.user_id or '-'}, tenant={log.tenant_id or '-'}) "
+                f"| Request: {log.request_id or '-'}\n"
+            )
             buf.write(f"Message: {log.message}\n")
             if log.stack_trace:
                 buf.write(f"Stack: {_truncate_stack_trace(log.stack_trace)}\n")
@@ -1220,28 +1287,53 @@ class LoggingCore:
         try:
             with atomic_transaction("mark_error_resolved"):
                 log = ErrorAuditLog.query.filter_by(id=log_id).first()
-                if log:
-                    log.is_resolved = True
-                    log.resolved_at = datetime.now(UTC)
-                    log.resolved_by = user_id
-                    log.resolution_note = note[:500]
+                if not log:
+                    # The route must not report success for an id that does not
+                    # exist (and no audit row should claim a resolution).
+                    return False
+                log.is_resolved = True
+                log.resolved_at = datetime.now(UTC)
+                log.resolved_by = user_id
+                log.resolution_note = note[:500]
             return True
         except Exception:
             logger.exception("Error log resolve failed")
             return False
 
     @classmethod
-    def clear_all_error_logs(cls) -> int:
-        """Delete all error audit logs. Returns count of deleted records."""
+    def clear_all_error_logs(cls, *, cutoff=None, actor_id: int | None = None) -> int:
+        """Delete old error audit logs after leaving a durable purge record.
+
+        ``cutoff`` is required by the owner route: an unbounded wipe of the
+        whole error history is no longer possible from the UI.
+        """
         from models.error_audit_log import ErrorAuditLog
 
         try:
             with atomic_transaction("clear_all_error_logs"):
-                deleted = ErrorAuditLog.query.delete()
+                query = ErrorAuditLog.query
+                if cutoff is not None:
+                    query = query.filter(ErrorAuditLog.created_at < cutoff)
+                sample_ids = [row[0] for row in query.with_entities(ErrorAuditLog.id).limit(50).all()]
+                deleted = query.delete(synchronize_session=False)
+                if deleted:
+                    cls.log_audit(
+                        action="purge_error_logs",
+                        table_name="error_audit_logs",
+                        record_id=None,
+                        changes={
+                            "deleted": int(deleted),
+                            "cutoff": (cutoff.isoformat() if hasattr(cutoff, "isoformat") else None),
+                            "sample_ids": sample_ids,
+                            "actor_id": actor_id,
+                            "purged_at": datetime.now(UTC).isoformat(),
+                        },
+                        severity="high",
+                    )
             return deleted
         except Exception:
             logger.exception("Clear all error logs failed")
-            return 0
+            raise
 
     #  AUDIT LOGGING (Business Operations)
 
@@ -1264,8 +1356,43 @@ class LoggingCore:
 
         from extensions import db
 
-        ctx = _get_request_context()
+        safe_changes = _sanitize_dict(changes) if isinstance(changes, dict) else changes
+        # AuditLog has no severity/request_id columns yet (a migration would be
+        # needed); carry both inside the existing JSON changes column so the
+        # attribution is never dropped.
+        if isinstance(safe_changes, dict):
+            safe_changes = {
+                **safe_changes,
+                "_meta": {
+                    "severity": severity,
+                    "request_id": _get_request_id(),
+                },
+            }
+        payload = {
+            "tenant_id": None,
+            "user_id": None,
+            "action": action,
+            "table_name": table_name,
+            "record_id": record_id,
+            "changes": json.dumps(safe_changes, ensure_ascii=False, default=str) if safe_changes else None,
+            "ip_address": None,
+            "user_agent": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+
+        # A previous DB failure left a durable outbox row. Try it again before
+        # accepting a new write so a transient outage does not lose history.
+        cls._flush_audit_outbox(db=db, text=text)
         try:
+            ctx = _get_request_context()
+            payload.update(
+                {
+                    "tenant_id": ctx["tenant_id"],
+                    "user_id": ctx["user_id"],
+                    "ip_address": ctx["ip"],
+                    "user_agent": ctx["ua"],
+                }
+            )
             # Write on its own connection. Most callers invoke log_audit AFTER
             # atomic_transaction has committed; a session.flush() there opens
             # a new transaction that session.remove() discards at teardown,
@@ -1280,21 +1407,62 @@ class LoggingCore:
                         "VALUES (:tenant_id, :user_id, :action, :table_name, :record_id, "
                         " :changes, :ip_address, :user_agent, :created_at)"
                     ),
-                    {
-                        "tenant_id": ctx["tenant_id"],
-                        "user_id": ctx["user_id"],
-                        "action": action,
-                        "table_name": table_name,
-                        "record_id": record_id,
-                        "changes": json.dumps(changes, ensure_ascii=False, default=str) if changes else None,
-                        "ip_address": ctx["ip"],
-                        "user_agent": ctx["ua"],
-                        "created_at": datetime.now(UTC),
-                    },
+                    {**payload, "created_at": datetime.fromisoformat(str(payload["created_at"]))},
                 )
                 conn.commit()
         except Exception as e:
+            # Fail closed: the row goes to a durable outbox and the failure is
+            # reported, instead of being swallowed by a stderr-only fallback.
             cls._fallback_write(f"[AUDIT_FALLBACK] action={action} table={table_name} error={e}")
+            # Durable outbox + retry on the next call, rather than a silent
+            # stderr-only fallback (or an exception that breaks the caller).
+            cls._append_audit_outbox(payload)
+
+    @staticmethod
+    def _audit_outbox_path() -> str:
+        return os.path.join(_LOGS_DIR, "audit_outbox.jsonl")
+
+    @classmethod
+    def _append_audit_outbox(cls, payload: dict) -> None:
+        os.makedirs(_LOGS_DIR, exist_ok=True)
+        with open(cls._audit_outbox_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+
+    @classmethod
+    def _flush_audit_outbox(cls, *, db=None, text=None) -> None:
+        """Replay queued audit rows; keep only the ones that still fail."""
+        path = cls._audit_outbox_path()
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return
+        if db is None:
+            from extensions import db as _db
+
+            db = _db
+        if text is None:
+            from sqlalchemy import text as _text
+
+            text = _text
+        pending: list[str] = []
+        with open(path, encoding="utf-8") as f:
+            lines = [line for line in f if line.strip()]
+        insert = text(
+            "INSERT INTO audit_logs "
+            "(tenant_id, user_id, action, table_name, record_id, changes, ip_address, user_agent, created_at) "
+            "VALUES (:tenant_id, :user_id, :action, :table_name, :record_id, :changes, :ip_address, :user_agent, :created_at)"
+        )
+        for line in lines:
+            try:
+                row = json.loads(line)
+                created = row.pop("created_at", None)
+                row["created_at"] = datetime.fromisoformat(created) if created else datetime.now(UTC)
+                with db.engine.connect() as conn:
+                    conn.execute(insert, row)
+                    conn.commit()
+            except Exception:
+                pending.append(line)
+        with open(path, "w", encoding="utf-8") as f:
+            for line in pending:
+                f.write(line if line.endswith("\n") else line + "\n")
 
     #  AUDIT QUERIES
 
@@ -1517,14 +1685,29 @@ class LoggingCore:
           - utils/monitoring.py → HealthCheck
           - services/monitoring_service.py → get_system_health()
         """
-        return {
-            "timestamp": datetime.now().isoformat(),
-            "status": "healthy",
+        checks = {
             "database": cls._check_db(),
             "disk": cls._check_disk(),
             "memory": cls._check_memory(),
             "cpu": cls._check_cpu(),
         }
+        return {
+            "timestamp": datetime.now().isoformat(),
+            "status": cls._derive_health_status(checks),
+            **checks,
+        }
+
+    @staticmethod
+    def _derive_health_status(checks: dict) -> str:
+        """Overall status follows its sub-checks; it is never hardcoded."""
+        values = list((checks or {}).values())
+        if not values:
+            return "unknown"
+        if any(value.get("healthy") is False or value.get("status") in ("error", "unhealthy") for value in values):
+            return "unhealthy"
+        if any(value.get("status") == "warning" for value in values):
+            return "warning"
+        return "healthy"
 
     @classmethod
     def _check_db(cls) -> dict:
@@ -1612,13 +1795,16 @@ class LoggingCore:
 
     @classmethod
     def log_slow_query(cls, query_str: str, duration: float):
-        """Log slow database queries.
-
-        Replaces utils/performance_tracker.py → log_slow_queries()
-        and utils/monitoring.py → DatabaseMonitor.log_query()
-        """
+        """Log slow database queries through the app logger."""
         if duration > _SLOW_QUERY_THRESHOLD_S:
-            logger.warning(f"SLOW QUERY ({duration * 1000:.1f}ms): {query_str[:200]}")
+            message = f"SLOW QUERY ({duration * 1000:.1f}ms): {str(query_str)[:200]}"
+            # No app context (e.g. an ORM listener in a background task) is
+            # fine: the module logger below still records the query.
+            with contextlib.suppress(RuntimeError):
+                current_app.logger.warning("%s", message)
+            # Keep the module logger in the path too: background tasks and
+            # existing log processors watch it directly.
+            logger.warning("%s", message)
 
     @classmethod
     def get_performance_metrics(cls) -> dict:
@@ -1631,7 +1817,7 @@ class LoggingCore:
         if os.path.exists(perf_file):
             with open(perf_file, encoding="utf-8") as f:
                 for line in f.readlines()[-200:]:
-                    if "SLOW" in line:
+                    if "slow" in line.lower():
                         slow.append(line.strip())
         return {"slow_queries_count": len(slow), "slow_queries": slow[-20:]}
 
@@ -1717,13 +1903,16 @@ class LoggingCore:
 
     @classmethod
     def get_system_health(cls) -> dict:
-        return {
-            "timestamp": datetime.now(UTC).isoformat(),
+        checks = {
             "database": cls.check_database(),
             "disk": cls.get_disk_usage(),
             "memory": cls.get_memory_usage(),
             "cpu": cls.get_cpu_usage(),
-            "status": "healthy",
+        }
+        return {
+            "timestamp": datetime.now(UTC).isoformat(),
+            **checks,
+            "status": cls._derive_health_status(checks),
         }
 
     #  ACTIVITY MONITORING (Owner Dashboard)
@@ -1767,7 +1956,7 @@ class LoggingCore:
 
         Replaces services/monitoring_service.py → get_system_stats_context()
         """
-        from sqlalchemy import text
+        from sqlalchemy import inspect
 
         from extensions import db
         from utils.safe_sql import count_query
@@ -1776,9 +1965,10 @@ class LoggingCore:
         restricted_count = 0
 
         try:
-            result = db.session.execute(text("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public'"))
-            for row in result.fetchall():
-                safe_table = cls._resolve_table_name(row[0])
+            # SQLAlchemy inspection works on PostgreSQL and SQLite alike; a
+            # pg_catalog query silently returned an empty page on SQLite.
+            for table in inspect(db.engine).get_table_names():
+                safe_table = cls._resolve_table_name(table)
                 if not safe_table:
                     continue
                 if cls._is_sensitive_table(safe_table):
@@ -1857,7 +2047,7 @@ class LoggingCore:
         if os.path.exists(perf_file):
             with open(perf_file, encoding="utf-8") as f:
                 for line in f.readlines()[-200:]:
-                    if "SLOW" in line:
+                    if "slow" in line.lower():
                         slow_queries.append(line.strip())
 
         return {

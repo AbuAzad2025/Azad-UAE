@@ -33,6 +33,15 @@ CANONICAL_ROLES = [
     "accountant",
     "seller",
     "cashier",
+    "kitchen",
+    "inventory",
+    "viewer",
+    "maintenance_reception",
+    "maintenance_engineer",
+    "maintenance_cashier",
+    "maintenance_closer",
+    "maintenance_discount",
+    "maintenance_settings",
 ]
 
 # Permissions that must NEVER be granted to retail/POS-facing tiers.

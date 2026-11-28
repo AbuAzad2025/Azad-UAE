@@ -13,8 +13,11 @@
         <option value="{{ b.id }}" {{ 'selected' if selected_branch == b.id else '' }}>{{ b.name }} ({{ b.code }})</option>
         {% endfor %}
       </select>
-      <input type="hidden" name="date_from" value="{{ date_from or '' }}" aria-label="من {{ t('History') }}">
-      <input type="hidden" name="date_to" value="{{ date_to or '' }}" aria-label="إلى {{ t('History') }}">
+      <label class="mr-2" for="account_date_from">{{ t('From') }}</label>
+      <input type="date" name="date_from" id="account_date_from" class="form-control mr-2 ic-1" value="{{ date_from or '' }}" aria-label="{{ t('From') }} {{ t('History') }}">
+      <label class="mr-2" for="account_date_to">{{ t('To') }}</label>
+      <input type="date" name="date_to" id="account_date_to" class="form-control mr-2 ic-1" value="{{ date_to or '' }}" min="{{ date_from or '' }}" aria-label="{{ t('To') }} {{ t('History') }}">
+      <button type="submit" class="btn btn-primary">{{ t('Filter') }}</button>
     </form>
     <button data-action="window-print" class="btn btn-secondary ml-2">
       <i class="fas fa-print mr-2" aria-hidden="true"></i>{{ t('Print') }}

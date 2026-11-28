@@ -1,4 +1,4 @@
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from flask import current_app
@@ -25,6 +25,7 @@ from utils.field_validators import (
     validate_payment_method,
 )
 from utils.gl_reference_types import GLRef
+from utils.gl_tenant import assert_caller_tenant
 from utils.tenanting import get_active_tenant_id
 
 
@@ -82,9 +83,50 @@ class PaymentService:
         return Decimal(str(rate_info["rate"]))
 
     @staticmethod
-    def _resolve_branch_id(explicit_branch_id=None, *, user=None, sale=None):
+    def _resolve_branch_id(explicit_branch_id=None, *, user=None, sale=None, tenant_id=None):
+        from models import Branch
+        from utils.branching import user_can_access_branch
+        from utils.logger import log_security
+
+        actor = user if user is not None else current_user
+        derived_tenant_id = tenant_id or (sale.tenant_id if sale is not None else None)
+        if derived_tenant_id is None and actor is not None:
+            derived_tenant_id = getattr(actor, "tenant_id", None)
+        if derived_tenant_id is None:
+            try:
+                derived_tenant_id = get_active_tenant_id(actor)
+            except Exception:
+                derived_tenant_id = None
+
         if explicit_branch_id:
-            return explicit_branch_id
+            # A caller-supplied branch is an identity claim: verify it belongs
+            # to the derived tenant and to the actor's branch scope before it
+            # can stamp a payment or journal entry.
+            if derived_tenant_id is not None:
+                branch = db.session.get(Branch, int(explicit_branch_id))
+                if branch is None:
+                    raise ValueError(gettext("الفرع المحدد غير موجود."))
+                if int(branch.tenant_id or 0) != int(derived_tenant_id):
+                    log_security(
+                        "Cross-tenant branch blocked on payment",
+                        tenant_id=int(derived_tenant_id),
+                        branch_id=int(explicit_branch_id),
+                        event="cross_tenant_attempt",
+                    )
+                    raise ValueError(gettext("الفرع المحدد لا ينتمي لهذه الشركة."))
+                try:
+                    authenticated = bool(actor is not None and getattr(actor, "is_authenticated", False))
+                except Exception:
+                    authenticated = False
+                if authenticated and not user_can_access_branch(branch.id, actor):
+                    log_security(
+                        "Branch access denied on payment",
+                        tenant_id=int(derived_tenant_id),
+                        branch_id=int(explicit_branch_id),
+                        event="branch_access_denied",
+                    )
+                    raise ValueError(gettext("ليس لديك صلاحية الوصول لهذا الفرع."))
+            return int(explicit_branch_id)
         if sale and (sale.branch_id if sale is not None else None):
             return sale.branch_id
         scoped_branch_id = branch_scope_id_for(user or current_user)
@@ -206,14 +248,19 @@ class PaymentService:
                     "description": f"FX Gain - Payment {payment.payment_number}",
                 },
             ]
-        # Reverse any unrealized FX revaluation entries for this purchase
-        # before posting the realized FX gain/loss
-        from services.fx_revaluation_service import revalue_purchase_at_settlement
+        # Reverse the unrealized revaluation only at FULL settlement. A partial
+        # payment still leaves an open FX-exposed payable; unwinding its
+        # revaluation here would erase that exposure before it is realized.
+        paid_after = Decimal(str(purchase.get_paid_amount() or 0))
+        total_payable = Decimal(str(purchase.amount_aed or 0))
+        fully_settled = total_payable <= Decimal("0") or paid_after >= total_payable - Decimal("0.01")
+        if fully_settled:
+            from services.fx_revaluation_service import revalue_purchase_at_settlement
 
-        # `revalue_purchase_at_settlement` is the documented settlement wrapper
-        # around reverse_purchase_revaluation; calling both reversed twice and
-        # only the first call had any effect.
-        revalue_purchase_at_settlement(purchase.id, tenant_id=tenant_id)
+            # `revalue_purchase_at_settlement` is the documented settlement wrapper
+            # around reverse_purchase_revaluation; calling both reversed twice and
+            # only the first call had any effect.
+            revalue_purchase_at_settlement(purchase.id, tenant_id=tenant_id)
         post_or_fail(
             fx_lines,
             description=f"FX Gain/Loss - Payment {payment.payment_number}",
@@ -225,6 +272,25 @@ class PaymentService:
             tenant_id=tenant_id,
             idempotency_key="realized-fx",
         )
+
+    @staticmethod
+    def settle_cheque_payment_fx(payment, tenant_id=None):
+        """Post the realized FX leg when a cheque-backed payment clears.
+
+        A cheque payment is unconfirmed at creation, so the normal supplier-payment
+        FX hook deliberately skips it. The clear path calls this after
+        ``confirm_payment``; the unrealized revaluation unwind stays gated on
+        full settlement inside ``_post_supplier_fx_gain_loss``.
+        """
+        if not payment or not getattr(payment, "purchase_id", None):
+            return
+        from models import Purchase
+
+        tid = tenant_id or payment.tenant_id
+        purchase = db.session.get(Purchase, payment.purchase_id)
+        if purchase is None:
+            return
+        PaymentService._post_supplier_fx_gain_loss(payment, purchase, tid)
 
     @staticmethod
     def create_payment(payment_data):
@@ -251,6 +317,11 @@ class PaymentService:
         user_exchange_rate = payment_data.get("user_exchange_rate")
         reference_number = payment_data.get("reference_number")
         cheque_number = payment_data.get("cheque_number")
+        # An instrument-less cheque payment would debit AP and credit Deferred
+        # Cheques with nothing to clear or bounce — the same untraceable money
+        # create_receipt already refuses at the voucher boundary.
+        if payment_method == "cheque" and not cheque_number:
+            raise ValueError(gettext("رقم الشيك مطلوب لسند الصرف بشيك. أدخل رقم الشيك وتاريخ الاستحقاق واسم البنك."))
         cheque_date = payment_data.get("cheque_date")
         bank_name = payment_data.get("bank_name") or "Bank"
         branch_id = PaymentService._resolve_branch_id(
@@ -388,6 +459,7 @@ class PaymentService:
                     exchange_rate=payment.exchange_rate,
                     branch_id=payment.branch_id,
                     tenant_id=tenant_id,
+                    idempotency_key=f"payment-{payment.id}",
                 )
             except Exception as _e:
                 current_app.logger.exception("GL posting failed for payment: %s", _e)
@@ -425,21 +497,30 @@ class PaymentService:
         cheque_date=None,
         bank_name: str = "",
         branch_id: int | None = None,
+        user_exchange_rate=None,
+        tenant_id: int | None = None,
     ):
         """Create incoming payment (refund from supplier) with GL posting."""
         from models import Payment, Supplier
         from services.gl_service import GLService
 
+        if payment_method == "cheque" and not cheque_number:
+            raise ValueError(
+                gettext("رقم الشيك مطلوب لسند الاسترداد بشيك. أدخل رقم الشيك وتاريخ الاستحقاق واسم البنك.")
+            )
+
         supplier = db.session.get(Supplier, supplier_id)
         if not supplier:
             raise ValueError(gettext("المورد غير موجود"))
 
-        tenant_id = (supplier.tenant_id if supplier is not None else None) or get_active_tenant_id(current_user)
+        tenant_id = (
+            tenant_id or (supplier.tenant_id if supplier is not None else None) or get_active_tenant_id(current_user)
+        )
         branch_id = PaymentService._liquidity_destination_branch(payment_method, branch_id, tenant_id)
 
         payment_number = generate_number("PAY", Payment, "payment_number", branch_id=branch_id, tenant_id=tenant_id)
 
-        exchange_rate = PaymentService._resolve_transaction_rate(currency, tenant_id=tenant_id)
+        exchange_rate = PaymentService._resolve_transaction_rate(currency, user_exchange_rate, tenant_id=tenant_id)
         base_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
         amount_decimal = Decimal(str(amount))
         amount_aed = convert_and_quantize_aed(amount_decimal, currency, exchange_rate, tenant_id=tenant_id)
@@ -499,6 +580,7 @@ class PaymentService:
             exchange_rate=exchange_rate,
             branch_id=payment.branch_id,
             tenant_id=tenant_id,
+            idempotency_key=f"supplier-refund-{payment.id}",
         )
 
         # Refund reduces supplier's cached paid total
@@ -534,6 +616,7 @@ class PaymentService:
                 resolved_branch_id = user.branch_id
 
         resolved_tenant_id = tenant_id or (customer.tenant_id if customer is not None else None)
+        assert_caller_tenant(resolved_tenant_id)
         base_currency = resolve_tenant_base_currency(tenant_id=resolved_tenant_id)
         # Amount is in base currency (tenant's base); resolve rate for completeness
         exchange_rate = PaymentService._resolve_transaction_rate(base_currency, tenant_id=resolved_tenant_id)
@@ -565,6 +648,51 @@ class PaymentService:
 
         customer.apply_receipt(amount_aed)
 
+        if payment.id is None:
+            # A flushed payment always has an id; without one there is no row
+            # for the journal entry to reference (mocked/unpersisted session).
+            return payment
+
+        # An AI-collected payment is money in the door: moving the customer's
+        # cached balance alone leaves the cash and the receivable unbooked.
+        # Post the same Dr liquidity / Cr AR leg a voucher receipt posts,
+        # inside the caller's atomic_transaction.
+        GLService.ensure_core_accounts(tenant_id=resolved_tenant_id)
+        payment_account = GLService.get_payment_debit_account(
+            payment_method,
+            branch_id=payment.branch_id,
+            tenant_id=resolved_tenant_id,
+        )
+        credit_account = GLService.get_customer_credit_account(
+            customer,
+            branch_id=payment.branch_id,
+            tenant_id=resolved_tenant_id,
+        )
+        post_or_fail(
+            [
+                {
+                    "account": payment_account,
+                    "concept_code": GLService.get_payment_debit_concept(payment_method),
+                    "debit": payment.amount,
+                    "description": gettext(f"قبض من {customer.name}"),
+                },
+                {
+                    "account": credit_account,
+                    "concept_code": GLService.get_customer_credit_concept(customer),
+                    "credit": payment.amount,
+                    "description": gettext(f"سند قبض {payment.payment_number}"),
+                },
+            ],
+            description=f"Receipt {payment.payment_number}",
+            reference_type=GLRef.RECEIPT,
+            reference_id=payment.id,
+            currency=base_currency,
+            exchange_rate=exchange_rate,
+            branch_id=payment.branch_id,
+            tenant_id=resolved_tenant_id,
+            idempotency_key=f"customer-payment-{payment.id}",
+        )
+
         return payment
 
     @staticmethod
@@ -590,10 +718,29 @@ class PaymentService:
         payment_method = validate_payment_method(payment_data.get("payment_method", "cash"))
         notes = payment_data.get("notes")
         user_exchange_rate = payment_data.get("user_exchange_rate")
-        reference_number = payment_data.get("reference_number")
+        reference_number = (
+            payment_data.get("reference_number")
+            or payment_data.get("reference_number_transfer")
+            or payment_data.get("reference_number_card")
+        )
         cheque_number = payment_data.get("cheque_number")
         cheque_date = payment_data.get("cheque_date")
-        bank_name = payment_data.get("bank_name") or "Bank"
+        bank_name_transfer = (payment_data.get("bank_name_transfer") or "").strip()
+        card_last4 = (payment_data.get("card_last4") or "").strip()
+        bank_name = payment_data.get("bank_name") or bank_name_transfer or "Bank"
+        # The voucher form supplies the document date; keep it instead of
+        # letting the model's "now" default move a back-dated receipt forward.
+        voucher_date = payment_data.get("receipt_date") or payment_data.get("date")
+        if isinstance(voucher_date, str) and voucher_date:
+            try:
+                voucher_date = datetime.strptime(voucher_date[:10], "%Y-%m-%d").replace(tzinfo=UTC)
+            except ValueError:
+                voucher_date = None
+        receipt_date = voucher_date or datetime.now(UTC)
+        if payment_method == "card" and card_last4:
+            card_suffix = gettext("آخر 4 أرقام من البطاقة")
+            if card_suffix not in (notes or ""):
+                notes = f"{notes or ''} {card_suffix}: {card_last4}".strip()
 
         # A cheque receipt must carry the instrument, the same rule
         # SaleService.create_payment_for_sale already enforces for a sale payment.
@@ -612,8 +759,6 @@ class PaymentService:
 
         # Convert cheque_date to date object if it's a string
         if cheque_date and isinstance(cheque_date, str):
-            from datetime import datetime
-
             try:
                 cheque_date = datetime.strptime(cheque_date, "%Y-%m-%d").date()
             except ValueError as e:
@@ -667,6 +812,7 @@ class PaymentService:
                 amount_aed=convert_and_quantize_aed(amount, currency, exchange_rate, tenant_id=tenant_id),
                 payment_method=payment_method,
                 payment_confirmed=(payment_method != "cheque"),
+                receipt_date=receipt_date,
                 reference_number=reference_number,
                 cheque_number=cheque_number,
                 cheque_date=cheque_date,
@@ -759,6 +905,7 @@ class PaymentService:
                         exchange_rate=receipt.exchange_rate,
                         branch_id=receipt.branch_id,
                         tenant_id=tenant_id,
+                        idempotency_key=f"receipt-{receipt.id}",
                     )
 
                     # FX Gain/Loss auto-posting for direct receipt (same currency, different rate vs original invoice)
@@ -865,13 +1012,24 @@ class PaymentService:
 
                     sale_balance_aed = Decimal(str(sale.balance_due or 0))
                     requested_amount = Decimal(str(allocated or 0))
+                    # An allocation settles a particular invoice: convert the
+                    # requested amount and book the payment at THAT sale's
+                    # currency and rate, not the receipt's. Mixing the two
+                    # silently changes how much of the invoice is paid when a
+                    # receipt collects invoices in different currencies.
+                    sale_currency = sale.currency or currency
+                    sale_rate = Decimal(str(sale.exchange_rate or 1))
+                    if sale_rate <= 0:
+                        # A broken/absent invoice rate cannot convert the
+                        # allocation; keep the receipt's valid rate instead.
+                        sale_currency, sale_rate = currency, exchange_rate
                     requested_amount_aed = convert_and_quantize_aed(
-                        requested_amount, currency, exchange_rate, tenant_id=tenant_id
+                        requested_amount, sale_currency, sale_rate, tenant_id=tenant_id
                     )
                     allocated_amount_aed = min(requested_amount_aed, remaining_amount_aed, sale_balance_aed)
                     if allocated_amount_aed <= 0:
                         continue
-                    allocated_amount = (allocated_amount_aed / exchange_rate).quantize(
+                    allocated_amount = (allocated_amount_aed / sale_rate).quantize(
                         Decimal("0.001"), rounding=ROUND_HALF_UP
                     )
 
@@ -895,8 +1053,8 @@ class PaymentService:
                         customer_id=customer.id,
                         amount=allocated_amount,
                         amount_aed=allocated_amount_aed,
-                        currency=currency,
-                        exchange_rate=exchange_rate,
+                        currency=sale_currency,
+                        exchange_rate=sale_rate,
                         payment_method=payment_method,
                         reference_number=receipt.receipt_number,
                         payment_confirmed=receipt.payment_confirmed,
@@ -910,7 +1068,6 @@ class PaymentService:
 
                     # Direct update (will be overwritten by recalculate, but good for immediate state)
                     sale.paid_amount_aed += allocated_amount_aed
-                    sale_rate = Decimal(str(sale.exchange_rate or 1))
                     if sale_rate > 0:
                         sale.paid_amount += (allocated_amount_aed / sale_rate).quantize(
                             Decimal("0.001"), rounding=ROUND_HALF_UP
@@ -954,9 +1111,16 @@ class PaymentService:
         """Create outgoing payment (refund to customer) with GL posting and optional cheque."""
         from models import Customer, Payment
 
+        if payment_method == "cheque" and not cheque_number:
+            raise ValueError(gettext("رقم الشيك مطلوب لسند الصرف بشيك. أدخل رقم الشيك وتاريخ الاستحقاق واسم البنك."))
+
         customer = db.session.get(Customer, customer_id)
         if not customer:
             raise ValueError(gettext("العميل غير موجود"))
+
+        # A caller-supplied tenant must be the active tenant and the customer's
+        # own tenant; otherwise this writes a customer refund cross-tenant.
+        assert_caller_tenant(tenant_id or customer.tenant_id)
 
         payment_number = generate_number("PAY", Payment, "payment_number", branch_id=branch_id, tenant_id=tenant_id)
         payment = Payment(
@@ -1040,6 +1204,7 @@ class PaymentService:
                 exchange_rate=exchange_rate,
                 branch_id=payment.branch_id,
                 tenant_id=tenant_id,
+                idempotency_key=f"customer-refund-{payment.id}",
             )
 
         # Cash (or a cheque) went OUT to the customer. The GL debits the

@@ -34,13 +34,46 @@ class UserService:
         return db.session.get(Role, role_id) if role_id else None
 
     @staticmethod
-    def roles_visible_to_level(max_level):
-        """Active roles whose level does not exceed the given level."""
+    def roles_visible_to_level(max_level, *, user=None, include_platform_roles=False):
+        """Active roles whose level does not exceed the given level.
+
+        Tenant surfaces must never offer owner/developer: those roles are
+        platform authority and must only be created from the owner panel after
+        clearing the account's tenant. ``include_platform_roles=True`` is used
+        by the owner panel itself so it can still edit such accounts.
+
+        When a user is supplied, roles whose whole permission set belongs to
+        disabled tenant features are hidden as well — the first line of
+        defence behind the blueprint feature gate.
+        """
         from models import Role
         from utils.auth_helpers import role_level_for
+        from utils.constants import PERMISSION_FEATURE_MAP
 
         roles = Role.query.filter_by(is_active=True).all()
-        return [r for r in roles if role_level_for(getattr(r, "slug", None)) <= max_level]
+        if not include_platform_roles:
+            roles = [r for r in roles if getattr(r, "slug", None) not in ("owner", "developer")]
+        roles = [r for r in roles if role_level_for(getattr(r, "slug", None)) <= max_level]
+
+        if user is not None:
+            from utils.tenanting import get_active_tenant_id
+
+            tid = get_active_tenant_id(user)
+            tenant = UserService.get_tenant(tid) if tid is not None else None
+            if tenant is not None:
+
+                def _feature_allows(role) -> bool:
+                    codes = [getattr(p, "code", None) for p in (getattr(role, "permissions", None) or [])]
+                    if not codes:
+                        return True
+                    for code in codes:
+                        feature = PERMISSION_FEATURE_MAP.get(code or "")
+                        if not feature or getattr(tenant, feature, True):
+                            return True
+                    return False
+
+                roles = [r for r in roles if _feature_allows(r)]
+        return roles
 
     @staticmethod
     def find_username_conflict(username):
@@ -71,20 +104,66 @@ class UserService:
     def create_user(
         username: str,
         full_name: str,
+        password: str,
         email: str = "",
         phone: str = "",
         tenant_id: int | None = None,
         role_id: int | None = None,
+        *,
+        force_password_reset: bool = False,
     ):
-        """Create a new user. Returns the created user (not yet committed)."""
+        """Create a new user with an explicit password (not yet committed).
+
+        There is deliberately no default password: every caller must supply
+        the validated password it collected. ``force_password_reset`` records
+        an audit marker in the existing ``audit_logs`` table so the first login
+        can require a password change without a new schema column.
+        """
+        if not password or not str(password).strip():
+            raise ValueError("A password is required when creating a user.")
         user = User(username=username, full_name=full_name, email=email, phone=phone, is_active=True)
         if tenant_id is not None:
             user.tenant_id = tenant_id
         if role_id is not None:
             user.role_id = role_id
-        user.set_password("password123")
+        user.set_password(password)
         db.session.add(user)
+        if force_password_reset:
+            from models import AuditLog
+
+            db.session.flush()
+            db.session.add(
+                AuditLog(
+                    action="password_change_required",
+                    table_name="users",
+                    record_id=user.id,
+                    user_id=user.id,
+                    tenant_id=user.tenant_id,
+                    changes={"reason": "first_login"},
+                )
+            )
         return user
+
+    @staticmethod
+    def password_change_required(user) -> bool:
+        """True while a first-login password change is still outstanding.
+
+        The marker lives in audit_logs (no new column/migration): the newest
+        ``password_change_required`` row must not be followed by a
+        ``password_change_completed`` row.
+        """
+        if user is None or not getattr(user, "id", None):
+            return False
+        from models import AuditLog
+
+        def _latest(action):
+            return AuditLog.query.filter_by(user_id=user.id, action=action).order_by(AuditLog.id.desc()).first()
+
+        required = _latest("password_change_required")
+        if required is None:
+            return False
+        completed = _latest("password_change_completed")
+        return completed is None or completed.id < required.id
 
     @staticmethod
     def get_users_list_context(tenant_id=None):
@@ -140,13 +219,20 @@ class UserService:
 
     @staticmethod
     def tenant_branches(tid):
-        """Active branches ordered for forms; tenant-filtered when tid set."""
-        from models import Branch
+        """Active branches of the TARGET tenant, ordered for forms.
 
-        query = Branch.query.filter_by(is_active=True)
-        if tid:
-            query = query.filter_by(tenant_id=tid)
-        return query.order_by(Branch.code, Branch.name).all()
+        The owner panel may be editing a user in a tenant other than the
+        active one; the ORM's automatic tenant scope must not silently hide
+        that tenant's branches from the picker.
+        """
+        from models import Branch
+        from utils.tenanting import without_tenant_scope
+
+        with without_tenant_scope():
+            query = Branch.query.filter_by(is_active=True)
+            if tid:
+                query = query.filter_by(tenant_id=tid)
+            return query.order_by(Branch.code, Branch.name).all()
 
     @staticmethod
     def active_tenants():

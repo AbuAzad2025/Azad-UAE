@@ -17,6 +17,7 @@ from decimal import Decimal
 
 from flask import (
     Blueprint,
+    current_app,
     flash,
     redirect,
     render_template,
@@ -27,18 +28,25 @@ from flask_babel import gettext
 from flask_login import current_user, login_required
 
 from extensions import db
-from models import Partner
-from services.partner_service import PartnerService
+from models import Partner, PartnerProfitDistribution
+from services.partner_service import (
+    DISTRIBUTION_RESTRICTED_TYPES,
+    MANUAL_TRANSACTION_TYPES,
+    PartnerService,
+)
 from utils.api_response import success_response
+from utils.auth_helpers import is_global_owner_user
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import safe_error
 from utils.feature_guards import install_feature_gate
 from utils.tenanting import get_active_tenant_id, tenant_query
 
 partners_bp = Blueprint("partners", __name__, url_prefix="/partners")
 # Partner data and commission reporting belong to the partners module.
 install_feature_gate(partners_bp, "partners")
+
+SCOPE_TYPES = frozenset({"company", "branch", "warehouse"})
+PARTNER_TYPES = frozenset({"investor", "working_partner", "silent_partner", "branch_partner", "warehouse_partner"})
 
 
 # ── Helpers ───────────────────────────────────────────────────
@@ -48,10 +56,67 @@ def _tenant_id():
     return get_active_tenant_id(current_user)
 
 
+def _flash_operation_error(exc: Exception) -> None:
+    """Log the real failure, show a translated, non-leaking message to the user."""
+    current_app.logger.error("Partner operation failed: %s", exc)
+    flash(gettext("❌ خطأ: تعذر إتمام العملية. يرجى المحاولة مرة أخرى."), "danger")
+
+
 def _parse_date(s: str | None) -> date:
     if not s:
         return datetime.now(UTC).date()
     return datetime.strptime(s, "%Y-%m-%d").date()
+
+
+def _bounded_int(value, default=None, minimum=1, maximum=1000000):
+    """Untrusted query/form integers must be coerced and capped."""
+    if value in (None, ""):
+        return default
+    try:
+        result = int(value)
+    except (TypeError, ValueError):
+        return default
+    return min(max(result, minimum), maximum)
+
+
+def _parse_optional_date(raw) -> date | None:
+    if not raw:
+        return None
+    try:
+        return datetime.strptime(str(raw), "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        raise ValueError(gettext("تاريخ غير صالح.")) from None
+
+
+def _scope_validation_error(tid, scope_type, scope_id, partner_type):
+    """Allow-list scope/type and check ids against the tenant's own sets."""
+    from models import Branch, Warehouse
+
+    if scope_type not in SCOPE_TYPES:
+        return gettext("❌ مستوى الشراكة غير صالح.")
+    if partner_type not in PARTNER_TYPES:
+        return gettext("❌ نوع الشريك غير صالح.")
+    if scope_type == "company":
+        return None
+    if not tid or not scope_id:
+        return gettext("❌ حدّد الفرع أو المستودع لهذا النطاق.")
+    model = Branch if scope_type == "branch" else Warehouse
+    row = tenant_query(model).filter_by(id=int(scope_id)).first()
+    if row is None:
+        # The tenant query and the session must agree: a row the scoped query
+        # cannot see but the identity map can is still checked by tenant id.
+        row = db.session.get(model, int(scope_id))
+    if row is None:
+        return gettext("❌ الفرع أو المستودع لا ينتمي إلى شركتك.")
+    row_tenant = getattr(row, "tenant_id", None)
+    if isinstance(row_tenant, int) and row_tenant != int(tid):
+        return gettext("❌ الفرع أو المستودع لا ينتمي إلى شركتك.")
+    return None
+
+
+def _may_approve_partner_distribution() -> bool:
+    """Approval is a separate authority from drafting and from paying."""
+    return is_global_owner_user(current_user) or current_user.has_permission("manage_approvals")
 
 
 def _parse_partner_financials(form, existing=None):
@@ -126,10 +191,24 @@ def index():
     """قائمة الشركاء"""
     q = tenant_query(Partner)
     scope = request.args.get("scope", "")
-    if scope:
+    if scope in SCOPE_TYPES:
         q = q.filter_by(scope_type=scope)
-    partners = q.order_by(Partner.is_active.desc(), Partner.name).all()
-    return render_template("partners/index.html", partners=partners)
+    search = request.args.get("search", "", type=str)
+    if search:
+        term = f"%{search}%"
+        q = q.filter(
+            db.or_(
+                Partner.name.ilike(term),
+                Partner.name_en.ilike(term),
+                Partner.code.ilike(term),
+            )
+        )
+    page = _bounded_int(request.args.get("page"), default=1)
+    per_page = _bounded_int(request.args.get("per_page"), default=20, minimum=1, maximum=100)
+    pagination = q.order_by(Partner.is_active.desc(), Partner.name).paginate(
+        page=page, per_page=per_page, error_out=False
+    )
+    return render_template("partners/index.html", partners=pagination.items, pagination=pagination)
 
 
 # ── Create ────────────────────────────────────────────────────
@@ -150,12 +229,26 @@ def create():
         try:
             financials, error = _parse_partner_financials(request.form)
             if error:
-                flash(gettext(f"❌ خطأ: {safe_error(error, context=__name__)}"), "danger")
+                flash(error, "danger")
                 return render_template("partners/create.html", branches=branches, warehouses=warehouses)
             scope_type = request.form.get("scope_type", "company")
-            scope_id = request.form.get("scope_id", type=int) or None
+            scope_id = _bounded_int(request.form.get("scope_id"))
+            partner_type = request.form.get("partner_type", "investor")
             if scope_type == "company":
                 scope_id = None
+            error = _scope_validation_error(tid, scope_type, scope_id, partner_type)
+            if error:
+                flash(error, "danger")
+                return render_template("partners/create.html", branches=branches, warehouses=warehouses)
+            try:
+                start_date = _parse_optional_date(request.form.get("start_date")) or datetime.now(UTC).date()
+                end_date = _parse_optional_date(request.form.get("end_date"))
+            except ValueError as exc:
+                flash(str(exc), "danger")
+                return render_template("partners/create.html", branches=branches, warehouses=warehouses)
+            if end_date and end_date < start_date:
+                flash(gettext("❌ تاريخ نهاية الشراكة قبل تاريخ بدايتها."), "danger")
+                return render_template("partners/create.html", branches=branches, warehouses=warehouses)
             if _scope_share_total_exceeds(tid, scope_type, scope_id, financials["share_percentage"]):
                 flash(gettext("❌ مجموع نسب أرباح الشركاء في هذا النطاق يتجاوز 100%."), "danger")
                 return render_template("partners/create.html", branches=branches, warehouses=warehouses)
@@ -167,7 +260,9 @@ def create():
                 code=request.form.get("code", "").strip() or None,
                 scope_type=scope_type,
                 scope_id=scope_id,
-                partner_type=request.form.get("partner_type", "investor"),
+                partner_type=partner_type,
+                start_date=start_date,
+                end_date=end_date,
                 phone=request.form.get("phone", "").strip() or None,
                 email=request.form.get("email", "").strip() or None,
                 address=request.form.get("address", "").strip() or None,
@@ -186,7 +281,7 @@ def create():
             flash(gettext("✅ تم إضافة الشريك بنجاح."), "success")
             return redirect(url_for("partners.index"))
         except Exception as e:
-            flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+            _flash_operation_error(e)
 
     return render_template("partners/create.html", branches=branches, warehouses=warehouses)
 
@@ -203,6 +298,9 @@ def view(**kwargs):
     tid = _tenant_id()
 
     latest_dists, latest_txs = PartnerService.get_partner_activity(record_id, tid)
+    linkable_customers = PartnerService.list_linkable_customers(tid)
+    linked_customers = PartnerService.list_linked_customers(record_id, tid)
+    distributable = [d for d in latest_dists if getattr(d, "status", "") in ("approved", "paid")]
 
     return render_template(
         "partners/view.html",
@@ -210,6 +308,9 @@ def view(**kwargs):
         latest_distributions=latest_dists,
         latest_transactions=latest_txs,
         balance_summary=partner.get_balance_summary(),
+        linkable_customers=linkable_customers,
+        linked_customers=linked_customers,
+        distributable_distributions=distributable,
     )
 
 
@@ -229,12 +330,32 @@ def edit(**kwargs):
         try:
             financials, error = _parse_partner_financials(request.form, existing=partner)
             if error:
-                flash(gettext(f"❌ خطأ: {safe_error(error, context=__name__)}"), "danger")
+                flash(error, "danger")
                 return render_template("partners/edit.html", partner=partner, branches=branches, warehouses=warehouses)
-            scope_type = request.form.get("scope_type", partner.scope_type)
-            scope_id = request.form.get("scope_id", type=int) or None
+            existing_scope = getattr(partner, "scope_type", None)
+            scope_type = request.form.get("scope_type") or (
+                existing_scope if isinstance(existing_scope, str) else "company"
+            )
+            scope_id = _bounded_int(request.form.get("scope_id"))
+            existing_type = getattr(partner, "partner_type", None)
+            partner_type = request.form.get("partner_type") or (
+                existing_type if isinstance(existing_type, str) else "investor"
+            )
             if scope_type == "company":
                 scope_id = None
+            error = _scope_validation_error(tid, scope_type, scope_id, partner_type)
+            if error:
+                flash(error, "danger")
+                return render_template("partners/edit.html", partner=partner, branches=branches, warehouses=warehouses)
+            try:
+                start_date = _parse_optional_date(request.form.get("start_date")) or partner.start_date
+                end_date = _parse_optional_date(request.form.get("end_date"))
+            except ValueError as exc:
+                flash(str(exc), "danger")
+                return render_template("partners/edit.html", partner=partner, branches=branches, warehouses=warehouses)
+            if end_date and start_date and end_date < start_date:
+                flash(gettext("❌ تاريخ نهاية الشراكة قبل تاريخ بدايتها."), "danger")
+                return render_template("partners/edit.html", partner=partner, branches=branches, warehouses=warehouses)
             if _scope_share_total_exceeds(
                 tid, scope_type, scope_id, financials["share_percentage"], exclude_id=record_id
             ):
@@ -246,7 +367,9 @@ def edit(**kwargs):
             partner.code = request.form.get("code", partner.code).strip() or None
             partner.scope_type = scope_type
             partner.scope_id = scope_id
-            partner.partner_type = request.form.get("partner_type", partner.partner_type)
+            partner.partner_type = partner_type
+            partner.start_date = start_date
+            partner.end_date = end_date
             partner.phone = request.form.get("phone", "").strip() or None
             partner.email = request.form.get("email", "").strip() or None
             partner.address = request.form.get("address", "").strip() or None
@@ -266,7 +389,7 @@ def edit(**kwargs):
             flash(gettext("✅ تم تحديث بيانات الشريك."), "success")
             return redirect(url_for("partners.view", id=record_id))
         except Exception as e:
-            flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+            _flash_operation_error(e)
 
     return render_template("partners/edit.html", partner=partner, branches=branches, warehouses=warehouses)
 
@@ -305,8 +428,23 @@ def statement(**kwargs):
 def distributions():
     tid = _tenant_id()
     status = request.args.get("status", "")
-    dists = PartnerService.list_distributions(tid, status=status)
-    return render_template("partners/distributions.html", distributions=dists)
+    kwargs = {"status": status}
+    page = 1
+    per_page = 20
+    if request.args.get("page"):
+        page = _bounded_int(request.args.get("page"), default=1)
+        per_page = _bounded_int(request.args.get("per_page"), default=20, minimum=1, maximum=100)
+        kwargs.update(page=page, per_page=per_page)
+    dists = PartnerService.list_distributions(tid, **kwargs)
+    total = PartnerService.count_distributions(tid, status) if "page" in kwargs else len(dists)
+    pagination = {
+        "page": page,
+        "per_page": per_page,
+        "total": int(total or 0),
+        "pages": max(1, (int(total or 0) + per_page - 1) // per_page),
+        "status": status,
+    }
+    return render_template("partners/distributions.html", distributions=dists, pagination=pagination)
 
 
 @partners_bp.route("/distribute", methods=["GET", "POST"])
@@ -317,20 +455,28 @@ def distribute():
     tid = _tenant_id()
 
     if request.method == "POST":
-        try:
-            period_start = _parse_date(request.form.get("period_start"))
-            period_end = _parse_date(request.form.get("period_end"))
-            with atomic_transaction("partner_distribute"):
-                dist_ids = PartnerService.create_distributions(
-                    tenant_id=int(tid or 0),
-                    period_start=period_start,
-                    period_end=period_end,
-                    created_by=current_user.id,
+        start_raw = request.form.get("period_start")
+        end_raw = request.form.get("period_end")
+        if not start_raw or not end_raw:
+            flash(gettext("❌ يجب تحديد تاريخي بداية ونهاية الفترة."), "danger")
+        else:
+            try:
+                period_start = _parse_date(start_raw)
+                period_end = _parse_date(end_raw)
+                with atomic_transaction("partner_distribute"):
+                    dist_ids = PartnerService.create_distributions(
+                        tenant_id=int(tid or 0),
+                        period_start=period_start,
+                        period_end=period_end,
+                        created_by=current_user.id,
+                    )
+                flash(
+                    gettext("✅ تم إنشاء %(count)d توزيع مسودة.", count=len(dist_ids)),
+                    "success",
                 )
-            flash(gettext(f"✅ تم إنشاء {len(dist_ids)} توزيع مسودة."), "success")
-            return redirect(url_for("partners.distributions"))
-        except Exception as e:
-            flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+                return redirect(url_for("partners.distributions"))
+            except Exception as e:
+                _flash_operation_error(e)
 
     today = datetime.now(UTC).date()
     last_month_end = today.replace(day=1) - timedelta(days=1)
@@ -344,17 +490,26 @@ def distribute():
 
 @partners_bp.route("/distributions/<int:dist_id>/approve", methods=["POST"])
 @login_required
-@permission_required("manage_users")
+@permission_required("manage_approvals")
 def approve_distribution(dist_id):
+    tid = _tenant_id()
     try:
+        dist = tenant_query(PartnerProfitDistribution).filter_by(id=dist_id).first()
+        owner = is_global_owner_user(current_user)
+        if dist and not owner and dist.created_by == current_user.id:
+            flash(gettext("❌ لا يمكن لمن أنشأ التوزيع اعتماده."), "danger")
+            return redirect(url_for("partners.distributions"))
         with atomic_transaction("partner_approve_distribution"):
-            ok = PartnerService.approve_distribution(dist_id, current_user.id, tenant_id=_tenant_id())
+            if owner:
+                ok = PartnerService.approve_distribution(dist_id, current_user.id, tenant_id=tid, approver=current_user)
+            else:
+                ok = PartnerService.approve_distribution(dist_id, current_user.id, tenant_id=tid)
         if ok:
             flash(gettext("✅ تم اعتماد التوزيع."), "success")
         else:
-            flash(gettext("❌ لم يتم اعتماد التوزيع."), "danger")
+            flash(gettext("❌ لم يتم اعتماد التوزيع لتعارضه مع قاعدة الفصل بين المهام."), "danger")
     except Exception as e:
-        flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+        _flash_operation_error(e)
     return redirect(url_for("partners.distributions"))
 
 
@@ -364,13 +519,50 @@ def approve_distribution(dist_id):
 def pay_distribution(dist_id):
     try:
         with atomic_transaction("partner_pay_distribution"):
+            PartnerService.bind_actor(current_user.id)
             ok = PartnerService.pay_distribution(dist_id, tenant_id=_tenant_id())
         if ok:
             flash(gettext("✅ تم تسجيل الدفع."), "success")
         else:
             flash(gettext("❌ لم يتم تسجيل الدفع."), "danger")
     except Exception as e:
-        flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+        _flash_operation_error(e)
+    return redirect(url_for("partners.distributions"))
+
+
+@partners_bp.route("/distributions/<int:dist_id>/cancel", methods=["POST"])
+@login_required
+@permission_required("manage_payments")
+def cancel_distribution(dist_id):
+    """Cancel a draft or reverse an approved distribution and its GL leg."""
+    try:
+        with atomic_transaction("partner_cancel_distribution"):
+            PartnerService.bind_actor(current_user.id)
+            ok = PartnerService.cancel_distribution(dist_id, tenant_id=_tenant_id(), cancelled_by=current_user.id)
+        if ok:
+            flash(gettext("✅ تم إلغاء التوزيع وعكس أثره المحاسبي."), "success")
+        else:
+            flash(gettext("❌ تعذر إلغاء التوزيع."), "danger")
+    except Exception as e:
+        _flash_operation_error(e)
+    return redirect(url_for("partners.distributions"))
+
+
+@partners_bp.route("/distributions/<int:dist_id>/reverse", methods=["POST"])
+@login_required
+@permission_required("manage_payments")
+def reverse_distribution(dist_id):
+    """Explicit reversal endpoint for an approved (unpaid) distribution."""
+    try:
+        with atomic_transaction("partner_reverse_distribution"):
+            PartnerService.bind_actor(current_user.id)
+            ok = PartnerService.reverse_distribution(dist_id, tenant_id=_tenant_id(), reversed_by=current_user.id)
+        if ok:
+            flash(gettext("✅ تم عكس التوزيع."), "success")
+        else:
+            flash(gettext("❌ تعذر عكس التوزيع."), "danger")
+    except Exception as e:
+        _flash_operation_error(e)
     return redirect(url_for("partners.distributions"))
 
 
@@ -387,6 +579,27 @@ def add_transaction(**kwargs):
         tx_type = request.form.get("transaction_type")
         amount = Decimal(str(request.form.get("amount", "0") or "0"))
         notes = request.form.get("notes", "").strip()
+        distribution_id = None
+
+        if tx_type in DISTRIBUTION_RESTRICTED_TYPES:
+            # This authority is deliberately separate from manage_payments:
+            # a cashier may move cash, but only an approver may create an
+            # entitlement, and only against a real approved distribution.
+            if not _may_approve_partner_distribution():
+                flash(gettext("❌ صلاحية إنشاء حصة الأرباح غير متاحة."), "danger")
+                return redirect(url_for("partners.view", id=record_id))
+            distribution_id = _bounded_int(request.form.get("distribution_id"))
+            dist = None
+            if distribution_id:
+                dist = (
+                    tenant_query(PartnerProfitDistribution).filter_by(id=distribution_id, partner_id=record_id).first()
+                )
+            if not dist or dist.status not in ("approved", "paid"):
+                flash(gettext("❌ الحصة يجب أن تكون مرتبطة بتوزيع معتمد."), "danger")
+                return redirect(url_for("partners.view", id=record_id))
+        elif tx_type not in MANUAL_TRANSACTION_TYPES:
+            flash(gettext("❌ نوع الحركة غير مسموح."), "danger")
+            return redirect(url_for("partners.view", id=record_id))
 
         if tx_type == "withdrawal":
             amount = -abs(amount)
@@ -399,13 +612,14 @@ def add_transaction(**kwargs):
                 notes=notes,
                 created_by=current_user.id,
                 tenant_id=_tenant_id(),
+                distribution_id=distribution_id,
             )
         if tx_id is None:
             flash(gettext("❌ الشريك غير موجود أو خارج نطاق المستأجر."), "danger")
             return redirect(url_for("partners.index"))
         flash(gettext("✅ تم تسجيل الحركة."), "success")
     except Exception as e:
-        flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+        _flash_operation_error(e)
     return redirect(url_for("partners.view", id=record_id))
 
 
@@ -421,7 +635,11 @@ def api_preview_pnl():
     start = _parse_date(request.args.get("start"))
     end = _parse_date(request.args.get("end"))
     scope = request.args.get("scope_type", "company")
-    scope_id = request.args.get("scope_id", type=int)
+    if scope not in SCOPE_TYPES:
+        scope = "company"
+    scope_id = _bounded_int(request.args.get("scope_id"))
+    if scope == "company":
+        scope_id = None
 
     pnl = PartnerService.calculate_scope_profit(int(tid or 0), start, end, scope, scope_id)
     return success_response(data=pnl)
@@ -485,7 +703,7 @@ def link_customer(**kwargs):
         else:
             flash(gettext("❌ تعذر الربط (النطاق أو النوع غير صالح)."), "danger")
     except Exception as e:
-        flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+        _flash_operation_error(e)
     return redirect(url_for("partners.view", id=record_id))
 
 
@@ -508,5 +726,5 @@ def unlink_customer(**kwargs):
         else:
             flash(gettext("❌ تعذر فك الربط."), "danger")
     except Exception as e:
-        flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
+        _flash_operation_error(e)
     return redirect(url_for("partners.view", id=record_id))

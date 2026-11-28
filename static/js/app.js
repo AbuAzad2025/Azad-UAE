@@ -1,6 +1,17 @@
 (($) => {
 	if (!$) return;
 
+	// Socket notifications are untrusted input rendered into jQuery HTML.
+	const escapeHtml = (value) =>
+		typeof window.AzadUtils?.escapeHtml === "function"
+			? window.AzadUtils.escapeHtml(value)
+			: String(value == null ? "" : value)
+					.replace(/&/g, "&amp;")
+					.replace(/</g, "&lt;")
+					.replace(/>/g, "&gt;")
+					.replace(/"/g, "&quot;")
+					.replace(/'/g, "&#39;");
+
 	$(() => {
 		const observer = new MutationObserver(() => {
 			if (window._mutationPending) return;
@@ -471,6 +482,11 @@
 				$form.data("confirm-bound", 1).on("submit", (e) => {
 					const msg = $form.data("confirm");
 					if (msg && !confirm(msg)) {
+						// The busy state is applied after confirmation in
+						// base.html; make sure a cancelled submit leaves none.
+						if (typeof window.azResetSubmitBusy === "function") {
+							window.azResetSubmitBusy($form[0]);
+						}
 						e.preventDefault();
 						e.stopImmediatePropagation();
 					}
@@ -561,19 +577,20 @@
 				if (data.html) {
 					$container.html(data.html);
 				} else if (data.results?.length) {
-					$container.html(
-						'<ul class="list-group">' +
-							data.results
-								.map(
-									(r) =>
-										'<li class="list-group-item d-flex justify-content-between align-items-center">' +
-										(r.text || r.name || "") +
-										(r.phone ? `<span class="badge badge-secondary">${r.phone}</span>` : "") +
-										"</li>",
-								)
-								.join("") +
-							"</ul>",
-					);
+					// API text is untrusted: build nodes with text() instead of
+					// concatenating it into an HTML string.
+					const $list = $('<ul class="list-group">');
+					data.results.forEach((r) => {
+						const $item = $(
+							'<li class="list-group-item d-flex justify-content-between align-items-center">',
+						);
+						$item.append(document.createTextNode(r.text || r.name || ""));
+						if (r.phone) {
+							$item.append($("<span>").addClass("badge badge-secondary").text(r.phone));
+						}
+						$list.append($item);
+					});
+					$container.empty().append($list);
 				} else {
 					$container.html(window.t("no_results"));
 				}
@@ -653,8 +670,8 @@
 		const $notification = $(`
       <div class="alert ${alertClass} alert-dismissible fade show notification-toast" role="alert">
         <i class="${icon} me-2"></i>
-        <strong>${title}</strong><br>
-        ${message}
+        <strong>${escapeHtml(title)}</strong><br>
+        ${escapeHtml(message)}
         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
       </div>
     `);
@@ -663,7 +680,7 @@
 		let $container = $("#notification-container");
 		if ($container.length === 0) {
 			$container = $(
-				'<div id="notification-container" style="position: fixed; top: 20px; right: 20px; z-index: 9999; max-width: 350px;"></div>',
+				'<div id="notification-container" style="position: fixed; top: 20px; inset-inline-end: 20px; z-index: 9999; max-width: 350px; direction: inherit;"></div>',
 			);
 			$("body").append($container);
 		}
@@ -694,7 +711,7 @@
 		const $alert = $(`
       <div class="alert ${alertClass} alert-dismissible fade show system-alert" role="alert">
         <i class="${icon} me-2"></i>
-        <strong>${window.t("system_alert")}:</strong> ${message}
+        <strong>${window.t("system_alert")}:</strong> ${escapeHtml(message)}
         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
       </div>
     `);
@@ -703,7 +720,7 @@
 		let $container = $("#system-alert-container");
 		if ($container.length === 0) {
 			$container = $(
-				'<div id="system-alert-container" style="position: fixed; top: 20px; left: 20px; z-index: 9999; max-width: 400px;"></div>',
+				'<div id="system-alert-container" style="position: fixed; top: 20px; inset-inline-start: 20px; z-index: 9999; max-width: 400px; direction: inherit;"></div>',
 			);
 			$("body").append($container);
 		}
@@ -831,18 +848,34 @@
 			event.reason instanceof TypeError
 				? window.t("connection_error")
 				: event.reason?.message || window.t("unexpected_error");
-		if (window.notify?.show) {
+		if (typeof window.notify?.show === "function") {
 			window.notify.show({ type: "error", message });
-		} else if (typeof Swal !== "undefined") {
-			Swal.fire({
-				icon: "error",
-				text: message,
+			return;
+		}
+		// When SweetAlert2 is already available, use its toast (the long-standing
+		// fallback). Older pages load it eagerly; newer ones may not load it at all.
+		const swal = window.Swal || globalThis.Swal;
+		if (typeof swal?.fire === "function") {
+			swal.fire({
 				toast: true,
 				position: "top-end",
+				icon: "error",
+				title: window.t("system_alert"),
+				text: message,
 				showConfirmButton: false,
-				timer: 5000,
+				timer: 8000,
 			});
+			return;
 		}
+		// Swal-free fallback: never depend on a lazily loaded library to report
+		// an async failure.
+		const toast = document.createElement("div");
+		toast.setAttribute("role", "alert");
+		toast.textContent = message;
+		toast.style.cssText =
+			"position:fixed;top:20px;inset-inline-end:20px;z-index:20000;background:#dc3545;color:#fff;padding:12px 18px;border-radius:8px;max-width:360px;direction:inherit;";
+		document.body.appendChild(toast);
+		setTimeout(() => toast.remove(), 8000);
 	});
 
 	// Expose key functions for testability

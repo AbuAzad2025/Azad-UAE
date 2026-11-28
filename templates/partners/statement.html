@@ -12,11 +12,11 @@
     <form class="needs-validation row g-3 align-items-end" method="GET">
       <div class="col-md-4">
         <label class="form-label" for="input_start_date">{{ _('من التاريخ') }}</label>
-        <input type="date" name="start_date" class="form-control" value="{{ start_date }}" id="input_start_date" aria-label="start date">
+        <input type="date" name="start_date" class="form-control" value="{{ start_date }}" id="input_start_date" aria-label="{{ _('من التاريخ') }}">
       </div>
       <div class="col-md-4">
         <label class="form-label" for="input_end_date">{{ _('إلى التاريخ') }}</label>
-        <input type="date" name="end_date" class="form-control" value="{{ end_date }}" id="input_end_date" aria-label="end date">
+        <input type="date" name="end_date" class="form-control" value="{{ end_date }}" id="input_end_date" aria-label="{{ _('إلى التاريخ') }}">
       </div>
       <div class="col-md-4 d-flex flex-wrap">
         <button type="submit" class="btn btn-primary mr-2 mb-2"><i class="fas fa-filter mr-1" aria-hidden="true"></i> {{ _('عرض') }}</button>

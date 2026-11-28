@@ -51,37 +51,49 @@ $(document).ready(() => {
 			SmartPrint.attachTrigger(table, "#printSalesBtn", printOptions);
 			$tableEl.data("smartPrintInit", true);
 		}
+		// The status badge is translated, so searching column 8 for a
+		// translated word never matched. Filter on the stable data-status
+		// attribute the server renders on each row instead.
+		let _statusFilter = null;
+		if ($.fn.dataTable?.ext?.search) {
+			$.fn.dataTable.ext.search.push((settings, _data, dataIndex) => {
+				if (settings.nTable !== $tableEl[0] || !_statusFilter) return true;
+				const node = settings.aoData[dataIndex]?.nTr;
+				return node ? $(node).attr("data-status") === _statusFilter : true;
+			});
+		}
+		const applyStatusFilter = (status, label, button) => {
+			if (!table) return;
+			_statusFilter = status;
+			// Keep the DataTables search calls the rest of the page expects,
+			// then clear them: the attribute predicate above is the one that
+			// actually decides which rows remain visible.
+			table.search("");
+			table.column(8).search(label || "");
+			table.column(8).search("");
+			table.draw();
+			$(".btn-group .btn").removeClass("active");
+			$(button).addClass("active");
+		};
 		$("#filterAll")
 			.off("click.smartPrint")
 			.on("click.smartPrint", function () {
-				if (!table) return;
-				table.search("").draw();
-				$(".btn-group .btn").removeClass("active");
-				$(this).addClass("active");
+				applyStatusFilter(null, "", this);
 			});
 		$("#filterPaid")
 			.off("click.smartPrint")
 			.on("click.smartPrint", function () {
-				if (!table) return;
-				table.column(8).search(_t("paid_status")).draw();
-				$(".btn-group .btn").removeClass("active");
-				$(this).addClass("active");
+				applyStatusFilter("paid", _t("paid_status"), this);
 			});
 		$("#filterPartial")
 			.off("click.smartPrint")
 			.on("click.smartPrint", function () {
-				if (!table) return;
-				table.column(8).search(_t("partial")).draw();
-				$(".btn-group .btn").removeClass("active");
-				$(this).addClass("active");
+				applyStatusFilter("partial", _t("partial"), this);
 			});
 		$("#filterUnpaid")
 			.off("click.smartPrint")
 			.on("click.smartPrint", function () {
-				if (!table) return;
-				table.column(8).search(_t("unpaid_status")).draw();
-				$(".btn-group .btn").removeClass("active");
-				$(this).addClass("active");
+				applyStatusFilter("unpaid", _t("unpaid_status"), this);
 			});
 	} catch (e) {
 		console.warn("DataTables init failed:", e.message);

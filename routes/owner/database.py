@@ -576,11 +576,18 @@ def verify_backups():
 @owner_required
 def data_cleanup():
     if request.method == "POST":
-        days = request.form.get("days", 90, type=int)
+        # A tiny or absurd "days" value must not turn a cleanup into a wipe.
+        days = min(max(request.form.get("days", 90, type=int) or 90, 1), 3650)
         cleanup_type = (request.form.get("cleanup_type") or "").strip()
+        confirmation = (request.form.get("confirm_cleanup") or "").strip()
 
-        if not cleanup_type:
+        if not cleanup_type or cleanup_type not in ("logs", "archived"):
             flash(gettext("⚠️ يرجى اختيار نوع البيانات للحذف."), "warning")
+            stats = OwnerOpsService.data_cleanup_stats()
+            return render_template("owner/data_cleanup.html", stats=stats)
+
+        if confirmation != "DELETE OLD DATA":
+            flash(gettext("⚠️ يلزم كتابة DELETE OLD DATA لتأكيد الحذف."), "warning")
             stats = OwnerOpsService.data_cleanup_stats()
             return render_template("owner/data_cleanup.html", stats=stats)
 
@@ -590,9 +597,20 @@ def data_cleanup():
         try:
             with atomic_transaction("data_cleanup"):
                 if cleanup_type == "logs":
-                    deleted_count = OwnerOpsService.delete_old_audit_logs(cutoff_date)
-                elif cleanup_type == "archived":
-                    deleted_count = OwnerOpsService.delete_old_archived_records(cutoff_date)
+                    deleted_count = OwnerOpsService.delete_old_audit_logs(
+                        cutoff_date, actor_id=current_user.id, reason="owner data_cleanup"
+                    )
+                else:
+                    deleted_count = OwnerOpsService.delete_old_archived_records(
+                        cutoff_date, actor_id=current_user.id, reason="owner data_cleanup"
+                    )
+            LoggingCore.log_audit(
+                action="delete",
+                table_name=f"data_cleanup_{cleanup_type}",
+                record_id=None,
+                changes={"days": days, "cutoff": cutoff_date.isoformat(), "deleted": deleted_count},
+                severity="high",
+            )
         except Exception as e:
             flash(gettext(f"❌ خطأ في التنظيف: {safe_error(e, context=__name__)}"), "danger")
             return redirect(url_for("owner.data_cleanup"))

@@ -146,6 +146,34 @@ class ProductImportJob(db.Model):
             return (datetime.now(UTC) - self.started_at).total_seconds()
         return None
 
+    @property
+    def has_rollback(self) -> bool:
+        """True when a rollback job or log already exists for this import."""
+        if self.is_rollback:
+            return True
+        if self.id is None:
+            return False
+        from models.product_import_job import ProductImportRollbackLog
+
+        if ProductImportRollbackLog.query.filter_by(original_job_id=self.id).first() is not None:
+            return True
+        return ProductImportJob.query.filter_by(rollback_job_id=self.id, is_rollback=True).first() is not None
+
+    @property
+    def can_rollback(self) -> bool:
+        """Single source of truth shared by the model JSON and the route guard.
+
+        Must stay in lockstep with ``import_job_rollback`` in routes/products.py:
+        a completed (with or without errors), non-rollback job that actually
+        created products and has no rollback already queued/recorded.
+        """
+        return (
+            self.status in (ProductImportJobStatus.COMPLETED, ProductImportJobStatus.COMPLETED_WITH_ERRORS)
+            and not self.is_rollback
+            and bool(self.created_product_ids)
+            and not self.has_rollback
+        )
+
     def to_dict(self, include_details: bool = False) -> dict:
         data = {
             "id": self.id,
@@ -165,9 +193,16 @@ class ProductImportJob(db.Model):
             "estimated_completion_at": self.estimated_completion_at.isoformat()
             if self.estimated_completion_at
             else None,
-            "can_rollback": self.status == ProductImportJobStatus.COMPLETED
-            and not self.is_rollback
-            and self.created_product_ids,
+            "can_rollback": self.can_rollback,
+            "can_retry": self.status
+            in (
+                ProductImportJobStatus.FAILED,
+                ProductImportJobStatus.CANCELLED,
+                ProductImportJobStatus.ROLLED_BACK,
+            )
+            and not self.is_rollback,
+            "can_cancel": self.status
+            in (ProductImportJobStatus.PENDING, ProductImportJobStatus.QUEUED, ProductImportJobStatus.RUNNING),
             "celery_task_id": self.celery_task_id,
             "created_at": self.created_at.isoformat(),
         }

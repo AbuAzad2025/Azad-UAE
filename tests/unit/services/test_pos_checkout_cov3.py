@@ -276,9 +276,10 @@ class TestDiscountSerialPrice:
 
 
 class TestPaymentsTendersGates:
-    def test_promotion_exception_is_swallowed(
+    def test_promotion_exception_refuses_checkout(
         self, db_session, sample_tenant, sample_branch, sample_user, sample_product, sample_customer, mocker
     ):
+        """A promotion engine failure fails closed: no silent full-price sale."""
         mocker.patch("services.pos_checkout_service.get_pos_walkin_customer", return_value=sample_customer)
         mocker.patch(
             "services.pos_checkout_service.PromotionService.evaluate_cart", side_effect=RuntimeError("promo down")
@@ -286,17 +287,18 @@ class TestPaymentsTendersGates:
         _stub_sale(mocker, tenant_id=sample_tenant.id)
         sample_user.has_permission = lambda code: True
         sess = _session(sample_tenant.id, sample_branch.id, sample_user.id)
-        resp, _ = PosCheckoutService.checkout(
-            payload=_base_payload(sample_product.id),
-            user=sample_user,
-            session=sess,
-            shift=None,
-            tenant_id=sample_tenant.id,
-            branch_id=sample_branch.id,
-            promotions_enabled=True,
-            multi_tender_allowed=True,
-        )
-        assert resp["promotion_discount"] == 0.0
+        with pytest.raises(PosCheckoutError) as exc:
+            PosCheckoutService.checkout(
+                payload=_base_payload(sample_product.id),
+                user=sample_user,
+                session=sess,
+                shift=None,
+                tenant_id=sample_tenant.id,
+                branch_id=sample_branch.id,
+                promotions_enabled=True,
+                multi_tender_allowed=True,
+            )
+        assert exc.value.status_code == 409
 
     def test_paid_amount_unparseable_and_missing_method(
         self, db_session, sample_tenant, sample_branch, sample_user, sample_product, sample_customer, mocker

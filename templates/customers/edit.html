@@ -69,7 +69,7 @@
             <label for="customer_phone">
               <i class="fas fa-phone text-primary" aria-hidden="true"></i> {{ t('Phone') }} 
               <span class="text-danger">*</span>
-              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('رقم') }} {{ t('Phone') }} (يجب أن يكون {{ t('فريداً') }})" aria-hidden="true"></i>
+              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('رقم') }} {{ t('Phone') }}" aria-hidden="true"></i>
             </label>
             <input type="text" name="phone" id="customer_phone" class="form-control" value="{{ customer.phone or '' }}" placeholder="+971-5x-xxx-xxxx" required pattern="^\+?[0-9\s\-]{8,20}$">
           </div>

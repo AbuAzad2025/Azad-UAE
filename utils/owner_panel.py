@@ -196,6 +196,10 @@ def build_platform_telemetry() -> dict:
         "new_tenants_week": new_this_week,
         "new_tenants_today": new_today,
         "mrr_aed": float(mrr),
+        # Package prices are stored in one catalog currency (USD). Keep the
+        # historical key for existing templates, but expose the real currency
+        # so a caller labelling it "AED" can be corrected without guessing.
+        "mrr_currency": "USD",
         "plan_distribution": plan_distribution,
         "total_branches": Branch.query.filter_by(is_active=True).count(),
         "total_users": User.query.filter_by(is_owner=False).count(),

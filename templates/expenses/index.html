@@ -42,6 +42,24 @@
         </form>
     </div>
 </div>
+<div class="row mb-3">
+    <div class="col-md-6">
+        <div class="info-box">
+            <div class="info-box-content">
+                <span class="info-box-text">{{ t('Total_2') }} {{ t('Expenses') }} ({{ t('Currency') }})</span>
+                <span class="info-box-number">{{ format_currency(expenses|sum(attribute='amount')) }}</span>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="info-box">
+            <div class="info-box-content">
+                <span class="info-box-text">{{ t('Total_2') }} {{ t('Expenses') }} ({{ tenant_currency_symbol }})</span>
+                <span class="info-box-number">{{ format_currency(expenses|sum(attribute='amount_aed')) }}</span>
+            </div>
+        </div>
+    </div>
+</div>
 <div class="card">
     <div class="card-body">
         <div class="table-responsive">
@@ -84,7 +102,7 @@
                                     <i class="fas fa-eye" aria-hidden="true"></i>
                                 </a>
                                 <button type="button" class="btn btn-danger" 
-                                        data-delete-item="{{expense.id}}" data-item-type="expenses" data-item-name="{{expense.expense_number|tojson}}" 
+                                        data-delete-item="{{expense.id}}" data-item-type="expenses" data-item-name="{{ expense.expense_number|e }}" 
                                         title="{{ t('Delete') }}">
                                     <i class="fas fa-trash" aria-hidden="true"></i>
                                 </button>

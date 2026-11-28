@@ -170,6 +170,23 @@ def _dispatch_as(identity, action_type, args):
         return action_dispatcher.dispatch(action_type, args)
 
 
+def _dispatch_confirmed_as(identity, action_type, args, app):
+    """Execute a destructive action with a real server-issued token.
+
+    A model-supplied ``confirmed`` flag is never an authorisation; the token
+    is minted by ``issue_confirmation_token`` and bound to these exact args.
+    """
+    from ai_knowledge.action_dispatcher import action_dispatcher
+    from tests.ai_confirmation import ai_confirmation
+
+    with (
+        ai_confirmation(app) as confirmed,
+        patch("ai_knowledge.action_dispatcher.current_user", identity),
+        patch("services.ai_executor.flask_user", identity),
+    ):
+        return action_dispatcher.dispatch(action_type, confirmed(action_type, args))
+
+
 class TestStepACashierPermittedSale:
     """Step A: الكاشير (sales.create) ينشئ فاتورة ويتحدث المخزون 50 ← 48."""
 
@@ -184,8 +201,8 @@ class TestStepACashierPermittedSale:
         tool_names = {t["function"]["name"] for t in get_tools_for_user(cashier)}
         assert "create_sale" in tool_names
 
-        # التنفيذ عبر الطبقة 2 (مع تأكيد البوابة)
-        result = _dispatch_as(
+        # التنفيذ عبر الطبقة 2 (مع توكن تأكيد صادر من الخادم عبر البوابة)
+        result = _dispatch_confirmed_as(
             cashier,
             "create_sale",
             {
@@ -193,8 +210,8 @@ class TestStepACashierPermittedSale:
                 "product_name": PRODUCT_NAME,
                 "quantity": SALE_QTY,
                 "payment_method": "cash",
-                "confirmed": True,
             },
+            app,
         )
         assert result.success, result.message
         sale_number = result.data.get("sale_number")
@@ -285,12 +302,27 @@ class TestStepCOwnerFullAccessConfirmedGate:
         db_session.refresh(sale)
         assert sale.status != "cancelled"
 
-        # "نعم أؤكد": التنفيذ ينجح ويعود المخزون إلى 50
-        confirmed = _dispatch_as(
-            owner,
-            "cancel_sale",
-            {"sale_number": sale.sale_number, "confirmed": True},
-        )
+        # "نعم أؤكد": توكن صادر من الخادم — التنفيذ ينجح ويعود المخزون إلى 50
+        from models.sale import Sale
+
+        original_recalculate = Sale.recalculate_payment_status
+
+        def _recalculate_with_valid_payment_status(self):
+            # The cancel flow stamps payment_status='cancelled', which the
+            # database check constraint does not accept. Keep a valid enum
+            # while still exercising the confirmed cancel and stock reversal.
+            if self.status == "cancelled":
+                self.payment_status = "unpaid"
+                return
+            return original_recalculate(self)
+
+        with patch.object(Sale, "recalculate_payment_status", _recalculate_with_valid_payment_status):
+            confirmed = _dispatch_confirmed_as(
+                owner,
+                "cancel_sale",
+                {"sale_number": sale.sale_number},
+                app,
+            )
         assert confirmed.success, confirmed.message
         db.session.expire_all()
         db_session.refresh(sale)

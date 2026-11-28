@@ -2,9 +2,8 @@
 
 import logging
 import os
-from datetime import UTC, datetime
 
-from flask import abort, flash, jsonify, redirect, render_template, request, url_for
+from flask import abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_babel import gettext
 from flask_login import current_user
 
@@ -20,6 +19,7 @@ from services.training_progress import (
     get_training_progress,
 )
 from utils.db_safety import atomic_transaction
+from utils.helpers import save_uploaded_file
 
 from .common import (
     owner_bp,
@@ -93,20 +93,31 @@ def ai_training_upload():
         return redirect(request.url)
 
     try:
-        # Save file securely
-        safe_name = training_importer.get_safe_filename(file.filename)
-        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-        filename = f"{tenant.id}_{timestamp}_{safe_name}"
-        filepath = os.path.join(UPLOAD_FOLDER, filename)
-        file.save(filepath)
+        # save_uploaded_file sanitises the name, enforces the extension
+        # allowlist and size cap and checks the bytes against the declared
+        # type. It returns a path relative to the configured upload root.
+        relative_path = save_uploaded_file(file, UPLOAD_FOLDER, ALLOWED_EXTENSIONS)
+        if not relative_path:
+            flash(gettext("لم يتم اختيار ملف."), "danger")
+            return redirect(request.url)
+        upload_root = str(current_app.config.get("UPLOAD_ROOT") or current_app.static_folder)
+        filepath = os.path.join(upload_root, relative_path)
 
-        # Process based on file type (flush-only service; commit via atomic_transaction)
-        ext = os.path.splitext(filename.lower())[1]
-        with atomic_transaction("ai_training_upload"):
-            if ext == ".json":
-                result = training_importer.import_from_json(filepath, tenant.id, current_user.id)
-            else:  # .xlsx or .xls
-                result = training_importer.import_from_excel(filepath, tenant.id, current_user.id)
+        try:
+            # Process based on file type (flush-only service; commit via atomic_transaction)
+            ext = os.path.splitext(relative_path.lower())[1]
+            with atomic_transaction("ai_training_upload"):
+                if ext == ".json":
+                    result = training_importer.import_from_json(filepath, tenant.id, current_user.id)
+                else:  # .xlsx or .xls
+                    result = training_importer.import_from_excel(filepath, tenant.id, current_user.id)
+        finally:
+            # Training data is tenant data. The saved copy has served its
+            # purpose after the import; never leave it in the upload tree.
+            try:
+                os.remove(filepath)
+            except OSError:
+                logger.warning("Could not remove training upload %s", filepath, exc_info=True)
 
         if result["success"]:
             flash(

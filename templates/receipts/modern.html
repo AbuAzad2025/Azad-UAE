@@ -8,8 +8,8 @@
 {% block document_css_vars %}
 <style nonce="{{ csp_nonce() }}">
   :root {
-    --header-color: {{ settings.header_color if settings else '#28a745' }};
-    --accent-color: {{ settings.accent_color if settings else '#20c997' }};
+    --header-color: {{ (settings.header_color if settings else '#28a745') | hex_color }};
+    --accent-color: {{ (settings.accent_color if settings else '#20c997') | hex_color }};
     --font-family: 'Tajawal', 'Arial', sans-serif;
     --font-size-base: 9px;
   }
@@ -17,4 +17,4 @@
 {% endblock %}
 
 {% block receipt_extra_css %}{% endblock %}
-{% block content %}{% endblock %}
+{% block content %}{{ super() }}{% endblock %}

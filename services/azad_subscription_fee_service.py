@@ -116,6 +116,7 @@ class AzadSubscriptionFeeService:
             exchange_rate=Decimal("1"),
             branch_id=branch_id,
             tenant_id=int(tenant_id),
+            idempotency_key=f"azad-subscription-accrual:{int(tenant_id)}:{fee.id}",
         )
         fee.gl_posted = True
         fee.gl_posted_at = datetime.now(UTC)
@@ -193,7 +194,35 @@ class AzadSubscriptionFeeService:
             exchange_rate=Decimal("1"),
             branch_id=branch_id,
             tenant_id=int(tid),
+            idempotency_key=f"azad-subscription-payment:{tid}:{fee.id}",
         )
+
+        # Platform books its own subscription revenue on confirmation, keyed
+        # by the fee id so the tenant's payment cannot be recognised twice.
+        from services.donation_gl_service import DonationGLService
+
+        if isinstance(fee.id, int) and isinstance(tid, int):
+            DonationGLService.post_platform_side_revenue(
+                tenant_id=tid,
+                amount=amount,
+                revenue_concept="AZAD_SUBSCRIPTION_REVENUE",
+                reference_type=GLRef.AZAD_SUBSCRIPTION_FEE,
+                reference_id=fee.id,
+                idempotency_key=f"platform-subscription-revenue:{fee.id}",
+                description=f"Azad subscription revenue #{fee.id} ({fee.fee_type})",
+                branch_id=branch_id,
+                post_fn=post_or_fail,
+            )
+            DonationGLService.post_platform_payable_transfer(
+                tenant_id=tid,
+                amount=amount,
+                reference_type=GLRef.AZAD_SUBSCRIPTION_FEE,
+                reference_id=fee.id,
+                idempotency_key=f"platform-subscription-transfer:{fee.id}",
+                description=f"Azad subscription fee paid #{fee.id}",
+                branch_id=branch_id,
+                post_fn=post_or_fail,
+            )
 
         fee.status = "paid"
         fee.paid_at = datetime.now(UTC)

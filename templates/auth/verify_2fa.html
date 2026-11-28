@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ current_language or 'ar' }}" dir="rtl">
+<html lang="{{ current_language or 'ar' }}" {% if is_rtl %}dir="rtl"{% else %}dir="ltr"{% endif %}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -58,14 +58,27 @@
     .links { margin-top: 18px; text-align: center; font-size: 0.85rem; }
     .links a { color: #60a5fa; text-decoration: none; }
     .username { direction: ltr; unicode-bidi: embed; }
+    .lang-switch { display: flex; justify-content: flex-end; gap: 12px; margin-bottom: 12px; font-size: 0.85rem; }
+    .lang-switch a { color: #94a3b8; text-decoration: none; padding: 4px 8px; border-radius: 8px; }
+    .lang-switch a.is-active { color: #fff; background: #1b7a4e; }
+    .expiry-hint { margin: -10px 0 18px; font-size: 0.82rem; color: #fbbf24; }
   </style>
 </head>
 <body>
+  <nav class="lang-switch" aria-label="{{ _('تغيير اللغة') }}">
+    <a href="{{ url_for('language.set_language', lang='ar', next=request.full_path) }}" class="{% if session.get('language', 'ar') == 'ar' %}is-active{% endif %}">AR</a>
+    <a href="{{ url_for('language.set_language', lang='en', next=request.full_path) }}" class="{% if session.get('language') == 'en' %}is-active{% endif %}">EN</a>
+  </nav>
   <main class="card">
     <h1>{{ _('التحقق بخطوتين') }}</h1>
     <p class="hint">
       {% if username %}<span class="username">{{ username }}</span> — {% endif %}{{ _('أدخل الرمز المكوّن من ٦ أرقام من تطبيق المصادقة.') }}
     </p>
+    {% if is_rtl %}
+    <p class="expiry-hint">{{ _('ينتهي صلاحية الرمز بعد 5 دقائق') }}</p>
+    {% else %}
+    <p class="expiry-hint">This code expires in 5 minutes.</p>
+    {% endif %}
 
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% if messages %}

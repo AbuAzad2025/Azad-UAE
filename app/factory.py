@@ -18,6 +18,7 @@ from flask import (
     redirect,
     request,
     send_from_directory,
+    session,
     url_for,
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -247,14 +248,58 @@ def create_app(config_class=Config) -> Flask:
     # a pre-seed snapshot.
     run_boot_provisioning(app, phase="post")
 
-    # Proxy Fix for Nginx/Cloudflare
-    # Trust only one proxy hop for the client IP so audit/telemetry cannot be
-    # forged by a client-supplied X-Forwarded-For chain.
-    cast(Any, app).wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_host=1, x_prefix=1)
+    # Proxy Fix for Nginx/Cloudflare — opt-in only.
+    # A client can send X-Forwarded-For/X-Forwarded-Host itself; trusting a hop
+    # that is not a known proxy lets it forge the IP recorded in audit logs
+    # and the host used for redirects. Operators behind a real proxy set the
+    # exact hop counts explicitly (TRUSTED_PROXY_X_FOR / _X_HOST / _X_PREFIX).
+    def _trusted_hops(key: str) -> int:
+        try:
+            return max(0, int(app.config.get(key, 0) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    x_for = _trusted_hops("TRUSTED_PROXY_X_FOR")
+    x_host = _trusted_hops("TRUSTED_PROXY_X_HOST")
+    x_prefix = _trusted_hops("TRUSTED_PROXY_X_PREFIX")
+    if any((x_for, x_host, x_prefix)):
+        cast(Any, app).wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=x_for,
+            x_host=x_host,
+            x_prefix=x_prefix,
+        )
+        app.logger.info("ProxyFix enabled: x_for=%s x_host=%s x_prefix=%s", x_for, x_host, x_prefix)
+    else:
+        app.logger.info("ProxyFix disabled: proxy headers are not trusted")
 
     from bootstrap.blueprints import register_blueprints
 
     register_blueprints(app)
+
+    @app.before_request
+    def enforce_first_login_password_change():
+        """Keep a freshly provisioned account on the password-change form.
+
+        The marker is set by auth._perform_login from an audit-log flag so it
+        survives a remember-cookie restore and needs no schema migration.
+        """
+        try:
+            from utils.decorators import FORCE_PASSWORD_RESET_SESSION_KEY
+
+            if not session.get(FORCE_PASSWORD_RESET_SESSION_KEY):
+                return None
+        except Exception:
+            return None
+        if request.path.startswith("/static/"):
+            return None
+        if request.endpoint in {
+            "auth.force_change_password",
+            "auth.logout",
+            "auth.logout_confirm",
+        }:
+            return None
+        return redirect(url_for("auth.force_change_password"))
 
     @app.before_request
     def storefront_custom_domain_redirect():
@@ -551,7 +596,10 @@ def create_app(config_class=Config) -> Flask:
             tenant_id=getattr(g, "active_tenant_id", None),
             user_id=_cu.id if getattr(_cu, "is_authenticated", False) else None,
             request_id=getattr(g, "request_id", None),
-            ip=request.headers.get("X-Forwarded-For", request.remote_addr),
+            # request.remote_addr is the WSGI-resolved peer (after ProxyFix
+            # only when an operator explicitly trusted proxy hops). A raw
+            # header here would let a caller attribute events to any IP.
+            ip=request.remote_addr,
             endpoint=request.endpoint,
             method=request.method,
             request_start=time.monotonic(),

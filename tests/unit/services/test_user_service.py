@@ -68,12 +68,21 @@ class TestRoleLookups:
 
         assert creatable == {"seller"}
 
-    def test_roles_visible_to_level_keeps_owner_slug(self, mocker):
+    def test_roles_visible_to_level_hides_platform_roles_by_default(self, mocker):
         owner = MagicMock(slug="owner", is_active=True)
         mocker.patch("models.Role", _role_cls([owner]))
         mocker.patch("utils.auth_helpers.role_level_for", return_value=10)
 
-        assert [r.slug for r in UserService.roles_visible_to_level(999)] == ["owner"]
+        # Platform roles are hidden from the tenant-facing role picker unless
+        # the caller explicitly asks for them.
+        assert [r.slug for r in UserService.roles_visible_to_level(999)] == []
+
+    def test_roles_visible_to_level_includes_platform_roles_when_asked(self, mocker):
+        owner = MagicMock(slug="owner", is_active=True)
+        mocker.patch("models.Role", _role_cls([owner]))
+        mocker.patch("utils.auth_helpers.role_level_for", return_value=10)
+
+        assert [r.slug for r in UserService.roles_visible_to_level(999, include_platform_roles=True)] == ["owner"]
 
     def test_roles_visible_to_level_drops_higher_levels_and_inactive(self, mocker):
         junior = MagicMock(slug="junior", is_active=True)

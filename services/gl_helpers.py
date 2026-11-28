@@ -26,9 +26,10 @@ def resolve_tenant_id(branch_id=None, user_id=None, *, strict=False):
       4) Exactly ONE active tenant in DB → auto-pick it (unless ``strict``)
       5) Zero or >1 active tenants → raise ValueError (never guess)
 
-    ``strict=True`` is for privileged/background/ledger paths where an
-    omitted tenant must never be inferred from a one-row database: it fails
-    explicitly instead of guessing.
+    ``strict=True`` is mandatory on every posting path (journal creation,
+    posting, reversal, stock/payment GL writes): an omitted tenant must never
+    be inferred from a one-row database. The sole-tenant auto-pick below is
+    reserved for explicit boot/seed callers, which pass ``strict=False``.
 
     This prevents GL entries from being silently posted to the wrong company.
     """
@@ -52,13 +53,20 @@ def resolve_tenant_id(branch_id=None, user_id=None, *, strict=False):
             "Provide tenant_id, branch_id, user_id, or an active tenant context."
         )
 
-    if tenant_id is None:
+    if tenant_id is None and not strict:
+        # Boot/seed callers opt in explicitly; posting paths pass strict=True
+        # and never reach this branch.
         tenant_id = _sole_active_tenant()
 
     if tenant_id is None:
         raise ValueError("resolve_tenant_id: could not determine tenant_id under any fallback.")
 
     return int(tenant_id)
+
+
+def resolve_posting_tenant_id(branch_id=None, user_id=None):
+    """Tenant resolver for GL posting paths: auto-pick is never allowed."""
+    return resolve_tenant_id(branch_id=branch_id, user_id=user_id, strict=True)
 
 
 def _active_tenant_context():
@@ -89,13 +97,23 @@ def _active_tenant_context():
 
 
 def _sole_active_tenant():
-    """Auto-pick only when exactly one active tenant exists; never guess."""
+    """Auto-pick for explicit boot/seed callers only; never on a posting path.
+
+    A one-row database is not proof of intent: the day a second tenant is
+    created, every caller that relied on this pick would post into the wrong
+    company. The warning makes the dependency visible in the logs.
+    """
     try:
         from models import Tenant
 
         active_count = Tenant.query.filter_by(is_active=True).count()
         if active_count == 1:
             t = Tenant.query.filter_by(is_active=True).first()
+            if t is not None:
+                logger.warning(
+                    "GL tenant auto-pick used for tenant %s; posting paths must pass an explicit tenant",
+                    t.id,
+                )
             return t.id if t else None
         if active_count == 0:
             raise ValueError(

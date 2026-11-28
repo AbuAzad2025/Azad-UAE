@@ -34,6 +34,9 @@
   <link rel="preload" href="{{ dist_url('css/critical.css') }}" as="style">
   <link rel="stylesheet" href="{{ dist_url('css/critical.css') }}" media="print" id="criticalCss">
   <noscript><link rel="stylesheet" href="{{ dist_url('css/critical.css') }}"></noscript>
+  {# Without JavaScript the loader can never be dismissed by DOMContentLoaded;
+     hide it so the page stays usable instead of showing a permanent overlay. #}
+  <noscript><style>#azad-page-loader{display:none !important;}</style></noscript>
   <link rel="stylesheet" href="{{ dist_url('css/readability.css') }}">
   <script nonce="{{ csp_nonce() }}">
     (function () {
@@ -52,11 +55,11 @@
   <a href="#main-content" class="sr-only sr-only-focusable">{{ _('تخطي إلى المحتوى الرئيسي') }}</a>
 
   <!-- Global Loading Overlay -->
-  <div id="azad-page-loader" class="azad-page-loader" aria-hidden="true">
-    <div class="azad-loader-ring">
+  <div id="azad-page-loader" class="azad-page-loader" role="status" aria-live="polite">
+    <div class="azad-loader-ring" aria-hidden="true">
       <div></div><div></div><div></div><div></div>
     </div>
-    <span class="azad-loader-text">جاري التحميل...</span>
+    <span class="azad-loader-text">{{ _('جاري التحميل...') }}</span>
   </div>
 
   <div class="wrapper">
@@ -77,7 +80,9 @@
               {% block breadcrumb_items %}{% endblock %}
             </ol>
           </nav>
-          <h1 class="m-0">{% block page_title %}{% endblock %}</h1>
+          {# The page_title block may itself contain an <h1> (the dashboard
+             does); wrapping it in one creates two sibling h1s on a page. #}
+          <div class="m-0">{% block page_title %}{% endblock %}</div>
         </div>
       </div>
 
@@ -87,7 +92,7 @@
           <!-- Enhanced Flash Messages with staggered animation -->
           {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
-              <div id="flash-messages-container" class="erp-flash-container" aria-live="polite" aria-atomic="true">
+              <div id="flash-messages-container" class="erp-flash-container" aria-live="polite" aria-atomic="false">
                 {% for category, message in messages %}
                   {% set _cat = 'danger' if category == 'error' else category %}
                   {% set _erp_class = 'erp-flash-success' if _cat == 'success' else ('erp-flash-danger' if _cat in ['danger'] else ('erp-flash-warning' if _cat == 'warning' else 'erp-flash-info')) %}
@@ -102,7 +107,7 @@
                       <button type="button" class="close" data-dismiss="alert" aria-label="{{ _('إغلاق') }}">&times;</button>
                     </div>
                     <div class="erp-flash-progress">
-                      <div class="progress-bar flash-timer" role="progressbar" aria-label="{{ _('تنبيه مؤقت') }}"></div>
+                      <div class="progress-bar flash-timer" role="progressbar" aria-label="{{ _('تنبيه مؤقت') }}" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100"></div>
                     </div>
                   </div>
                 {% endfor %}
@@ -143,24 +148,47 @@
       {% set primary_modules = visible_modules[:4] %}
       {% set overflow_modules = visible_modules[4:] %}
       {% for endpoint, icon, label in primary_modules %}
-        <a href="{{ url_for(endpoint) }}" class="{% if request.endpoint and endpoint.split('.')[0] in request.endpoint %}active{% endif %}">
+        {% set _nav_state = nav_active(endpoint) %}
+        <a href="{{ url_for(endpoint) }}" class="{% if _nav_state.active %}active{% endif %}"{% if _nav_state.current %} aria-current="page"{% endif %}>
           <i class="{{ icon }}" aria-hidden="true"></i><span>{{ label }}</span>
         </a>
       {% endfor %}
-      {% if overflow_modules %}
+      {# Always render the overflow menu: on small screens it is also the only
+         reachable place for the theme / language / settings controls. #}
       <div class="erp-mobile-more position-relative">
         <button type="button" class="erp-mobile-more-btn" data-toggle="dropdown" aria-expanded="false" aria-haspopup="true" aria-label="{{ _('المزيد') }}">
           <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
         </button>
         <div class="dropdown-menu dropdown-menu-right erp-mobile-more-menu">
           {% for endpoint, icon, label in overflow_modules %}
-            <a href="{{ url_for(endpoint) }}" class="dropdown-item {% if request.endpoint and endpoint.split('.')[0] in request.endpoint %}active{% endif %}">
+            {% set _nav_state = nav_active(endpoint) %}
+            <a href="{{ url_for(endpoint) }}" class="dropdown-item{% if _nav_state.active %} active{% endif %}"{% if _nav_state.current %} aria-current="page"{% endif %}>
               <i class="{{ icon }} mr-2" aria-hidden="true"></i>{{ label }}
             </a>
           {% endfor %}
+          {% if overflow_modules %}<div class="dropdown-divider"></div>{% endif %}
+          <button type="button" class="dropdown-item" data-ui-action="toggle-mode" aria-pressed="false">
+            <i class="fas fa-moon mr-2" aria-hidden="true"></i>{{ t('Toggle_Dark_Mode') }}
+          </button>
+          <button type="button" class="dropdown-item" data-ui-action="set-variant" data-value="palestinian">
+            <i class="fas fa-palette mr-2" aria-hidden="true"></i>{{ t('Palestinian_Theme') }}
+          </button>
+          <button type="button" class="dropdown-item" data-ui-action="set-variant" data-value="gulf">
+            <i class="fas fa-palette mr-2" aria-hidden="true"></i>{{ t('Gulf_Theme') }}
+          </button>
+          <button type="button" class="dropdown-item" data-action="toggle-sidebar-direction">
+            <i class="fas fa-exchange-alt mr-2" aria-hidden="true"></i>{{ t('Toggle_Sidebar_Position') }}
+          </button>
+          <a class="dropdown-item" href="{{ url_for('language.set_language', lang='en' if current_language == 'ar' else 'ar', next=request.full_path) }}">
+            <i class="fas fa-globe mr-2" aria-hidden="true"></i>{{ t('Change_Language') }}
+          </a>
+          {% if current_user.is_authenticated and ((current_user.is_owner and not current_user.tenant_id) or (current_user.role and current_user.role.slug in ['developer','super_admin','manager'])) %}
+          <a class="dropdown-item" href="{{ url_for('owner.company_info' if (current_user.role and current_user.role.slug in ['super_admin','manager']) else 'owner.system_config') }}">
+            <i class="fas fa-cog mr-2" aria-hidden="true"></i>{{ t('Settings') }}
+          </a>
+          {% endif %}
         </div>
       </div>
-      {% endif %}
     </nav>
   </div>
 
@@ -199,24 +227,37 @@
       }
     };
 
-    // Unified notification system
-    window.notify = function(msg, type = 'info') {
-      const a = window.azad;
-      if (a && a.showError) {
-        const fnMap = { error: 'showError', success: 'showSuccess', warning: 'showWarning', info: 'showInfo' };
-        const fn = a[fnMap[type]] || a.showInfo;
-        fn.call(a, msg);
-      } else {
-        // Fallback toast
+    // Unified notification system. One contract, two call styles:
+    //   notify(message, type)          and
+    //   notify.show({ type, message }) / notify.success(message) / ...
+    // notifications.js replaces this fallback with the full manager, but both
+    // implementations expose the same callable object so callers never break.
+    if (typeof window.notify?.show !== 'function') {
+      const notifyColours = { success: '#28a745', error: '#dc3545', warning: '#D4AF37', info: '#17a2b8' };
+      const notifyToast = function (message, type = 'info') {
         const el = document.createElement('div');
-        el.textContent = msg;
-        const colors = { success: '#28a745', error: '#dc3545', warning: '#D4AF37', info: '#17a2b8' };
-        el.style.cssText = `position:fixed;bottom:24px;right:24px;z-index:20001;background:${colors[type]||colors.info};color:#fff;padding:12px 20px;border-radius:8px;font-weight:600;font-size:0.9rem;box-shadow:0 4px 16px rgba(0,0,0,0.25);max-width:380px;direction:rtl;opacity:0;transition:opacity .3s;`;
+        el.setAttribute('role', 'status');
+        el.textContent = message;
+        el.style.cssText = 'position:fixed;bottom:24px;inset-inline-end:24px;z-index:20001;background:' +
+          (notifyColours[type] || notifyColours.info) +
+          ';color:#fff;padding:12px 20px;border-radius:8px;font-weight:600;font-size:0.9rem;box-shadow:0 4px 16px rgba(0,0,0,0.25);max-width:380px;opacity:0;transition:opacity .3s;';
         document.body.appendChild(el);
-        requestAnimationFrame(() => el.style.opacity = '1');
+        requestAnimationFrame(() => { el.style.opacity = '1'; });
         setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 400); }, 5000);
-      }
-    };
+        return el;
+      };
+      const notify = function (message, type = 'info') {
+        return notifyToast(message, type);
+      };
+      notify.show = function (options) {
+        const opts = options || {};
+        return notify(opts.message || opts.text || '', opts.type || 'info');
+      };
+      ['success', 'error', 'warning', 'info'].forEach((level) => {
+        notify[level] = (message) => notify(message, level);
+      });
+      window.notify = notify;
+    }
 
     // Global action delegation (performance: single listener) — print actions handled via print-handlers.js
     document.addEventListener('click', (e) => {
@@ -228,23 +269,62 @@
       }
     });
 
-    // Form submit loading state with debounce
+    // Restore a submit button left disabled with a spinner after a cancelled
+    // or failed submission. Exposed so delegated confirm handlers can call it.
+    window.azResetSubmitBusy = function (form) {
+      if (!form || form.dataset.submitting !== 'true') return;
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn) {
+        if (Object.prototype.hasOwnProperty.call(btn.dataset, 'originalHtml')) {
+          btn.innerHTML = btn.dataset.originalHtml;
+        }
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+      }
+      delete form.dataset.submitting;
+    };
+    const azResetAllBusyForms = function () {
+      document.querySelectorAll('form[data-submitting="true"]').forEach(window.azResetSubmitBusy);
+    };
+    window.addEventListener('error', azResetAllBusyForms, true);
+    window.addEventListener('unhandledrejection', azResetAllBusyForms);
+    window.addEventListener('pagehide', azResetAllBusyForms);
+
+    // Busy state is applied in the bubble phase only after every confirm hook
+    // has passed. A cancelled confirm calls preventDefault(), which is visible
+    // here as ev.defaultPrevented.
     document.addEventListener('submit', (ev) => {
+      if (ev.defaultPrevented) {
+        window.azResetSubmitBusy(ev.target);
+        return;
+      }
       const form = ev.target;
       const btn = form.querySelector('button[type="submit"]');
-      if (btn && !btn.disabled && !form.dataset.submitting) {
-        form.dataset.submitting = 'true';
-        setTimeout(() => {
-          btn.disabled = true;
-          btn.dataset.originalHtml = btn.innerHTML;
-          const spinner = btn.querySelector('.fa-spinner');
-          if (!spinner) {
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2" aria-hidden="true"></i>' + btn.innerHTML;
-          }
-          btn.setAttribute('aria-busy', 'true');
-        }, 10);
+      if (!btn || btn.disabled || form.dataset.submitting) return;
+      form.dataset.submitting = 'true';
+      btn.dataset.originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      if (!btn.querySelector('.fa-spinner, .spinner-border')) {
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2" aria-hidden="true"></i>' + btn.innerHTML;
       }
-    }, true);
+    });
+
+    // ui-theme.js binds to the desktop controls present at boot. The mobile
+    // overflow menu exposes the same actions, so forward them to the canonical
+    // control instead of maintaining a second theme engine.
+    document.addEventListener('click', (ev) => {
+      const el = ev.target.closest('.erp-mobile-more-menu [data-ui-action]');
+      if (!el) return;
+      if (el.dataset.uiAction === 'toggle-mode') {
+        const canonical = document.querySelector('[data-ui-action="toggle-mode"]');
+        if (canonical && canonical !== el) canonical.click();
+        el.setAttribute('aria-pressed', document.documentElement.dataset.uiMode === 'dark' ? 'true' : 'false');
+      } else if (el.dataset.uiAction === 'set-variant') {
+        const canonical = document.querySelector('.erp-theme-switcher .erp-theme-option[data-value="' + el.dataset.value + '"]');
+        if (canonical) canonical.click();
+      }
+    });
 
     // CSP_STRICT drops 'unsafe-inline' from script-src, so inline
     // onclick/onchange/onsubmit attributes never fire. These data-actions

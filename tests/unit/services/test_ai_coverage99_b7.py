@@ -68,7 +68,7 @@ class TestModelAndPricing:
         s2 = MagicMock(sale_date=datetime(2024, 3, 5, 12), amount_aed=20)
         assert UTC is not None
         with (
-            patch("services.ai_service.get_active_tenant_id", return_value=None),
+            patch("services.ai_service.get_active_tenant_id", return_value=1),
             patch("services.ai_service.db") as mock_db,
         ):
             q = MagicMock()
@@ -82,7 +82,7 @@ class TestModelAndPricing:
         line = MagicMock(product_id=9, cost_price=5, quantity=1, line_total=0, product=None)
         s = MagicMock(amount_aed=0, exchange_rate=1, lines=[line])
         with (
-            patch("services.ai_service.get_active_tenant_id", return_value=None),
+            patch("services.ai_service.get_active_tenant_id", return_value=1),
             patch("services.ai_service.db") as mock_db,
         ):
             q = MagicMock()
@@ -143,6 +143,7 @@ class TestTelemetryAndStages:
         with (
             patch.object(AIService, "get_api_key", return_value="k"),
             patch.object(AIService, "get_provider", return_value="groq"),
+            patch.object(AIService, "_is_ai_external_sharing_enabled", return_value=True),
             patch("ai_knowledge.tool_registry.get_tools_for_user", return_value=None),
             patch.dict(sys.modules, {"ai_knowledge.personality.prompts": None}),
         ):
@@ -154,6 +155,7 @@ class TestTelemetryAndStages:
         with (
             patch.object(AIService, "get_api_key", return_value="k"),
             patch.object(AIService, "get_provider", return_value="groq"),
+            patch.object(AIService, "_is_ai_external_sharing_enabled", return_value=True),
             patch("ai_knowledge.tool_registry.get_tools_for_user", return_value=None),
         ):
             plan = AIService._build_llm_plan(pipe)
@@ -168,6 +170,7 @@ class TestTelemetryAndStages:
         with (
             patch.object(AIService, "get_api_key", return_value="k"),
             patch.object(AIService, "get_provider", return_value="groq"),
+            patch.object(AIService, "_is_ai_external_sharing_enabled", return_value=True),
             patch("ai_knowledge.tool_registry.get_tools_for_user", return_value=None),
             patch("json.dumps", side_effect=TypeError("no")),
         ):
@@ -182,6 +185,7 @@ class TestGeminiDecls:
         with (
             patch.object(AIService, "get_api_key", return_value="k"),
             patch.object(AIService, "get_provider", return_value="gemini"),
+            patch.object(AIService, "_is_ai_external_sharing_enabled", return_value=True),
             patch("ai_knowledge.tool_registry.get_tools_for_user", return_value=tools),
         ):
             plan = AIService._build_llm_plan(pipe)

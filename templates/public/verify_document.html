@@ -83,6 +83,13 @@
       color: #2d3748;
       text-align: left;
       direction: ltr;
+      unicode-bidi: embed;
+    }
+    /* Numeric values stay LTR even inside an RTL verification page. */
+    .verify-field .value.ltr-value {
+      direction: ltr;
+      unicode-bidi: embed;
+      text-align: left;
     }
     .verify-field .value.rtl {
       direction: rtl;
@@ -144,54 +151,54 @@
       </div>
       <div class="verify-field">
         <span class="label">رقم المستند</span>
-        <span class="value">{{ doc_id }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ doc_id }}</bdi></span>
       </div>
       {% if doc.sale_number %}
       <div class="verify-field">
         <span class="label">رقم الفاتورة</span>
-        <span class="value rtl">{{ doc.sale_number }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ doc.sale_number }}</bdi></span>
       </div>
       {% endif %}
       {% if doc.purchase_number %}
       <div class="verify-field">
         <span class="label">رقم أمر الشراء</span>
-        <span class="value rtl">{{ doc.purchase_number }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ doc.purchase_number }}</bdi></span>
       </div>
       {% endif %}
       {% if doc.payment_number %}
       <div class="verify-field">
         <span class="label">رقم السند</span>
-        <span class="value rtl">{{ doc.payment_number }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ doc.payment_number }}</bdi></span>
       </div>
       {% endif %}
       {% if doc.receipt_number %}
       <div class="verify-field">
         <span class="label">رقم سند القبض</span>
-        <span class="value rtl">{{ doc.receipt_number }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ doc.receipt_number }}</bdi></span>
       </div>
       {% endif %}
       {% if doc.expense_number %}
       <div class="verify-field">
         <span class="label">رقم سند المصروف</span>
-        <span class="value rtl">{{ doc.expense_number }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ doc.expense_number }}</bdi></span>
       </div>
       {% endif %}
       {% set _amount = doc.total_amount or doc.amount or 0 %}
       <div class="verify-field">
         <span class="label">المبلغ</span>
-        <span class="value">{{ "%.2f"|format(_amount|float) }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ "%.2f"|format(_amount|float) }}</bdi></span>
       </div>
       {% if doc.currency %}
       <div class="verify-field">
         <span class="label">العملة</span>
-        <span class="value">{{ doc.currency }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ doc.currency }}</bdi></span>
       </div>
       {% endif %}
       {% set _date = doc.sale_date or doc.purchase_date or doc.payment_date or doc.receipt_date or doc.expense_date %}
       {% if _date %}
       <div class="verify-field">
         <span class="label">التاريخ</span>
-        <span class="value rtl">{{ _date.strftime('%Y-%m-%d') }}</span>
+        <span class="value ltr-value"><bdi dir="ltr">{{ _date.strftime('%Y-%m-%d') }}</bdi></span>
       </div>
       {% endif %}
       <div class="verify-field">
@@ -200,7 +207,7 @@
       </div>
     </div>
     <div class="verify-footer">
-      <p>تم التحقق في {{ verified_at.strftime('%Y-%m-%d %H:%M UTC') }}</p>
+      <p>تم التحقق في <bdi dir="ltr">{{ verified_at.strftime('%Y-%m-%d %H:%M UTC') }}</bdi></p>
       <p class="brand">{{ developer_name or t('Default_Watermark') }} — {{ _('توثيق آمن') }}</p>
     </div>
   </div>

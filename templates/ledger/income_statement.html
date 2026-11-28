@@ -41,70 +41,12 @@
   </div>
 </div>
 
-<div class="erp-report-print">
-  <div class="erp-report-header">
-    <h2>{{ t('Income Statement') }}</h2>
-    <div class="erp-report-meta">
-      {{ date_from }} — {{ date_to }}
-      {% if company_name_ar %} | {{ company_name_ar }}{% endif %}
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-body">
-      <div class="row">
-        <div class="col-md-6">
-          <h4 class="text-success"><i class="fas fa-arrow-up" aria-hidden="true"></i> {{ t('Revenue') }}</h4>
-          <div class="table-responsive"><table class="table table-sm">
-            {% for name, amount in revenues.items() %}
-            <tr>
-              <td>{{ name }}</td>
-              <td class="text-left">{{ format_currency(amount) }}</td>
-            </tr>
-            {% endfor %}
-            <tr class="font-weight-bold bg-light">
-              <td>{{ t('Total_2') }} {{ t('Revenue') }}</td>
-              <td class="text-left text-success">{{ format_currency(total_revenue) }}</td>
-            </tr>
-          </table></div>
-        </div>
-
-        <div class="col-md-6">
-          <h4 class="text-danger"><i class="fas fa-arrow-down" aria-hidden="true"></i> {{ t('Expenses') }}</h4>
-          <div class="table-responsive"><table class="table table-sm">
-            {% for name, amount in expenses.items() %}
-            <tr>
-              <td>{{ name }}</td>
-              <td class="text-left">{{ format_currency(amount) }}</td>
-            </tr>
-            {% endfor %}
-            <tr class="font-weight-bold bg-light">
-              <td>{{ t('Total_2') }} {{ t('Expenses') }}</td>
-              <td class="text-left text-danger">{{ format_currency(total_expense) }}</td>
-            </tr>
-          </table></div>
-        </div>
-      </div>
-
-      <hr>
-
-      <div class="row">
-        <div class="col-12">
-          <div class="alert {% if net_profit >= 0 %}alert-success{% else %}alert-danger{% endif %} text-center">
-            <h3>
-              {% if net_profit >= 0 %}
-              {{ t('Net') }} {{ t('Profit') }}
-              {% else %}
-              {{ t('Net') }} {{ t('Loss_2') }}
-              {% endif %}
-            </h3>
-            <h2 class="mb-0">{{ format_currency(net_profit|abs) }}</h2>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
+{% set revenue_rows = revenues.items() %}
+{% set expense_rows = expenses.items() %}
+{% set revenue_total = total_revenue %}
+{% set expense_total = total_expense %}
+{% set net_result = net_profit %}
+{% include 'ledger/_income_statement.html' %}
 {% endblock %}
 
 {% block extra_css %}

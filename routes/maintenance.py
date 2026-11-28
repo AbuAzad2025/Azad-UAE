@@ -31,18 +31,20 @@ from flask_login import current_user, login_required
 from models import (
     Customer,
     MaintenanceOrder,
+    MaintenanceOrderStatus,
     MaintenancePurchaseOrder,
     MaintenanceServiceTemplate,
     MaintenanceWarrantyAudit,
     Product,
     Supplier,
+    User,
     Warehouse,
 )
 from services.maintenance_order_service import MaintenanceService
 from services.maintenance_purchase_service import MaintenancePurchaseService
 from services.maintenance_warranty_service import WarrantyService
 from utils.db_safety import atomic_transaction
-from utils.decorators import permission_required, require_subscription_feature
+from utils.decorators import any_permission_required, permission_required, require_subscription_feature
 from utils.error_messages import safe_error
 from utils.feature_guards import install_feature_gate
 from utils.tenanting import (
@@ -60,6 +62,21 @@ def _order_or_404(order_id: int, tenant_id: int) -> MaintenanceOrder:
     if order is None:
         abort(404, description=gettext("أمر الصيانة غير موجود"))
     return order
+
+
+def _maintenance_view_required(f):
+    """Guard read-only maintenance surfaces with the narrow view permission.
+
+    ``manage_maintenance`` stays as a fallback so the platform owner and the
+    company manager (who are seeded with it) keep access today; once
+    ``view_maintenance`` is seeded to the specialized roles, reception,
+    engineers and cashiers can open the pages they work in without being
+    handed the management permission.
+    """
+
+    wrapped = any_permission_required("view_maintenance", "manage_maintenance")(f)
+    wrapped._required_permission = "view_maintenance"
+    return wrapped
 
 
 def _decimal_or_zero(name: str) -> Decimal:
@@ -109,7 +126,7 @@ def _optional_date(name: str, source=None) -> datetime | None:
 # ============================================================================
 @maintenance_bp.route("/")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def index():
     """قائمة أوامر الصيانة مع فلترة."""
     tid = require_active_tenant_id()
@@ -148,13 +165,16 @@ def index():
 # ============================================================================
 @maintenance_bp.route("/<int:order_id>")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def detail(order_id):
     tid = require_active_tenant_id()
     order = _order_or_404(order_id, tid)
 
     products = tenant_query(Product).filter_by(tenant_id=tid, is_active=True).order_by(Product.name).all()
     warehouses = tenant_query(Warehouse).filter_by(tenant_id=tid, is_active=True).all()
+    # Only active users of this tenant may be assigned to a job. The query is
+    # tenant-scoped here at the route boundary and re-checked in the service.
+    users = tenant_query(User).filter_by(tenant_id=tid, is_active=True).order_by(User.full_name).all()
     templates = (
         tenant_query(MaintenanceServiceTemplate)
         .filter_by(tenant_id=tid, is_active=True)
@@ -174,6 +194,7 @@ def detail(order_id):
         device=WarrantyService.find_device_for_order(order.id, tid),
         products=products,
         warehouses=warehouses,
+        users=users,
         templates=templates,
         warranty_colors=MaintenanceService.get_warranty_colors(tid),
     )
@@ -321,11 +342,25 @@ def add_service(order_id):
 @login_required
 @permission_required("maintenance_work")
 def change_status(order_id):
+    """Ordinary status transitions only — never a GL-posting action.
+
+    Closing and cancelling both move money. They are separate routes with
+    their own permissions and their own transaction boundaries, so this
+    screen (guarded by ``maintenance_work``) cannot post or reverse a journal
+    entry by typing a status into a form.
+    """
     tid = require_active_tenant_id()
-    order = _order_or_404(order_id, tid)
+    _order_or_404(order_id, tid)
 
     new_status = request.form.get("status")
     note = request.form.get("note") or None
+
+    if new_status in (MaintenanceOrderStatus.CLOSED, MaintenanceOrderStatus.CANCELLED):
+        flash(
+            gettext("إغلاق الأمر وإلغاؤه يتمان من إجراء منفصل بصلاحية مناسبة"),
+            "danger",
+        )
+        return redirect(url_for("maintenance.detail", order_id=order_id))
 
     try:
         with atomic_transaction("maintenance_transition_status"):
@@ -347,17 +382,54 @@ def change_status(order_id):
 
 
 # ============================================================================
+# إلغاء الأمر (إجراء مالي بصلاحية الإدارة فقط)
+# ============================================================================
+@maintenance_bp.route("/<int:order_id>/cancel", methods=["POST"])
+@login_required
+@permission_required("manage_maintenance")
+def cancel_order(order_id):
+    """The only caller allowed to cancel an order.
+
+    A cancellation refunds every deposit held on the order and reverses the
+    deposit posting on 2171. It is therefore gated on the management
+    permission and passes the two flags the status screen cannot set.
+    """
+    tid = require_active_tenant_id()
+    _order_or_404(order_id, tid)
+
+    try:
+        with atomic_transaction("maintenance_cancel_order"):
+            MaintenanceService.transition_status(
+                order_id=order_id,
+                tenant_id=tid,
+                to_status=MaintenanceOrderStatus.CANCELLED,
+                changed_by=current_user.id,
+                note=request.form.get("note") or gettext("إلغاء الأمر واسترداد العربون"),
+                allow_cancel=True,
+                settle_deposit=True,
+            )
+            flash(gettext("تم إلغاء الأمر واسترداد العربون"), "success")
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+
+    return redirect(url_for("maintenance.detail", order_id=order_id))
+
+
+# ============================================================================
 # الخصم الإجمالي على الأمر
 # ============================================================================
 @maintenance_bp.route("/<int:order_id>/discount", methods=["POST"])
 @login_required
-@permission_required("maintenance_discount")
+@any_permission_required("maintenance_discount", "maintenance_work")
 def set_order_discount(order_id):
     """تطبيق خصم على إجمالي أمر الصيانة.
 
-    The guard is the discount permission; the cap is the tenant's own
-    setting, and the service refuses a discount over it unless the actor
-    also holds the override permission.
+    The discount permission is the primary guard; a technician with
+    ``maintenance_work`` reaches this route only when the tenant enables
+    ``allow_engineer_discount`` — the service makes that decision, so the
+    route cannot be used to bypass the role check. The cap is the tenant's
+    own setting, and a discount over it requires the override permission
+    (the manager-approval equivalent; there is no pending-approval queue).
     """
     tid = require_active_tenant_id()
     _order_or_404(order_id, tid)
@@ -454,6 +526,7 @@ def check_warranty(order_id):
 @maintenance_bp.route("/<int:order_id>/device", methods=["POST"])
 @login_required
 @permission_required("maintenance_receive")
+@require_subscription_feature("warranty_tracking")
 def register_device(order_id):
     """تسجيل جهاز الأمر في سجل الكفالات.
 
@@ -488,7 +561,7 @@ def register_device(order_id):
 # ============================================================================
 @maintenance_bp.route("/<int:order_id>/warranty/cancel", methods=["POST"])
 @login_required
-@permission_required("manage_maintenance")
+@any_permission_required("manage_maintenance", "maintenance_work")
 @require_subscription_feature("warranty_tracking")
 def cancel_warranty(order_id):
     tid = require_active_tenant_id()
@@ -511,7 +584,7 @@ def cancel_warranty(order_id):
 
 @maintenance_bp.route("/<int:order_id>/warranty/restore", methods=["POST"])
 @login_required
-@permission_required("manage_maintenance")
+@any_permission_required("manage_maintenance", "maintenance_work")
 @require_subscription_feature("warranty_tracking")
 def restore_warranty(order_id):
     tid = require_active_tenant_id()
@@ -526,6 +599,111 @@ def restore_warranty(order_id):
                 reason=request.form.get("reason"),
             )
             flash(gettext("تم إعادة تفعيل الكفالة"), "success")
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+
+    return redirect(url_for("maintenance.detail", order_id=order_id))
+
+
+# ============================================================================
+# تعيين الفني / موافقة العميل / أرشفة المستندات
+# ============================================================================
+@maintenance_bp.route("/<int:order_id>/assign", methods=["POST"])
+@login_required
+@any_permission_required("maintenance_work", "manage_maintenance")
+def assign_technicians(order_id):
+    """Assign the technician and service advisor to a job."""
+    tid = require_active_tenant_id()
+    _order_or_404(order_id, tid)
+
+    try:
+        with atomic_transaction("maintenance_assign_technicians"):
+            MaintenanceService.assign_technicians(
+                order_id=order_id,
+                tenant_id=tid,
+                engineer_id=request.form.get("engineer_id") or None,
+                service_advisor_id=request.form.get("service_advisor_id") or None,
+                assigned_by=current_user.id,
+            )
+            flash(gettext("تم تعيين الفني ومستشار الخدمة"), "success")
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+
+    return redirect(url_for("maintenance.detail", order_id=order_id))
+
+
+@maintenance_bp.route("/<int:order_id>/approve", methods=["POST"])
+@login_required
+@any_permission_required("manage_maintenance", "maintenance_receive")
+def record_approval(order_id):
+    """Record the customer's acceptance of the quote."""
+    tid = require_active_tenant_id()
+    _order_or_404(order_id, tid)
+
+    try:
+        with atomic_transaction("maintenance_record_approval"):
+            MaintenanceService.record_customer_approval(
+                order_id=order_id,
+                tenant_id=tid,
+                recorded_by=current_user.id,
+                note=request.form.get("note") or None,
+            )
+            flash(gettext("تم تسجيل موافقة العميل"), "success")
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+
+    return redirect(url_for("maintenance.detail", order_id=order_id))
+
+
+@maintenance_bp.route("/<int:order_id>/archive", methods=["POST"])
+@login_required
+@permission_required("manage_maintenance")
+def archive_entity(order_id):
+    """Retire an order, line, service line or receipt — never delete it."""
+    tid = require_active_tenant_id()
+    _order_or_404(order_id, tid)
+
+    try:
+        kind = (request.form.get("kind") or "").strip()
+        entity_id = int(request.form.get("entity_id") or 0)
+        with atomic_transaction("maintenance_archive_entity"):
+            MaintenanceService.archive_entity(
+                order_id=order_id,
+                tenant_id=tid,
+                kind=kind,
+                entity_id=entity_id,
+                archived_by=current_user.id,
+                note=request.form.get("note") or None,
+            )
+            flash(gettext("تم أرشفة العنصر"), "success")
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+
+    return redirect(url_for("maintenance.detail", order_id=order_id))
+
+
+@maintenance_bp.route("/<int:order_id>/warranty/device-correct", methods=["POST"])
+@login_required
+@permission_required("manage_maintenance")
+@require_subscription_feature("warranty_tracking")
+def correct_device(order_id):
+    """Correct a registry identifier after an ambiguous device match."""
+    tid = require_active_tenant_id()
+    _order_or_404(order_id, tid)
+
+    try:
+        device_id = int(request.form.get("device_id") or 0)
+        with atomic_transaction("maintenance_correct_device"):
+            WarrantyService.correct_device_identifiers(
+                tid,
+                device_id=device_id,
+                performed_by=current_user.id,
+                reason=request.form.get("reason"),
+                serial_number=request.form.get("serial_number") or None,
+                imei=request.form.get("imei") or None,
+                plate=request.form.get("plate") or None,
+            )
+            flash(gettext("تم تصحيح بيانات الجهاز في سجل الكفالات"), "success")
     except ValueError as e:
         flash(safe_error(e, context=__name__), "danger")
 
@@ -616,7 +794,7 @@ def close(order_id):
 # ============================================================================
 @maintenance_bp.route("/<int:order_id>/invoice-print")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def print_invoice(order_id):
     tid = require_active_tenant_id()
     order = _order_or_404(order_id, tid)
@@ -628,19 +806,25 @@ def print_invoice(order_id):
         "maintenance/print_invoice.html",
         order=order,
         invoice=invoice,
-        lines=list(order.lines),
-        services_lines=list(order.services_lines),
+        # An archived line is retired, not part of the document: printing it
+        # would charge the customer for a part or service no longer on the
+        # job.
+        lines=[line for line in order.lines if not line.is_archived],
+        services_lines=[line for line in order.services_lines if not line.is_archived],
         warranty_colors=MaintenanceService.get_warranty_colors(tid),
     )
 
 
 @maintenance_bp.route("/<int:order_id>/receipt-print")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def print_receipt(order_id):
     tid = require_active_tenant_id()
     order = _order_or_404(order_id, tid)
-    receipts = list(order.receipts)
+    # An archived receipt is retired, not money the customer paid: printing
+    # it would show a reversed document. Refund receipts are kept - the
+    # template labels them "Refund" and prints the amount as negative.
+    receipts = [receipt for receipt in order.receipts if not receipt.is_archived]
     if not receipts:
         flash(gettext("لا توجد سندات قبض لهذا الأمر بعد"), "warning")
         return redirect(url_for("maintenance.detail", order_id=order_id))
@@ -663,16 +847,21 @@ def create_return(order_id):
 
     try:
         with atomic_transaction("maintenance_create_return"):
+            quantities = {
+                key: _decimal_or_zero(key)
+                for key, value in request.form.items()
+                if key.startswith(("return_qty_", "return_service_qty_", "return_svc_qty_")) and value
+            }
+            # Guard at the boundary as well as in the service: a negative
+            # return would CREDIT the receivable instead of reversing it.
+            if any(qty < 0 for qty in quantities.values()):
+                raise ValueError(gettext("كمية الإرجاع لا يمكن أن تكون سالبة"))
             maintenance_return = MaintenanceService.create_return(
                 order_id=order_id,
                 tenant_id=tid,
                 returned_by=current_user.id,
                 reason=request.form.get("reason") or "",
-                quantities={
-                    key: _decimal_or_zero(key)
-                    for key, value in request.form.items()
-                    if key.startswith("return_qty_") and value
-                },
+                quantities=quantities,
             )
             flash(
                 gettext("تم إنشاء مرتجع الصيانة {number}").format(number=maintenance_return.return_number),
@@ -784,7 +973,7 @@ def settings():
 # ============================================================================
 @maintenance_bp.route("/warranty-audit")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 @require_subscription_feature("warranty_tracking")
 def warranty_audit():
     tid = require_active_tenant_id()
@@ -802,7 +991,7 @@ def warranty_audit():
 # ============================================================================
 @maintenance_bp.route("/report")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def report():
     tid = require_active_tenant_id()
 
@@ -937,7 +1126,7 @@ def receive_purchase(purchase_order_id):
 # ============================================================================
 @maintenance_bp.route("/<int:order_id>/einvoice.xml")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def maintenance_einvoice_xml(order_id):
     """تحميل مستند الفاتورة الإلكترونية لفاتورة الصيانة."""
     tid = require_active_tenant_id()
@@ -966,7 +1155,7 @@ def maintenance_einvoice_xml(order_id):
 
 @maintenance_bp.route("/<int:order_id>/einvoice-qr.png")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def maintenance_einvoice_qr(order_id):
     """عرض رمز QR Payload لفاتورة الصيانة (KSA). 404 في غير السعودية."""
     tid = require_active_tenant_id()
@@ -1000,7 +1189,7 @@ def maintenance_einvoice_qr(order_id):
 # ============================================================================
 @maintenance_bp.route("/report/margin")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def margin_report():
     tid = require_active_tenant_id()
 
@@ -1016,7 +1205,7 @@ def margin_report():
 # ============================================================================
 @maintenance_bp.route("/report/engineers")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def engineer_report():
     tid = require_active_tenant_id()
 
@@ -1032,7 +1221,7 @@ def engineer_report():
 # ============================================================================
 @maintenance_bp.route("/report/parts")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 def parts_report():
     tid = require_active_tenant_id()
 
@@ -1048,7 +1237,7 @@ def parts_report():
 # ============================================================================
 @maintenance_bp.route("/report/warranty")
 @login_required
-@permission_required("manage_maintenance")
+@_maintenance_view_required
 @require_subscription_feature("warranty_tracking")
 def warranty_report():
     tid = require_active_tenant_id()

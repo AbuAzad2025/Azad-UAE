@@ -506,6 +506,8 @@ class TestChequesViewEdit:
             resp = cheques_client.post(
                 "/cheques/1/edit",
                 data={
+                    "cheque_type": "incoming",
+                    "drawer_name": "Ahmed",
                     "amount": "1000",
                     "issue_date": "2026-01-01",
                     "due_date": "2026-03-01",
@@ -525,6 +527,8 @@ class TestChequesViewEdit:
             resp = cheques_client.post(
                 "/cheques/1/edit",
                 data={
+                    "cheque_type": "incoming",
+                    "drawer_name": "Ahmed",
                     "amount": "1000",
                     "issue_date": "2026-01-01",
                     "due_date": "2026-03-01",
@@ -547,6 +551,8 @@ class TestChequesViewEdit:
             resp = cheques_client.post(
                 "/cheques/1/edit",
                 data={
+                    "cheque_type": "incoming",
+                    "drawer_name": "Ahmed",
                     "amount": "1000",
                     "issue_date": "2026-01-01",
                     "due_date": "2026-03-01",
@@ -554,6 +560,22 @@ class TestChequesViewEdit:
                 follow_redirects=False,
             )
         assert resp.status_code == 302
+
+    def test_edit_post_invalid_cheque_type_refused(self, cheques_client):
+        """A POST that omits or spoofs cheque_type is refused, not silently applied."""
+        with _cheque_patches():
+            resp = cheques_client.post(
+                "/cheques/1/edit",
+                data={
+                    "cheque_type": "bogus",
+                    "drawer_name": "Ahmed",
+                    "amount": "1000",
+                    "issue_date": "2026-01-01",
+                    "due_date": "2026-03-01",
+                },
+                follow_redirects=False,
+            )
+        assert resp.status_code == 200
 
     def test_edit_get_currency_fallback(self, cheques_client):
         with (

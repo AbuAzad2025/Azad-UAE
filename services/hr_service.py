@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -30,6 +31,19 @@ class HRService:
         return get_active_tenant_id(user)
 
     @staticmethod
+    def _require_active_tenant(user):
+        """Tenant id for a write, refusing the tenant-less sentinel (id 0).
+
+        A platform owner without a selected tenant can browse, but must not
+        stamp attendance or leave requests with ``tenant_id=0``: those rows
+        belong to no company and are never visible to any scoped reader.
+        """
+        tid = HRService._tid(user)
+        if tid is None or int(tid) <= 0:
+            raise ValueError(gettext("لا توجد شركة نشطة."))
+        return int(tid)
+
+    @staticmethod
     def _branch_check(user, branch_id=None):
         if is_global_owner_user(user):
             return
@@ -38,8 +52,39 @@ class HRService:
             raise ValueError(gettext("لا يمكنك التعامل مع سجل من فرع آخر."))
 
     @staticmethod
+    def _actor_scope_check(actor, user_id=None, tenant_id=None, branch_id=None):
+        """One guard for the two questions an approver must answer.
+
+        A person may never decide their own request, and a branch-scoped actor
+        may not decide a record from another branch or another tenant.
+        """
+        if user_id is not None and getattr(actor, "id", None) is not None and int(user_id) == int(actor.id):
+            raise ValueError(gettext("لا يمكن للموظف الموافقة على طلبه أو رفضه."))
+        tid = HRService._tid(actor)
+        if tenant_id is not None and tid is not None and not is_global_owner_user(actor):
+            if int(tenant_id) != int(tid):
+                raise ValueError(gettext("السجل لا ينتمي إلى شركتك النشطة."))
+        HRService._branch_check(actor, branch_id)
+
+    @staticmethod
+    def _target_user_check(actor, user_id, *, branch_id=None):
+        """The subject of an HR write must live in the actor's tenant/branch."""
+        from models import User
+
+        target = db.session.get(User, int(user_id)) if user_id else None
+        if not target:
+            raise ValueError(gettext("الموظف غير موجود."))
+        tid = HRService._tid(actor)
+        if tid is not None and not is_global_owner_user(actor) and int(target.tenant_id or 0) != int(tid):
+            raise ValueError(gettext("الموظف لا ينتمي إلى شركتك النشطة."))
+        HRService._branch_check(actor, branch_id if branch_id is not None else target.branch_id)
+        return target
+
+    @staticmethod
     def clock_in(user, branch_id=None):
-        tid = HRService._tid(user)
+        tid = HRService._require_active_tenant(user)
+        if not branch_id:
+            branch_id = branch_scope_id_for(user)
         today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         existing = Attendance.query.filter(
             Attendance.user_id == user.id,
@@ -51,7 +96,7 @@ class HRService:
         if branch_id:
             HRService._branch_check(user, branch_id)
         att = Attendance(
-            tenant_id=int(tid) if tid else 0,
+            tenant_id=tid,
             branch_id=int(branch_id) if branch_id else None,
             user_id=user.id,
             check_in=datetime.now(UTC),
@@ -82,9 +127,20 @@ class HRService:
         now = datetime.now(UTC)
         check_in = att.check_in
         if check_in.tzinfo is None:
-            check_in = check_in.replace(tzinfo=UTC)
+            # Legacy rows carry naive local timestamps. Interpreting them as
+            # UTC invented a negative shift equal to the machine's offset.
+            check_in = check_in.astimezone(UTC)
         delta = now - check_in
+        if delta.total_seconds() < 0:
+            raise ValueError(gettext("تاريخ الانصراف قبل تاريخ الحضور."))
         hours = Decimal(str(round(delta.total_seconds() / 3600, 2)))
+        # The column stores hundredths of an hour: a very short session still
+        # gets the smallest positive unit, so a validated row always carries a
+        # positive duration (and an implausible >24h session is refused).
+        if hours <= 0:
+            hours = Decimal("0.01")
+        if hours > Decimal("24"):
+            raise ValueError(gettext("عدد ساعات العمل يجب أن يكون بين 0 و 24 ساعة."))
         att.check_out = now
         att.work_hours = hours
         att.state = "validated"
@@ -93,6 +149,31 @@ class HRService:
         except Exception:
             logger.exception("Failed to flush attendance clock-out record")
             raise
+        return att
+
+    @staticmethod
+    def correct_attendance(attendance_id, data, actor):
+        """Manager correction of an attendance row (always reason-bearing)."""
+        att = db.session.get(Attendance, int(attendance_id))
+        if not att:
+            raise ValueError(gettext("سجل الحضور غير موجود."))
+        tid = HRService._tid(actor)
+        if tid is not None and not is_global_owner_user(actor) and int(att.tenant_id or 0) != int(tid):
+            raise ValueError(gettext("سجل الحضور لا ينتمي إلى شركتك النشطة."))
+        HRService._branch_check(actor, att.branch_id)
+        reason = str(data.get("reason") or "").strip()
+        if not reason:
+            raise ValueError(gettext("سبب التصحيح مطلوب."))
+        if data.get("work_hours"):
+            hours = Decimal(str(data["work_hours"]))
+            if hours <= 0 or hours > Decimal("24"):
+                raise ValueError(gettext("عدد ساعات العمل يجب أن يكون بين 0 و 24 ساعة."))
+            att.work_hours = hours
+            att.state = "validated"
+        if data.get("state") in ("draft", "validated"):
+            att.state = data["state"]
+        att.notes = (f"{att.notes or ''}\n" if att.notes else "") + f"[{actor.id}] {reason}"[:500]
+        db.session.flush()
         return att
 
     @staticmethod
@@ -129,30 +210,53 @@ class HRService:
 
     @staticmethod
     def request_leave(data, user):
-        tid = HRService._tid(user)
-        if not tid and not is_global_owner_user(user):
-            raise ValueError(gettext("لا توجد شركة نشطة."))
+        tid = HRService._require_active_tenant(user)
         if not data.get("leave_type_id"):
             raise ValueError(gettext("نوع الإجازة مطلوب."))
         date_from = datetime.strptime(data["date_from"], "%Y-%m-%d").date()
         date_to = datetime.strptime(data["date_to"], "%Y-%m-%d").date()
         if date_to < date_from:
             raise ValueError(gettext("تاريخ النهاية يجب أن يكون بعد تاريخ البداية."))
-        duration = (date_to - date_from).days + 1
+        duration = Decimal(str((date_to - date_from).days + 1))
         leave_type = db.session.get(LeaveType, int(data["leave_type_id"]))
-        if not leave_type or int(leave_type.tenant_id) != int(tid or 0):
+        if not leave_type or int(leave_type.tenant_id or 0) != tid:
             raise ValueError(gettext("نوع الإجازة غير صالح."))
+        if date_from < date.today():
+            raise ValueError(gettext("لا يمكن تقديم إجازة بتاريخ سابق."))
+        branch_id = int(user.branch_id) if getattr(user, "branch_id", None) else None
+        HRService._branch_check(user, branch_id)
+        overlapping = LeaveRequest.query.filter(
+            LeaveRequest.tenant_id == tid,
+            LeaveRequest.user_id == user.id,
+            LeaveRequest.is_active,
+            LeaveRequest.state.in_(["draft", "approved"]),
+            LeaveRequest.date_from <= date_to,
+            LeaveRequest.date_to >= date_from,
+        ).first()
+        if overlapping:
+            raise ValueError(gettext("هناك طلب إجازة آخر يتداخل مع هذه الفترة."))
+        manager_id = None
+        if data.get("manager_id"):
+            manager = HRService._target_user_check(user, int(data["manager_id"]))
+            manager_id = manager.id
+        balance = LeaveBalanceService.get_or_create_balance(user.id, leave_type.id, date_from.year, tenant_id=tid)
+        if duration > (balance.remaining_days or Decimal("0")):
+            raise ValueError(gettext("الرصيد المتبقي لا يكفي لطلب الإجازة."))
+        balance.pending_days = (balance.pending_days or Decimal("0")) + duration
+        balance.recalculate()
+        if balance.remaining_days < 0:
+            raise ValueError(gettext("الرصيد المتبقي لا يكفي لطلب الإجازة."))
         leave = LeaveRequest(
-            tenant_id=int(tid) if tid else 0,
-            branch_id=int(user.branch_id) if getattr(user, "branch_id", None) else None,
+            tenant_id=tid,
+            branch_id=branch_id,
             user_id=user.id,
-            leave_type_id=int(data["leave_type_id"]),
+            leave_type_id=leave_type.id,
             date_from=date_from,
             date_to=date_to,
-            duration=Decimal(str(duration)),
+            duration=duration,
             reason=data.get("reason"),
             state="draft",
-            manager_id=int(data["manager_id"]) if data.get("manager_id") else None,
+            manager_id=manager_id,
         )
         db.session.add(leave)
         try:
@@ -167,8 +271,24 @@ class HRService:
         leave = db.session.get(LeaveRequest, int(leave_id))
         if not leave:
             raise ValueError(gettext("طلب الإجازة غير موجود."))
+        HRService._actor_scope_check(manager, leave.user_id, leave.tenant_id, leave.branch_id)
         if leave.state != "draft":
             raise ValueError(gettext("يمكن الموافقة على الطلبات في حالة المسودة فقط."))
+        duration = Decimal(str(leave.duration or 0))
+        balance = LeaveBalanceService.get_or_create_balance(
+            leave.user_id, leave.leave_type_id, leave.date_from.year, tenant_id=leave.tenant_id
+        )
+        pending = Decimal(str(balance.pending_days or 0))
+        available = pending + (balance.remaining_days or Decimal("0"))
+        if available < duration:
+            raise ValueError(gettext("الرصيد المتبقي لا يكفي لاعتماد الإجازة."))
+        # Move the reservation into consumed days; a legacy request that was
+        # never reserved consumes from the remaining balance instead.
+        balance.pending_days = pending - min(pending, duration)
+        balance.taken_days = (balance.taken_days or Decimal("0")) + duration
+        balance.recalculate()
+        if balance.remaining_days < 0:
+            raise ValueError(gettext("الرصيد المتبقي لا يكفي لاعتماد الإجازة."))
         leave.state = "approved"
         leave.manager_id = manager.id
         leave.updated_at = datetime.now(UTC)
@@ -184,8 +304,19 @@ class HRService:
         leave = db.session.get(LeaveRequest, int(leave_id))
         if not leave:
             raise ValueError(gettext("طلب الإجازة غير موجود."))
+        HRService._actor_scope_check(manager, leave.user_id, leave.tenant_id, leave.branch_id)
         if leave.state != "draft":
             raise ValueError(gettext("يمكن رفض الطلبات في حالة المسودة فقط."))
+        balance = LeaveBalanceService.get_balance(
+            leave.user_id, leave.leave_type_id, leave.date_from.year, tenant_id=leave.tenant_id
+        )
+        if balance:
+            balance.pending_days = max(
+                Decimal("0"), (balance.pending_days or Decimal("0")) - Decimal(str(leave.duration or 0))
+            )
+            balance.recalculate()
+            if balance.remaining_days < 0:
+                raise ValueError(gettext("الرصيد المتبقي لا يكفي لاعتماد الإجازة."))
         leave.state = "refused"
         leave.manager_id = manager.id
         leave.rejected_reason = reason
@@ -214,12 +345,26 @@ class HRService:
         return query.order_by(LeaveRequest.created_at.desc()).all()
 
     @staticmethod
+    def _check_department_name(tid, name, name_ar, exclude_id=None):
+        if not str(name or "").strip():
+            raise ValueError(gettext("اسم القسم مطلوب."))
+        query = Department.query.filter(Department.tenant_id == int(tid), Department.is_active)
+        if exclude_id is not None:
+            query = query.filter(Department.id != int(exclude_id))
+        for candidate in ("name", "name_ar"):
+            value = str(name if candidate == "name" else name_ar or "").strip().casefold()
+            if not value:
+                continue
+            for dept in query.all():
+                if str(getattr(dept, candidate) or "").strip().casefold() == value:
+                    raise ValueError(gettext("اسم القسم مستخدم بالفعل."))
+
+    @staticmethod
     def create_department(data, user):
-        tid = HRService._tid(user)
-        if not tid:
-            raise ValueError(gettext("لا توجد شركة نشطة."))
+        tid = HRService._require_active_tenant(user)
+        HRService._check_department_name(tid, data.get("name"), data.get("name_ar"))
         dept = Department(
-            tenant_id=int(tid),
+            tenant_id=tid,
             name=data.get("name"),
             name_ar=data.get("name_ar"),
             manager_id=int(data["manager_id"]) if data.get("manager_id") else None,
@@ -233,6 +378,70 @@ class HRService:
             logger.exception("Failed to flush department creation")
             raise
         return dept
+
+    @staticmethod
+    def update_department(department_id, data, user):
+        dept = db.session.get(Department, int(department_id))
+        if not dept:
+            raise ValueError(gettext("القسم غير موجود."))
+        tid = HRService._require_active_tenant(user)
+        if int(dept.tenant_id or 0) != tid:
+            raise ValueError(gettext("القسم لا ينتمي إلى شركتك النشطة."))
+        HRService._check_department_name(tid, data.get("name"), data.get("name_ar"), exclude_id=dept.id)
+        dept.name = data.get("name")
+        dept.name_ar = data.get("name_ar") or None
+        dept.color = data.get("color", dept.color) or dept.color
+        db.session.flush()
+        return dept
+
+    @staticmethod
+    def set_department_active(department_id, active, user):
+        dept = db.session.get(Department, int(department_id))
+        if not dept:
+            raise ValueError(gettext("القسم غير موجود."))
+        tid = HRService._require_active_tenant(user)
+        if int(dept.tenant_id or 0) != tid:
+            raise ValueError(gettext("القسم لا ينتمي إلى شركتك النشطة."))
+        dept.is_active = bool(active)
+        db.session.flush()
+        return dept
+
+    @staticmethod
+    def create_leave_type(data, user):
+        tid = HRService._require_active_tenant(user)
+        if not str(data.get("name") or "").strip():
+            raise ValueError(gettext("اسم نوع الإجازة مطلوب."))
+        from models import LeaveType as LeaveTypeModel
+
+        days_per_year = int(data.get("days_per_year") or 0)
+        carry_days = int(data.get("carry_forward_days") or 0)
+        max_carry = int(data.get("max_carry_forward") or 0)
+        if min(days_per_year, carry_days, max_carry) < 0:
+            raise ValueError(gettext("قيم الإجازة لا يمكن أن تكون سالبة."))
+        leave_type = LeaveTypeModel(
+            tenant_id=tid,
+            name=data.get("name"),
+            name_ar=data.get("name_ar"),
+            color=data.get("color", "#10b981"),
+            allocation_type=data.get("allocation_type", "fixed"),
+            days_per_year=days_per_year,
+            carry_forward_days=carry_days,
+            max_carry_forward=max_carry,
+            is_active=True,
+        )
+        db.session.add(leave_type)
+        db.session.flush()
+        return leave_type
+
+    @staticmethod
+    def set_leave_type_active(leave_type_id, active, user):
+        tid = HRService._require_active_tenant(user)
+        lt = db.session.get(LeaveType, int(leave_type_id))
+        if not lt or int(lt.tenant_id or 0) != tid:
+            raise ValueError(gettext("نوع الإجازة غير صالح."))
+        lt.is_active = bool(active)
+        db.session.flush()
+        return lt
 
     @staticmethod
     def list_departments(user):
@@ -259,23 +468,30 @@ class HRService:
 
     @staticmethod
     def create_contract(data, user):
-        tid = HRService._tid(user)
-        if not tid:
-            raise ValueError(gettext("لا توجد شركة نشطة."))
+        tid = HRService._require_active_tenant(user)
+        if not data.get("user_id"):
+            raise ValueError(gettext("الموظف مطلوب لإنشاء العقد."))
         branch_id = data.get("branch_id")
-        HRService._branch_check(user, branch_id)
+        target = HRService._target_user_check(user, int(data["user_id"]), branch_id=branch_id)
+        date_start = (
+            datetime.strptime(data["date_start"], "%Y-%m-%d").date() if data.get("date_start") else date.today()
+        )
+        date_end = datetime.strptime(data["date_end"], "%Y-%m-%d").date() if data.get("date_end") else None
+        if date_end and date_end < date_start:
+            raise ValueError(gettext("تاريخ نهاية العقد يجب أن يكون بعد تاريخ بدايته."))
+        wage = Decimal(str(data.get("wage") or 0))
+        if wage < 0:
+            raise ValueError(gettext("الأجر لا يمكن أن يكون سالباً."))
         contract = HRContract(
-            tenant_id=int(tid),
-            branch_id=int(branch_id) if branch_id else None,
-            user_id=int(data["user_id"]),
+            tenant_id=tid,
+            branch_id=int(branch_id) if branch_id else target.branch_id,
+            user_id=target.id,
             department_id=(int(data["department_id"]) if data.get("department_id") else None),
             job_id=int(data["job_id"]) if data.get("job_id") else None,
-            date_start=(
-                datetime.strptime(data["date_start"], "%Y-%m-%d").date() if data.get("date_start") else date.today()
-            ),
-            date_end=(datetime.strptime(data["date_end"], "%Y-%m-%d").date() if data.get("date_end") else None),
-            wage=Decimal(str(data.get("wage", 0))),
-            state=data.get("state", "draft"),
+            date_start=date_start,
+            date_end=date_end,
+            wage=wage,
+            state="draft",
         )
         db.session.add(contract)
         try:
@@ -283,6 +499,29 @@ class HRService:
         except Exception:
             logger.exception("Failed to flush HR contract creation")
             raise
+        return contract
+
+    CONTRACT_TRANSITIONS = {
+        "draft": ("active", "void"),
+        "active": ("expired", "terminated"),
+    }
+
+    @staticmethod
+    def transition_contract(contract_id, new_state, user):
+        """Contract lifecycle; clients cannot set ``state`` directly."""
+        contract = db.session.get(HRContract, int(contract_id))
+        if not contract:
+            raise ValueError(gettext("العقد غير موجود."))
+        tid = HRService._require_active_tenant(user)
+        if int(contract.tenant_id or 0) != tid:
+            raise ValueError(gettext("العقد لا ينتمي إلى شركتك النشطة."))
+        HRService._branch_check(user, contract.branch_id)
+        allowed = HRService.CONTRACT_TRANSITIONS.get(contract.state, ())
+        if new_state not in allowed:
+            raise ValueError(gettext("انتقال حالة العقد غير مسموح."))
+        contract.state = new_state
+        contract.updated_at = datetime.now(UTC)
+        db.session.flush()
         return contract
 
 
@@ -547,9 +786,63 @@ class PayrollService:
 
 
 class LeaveBalanceService:
+    """Flush-only ledger service; the route owns the transaction boundary.
+
+    Accruals and carry-forwards are written through a durable marker in the
+    existing ``idempotency_keys`` table. A retried POST replay cannot add the
+    same days twice, even across processes, and a rollback removes the marker
+    with the balance change it protects.
+    """
+
     @staticmethod
     def _tid(user):
         return get_active_tenant_id(user)
+
+    @staticmethod
+    def _current_actor_id():
+        """Caller identity for a marker when the route passes none explicitly."""
+        try:
+            from flask_login import current_user
+
+            return current_user.id if getattr(current_user, "is_authenticated", False) else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _marker_key(endpoint, parts):
+        raw = ":".join(str(p) for p in parts)
+        return raw, hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _has_marker(endpoint, key, tenant_id):
+        if tenant_id is None or int(tenant_id or 0) <= 0:
+            return False
+        from models import IdempotencyKey
+
+        return (
+            IdempotencyKey.query.filter_by(
+                tenant_id=int(tenant_id), endpoint=endpoint, key=key, status=IdempotencyKey.STATUS_COMPLETED
+            ).first()
+            is not None
+        )
+
+    @staticmethod
+    def _write_marker(endpoint, key, digest, tenant_id, actor_id=None):
+        if tenant_id is None or int(tenant_id or 0) <= 0:
+            return None
+        from models import IdempotencyKey
+
+        marker = IdempotencyKey(
+            tenant_id=int(tenant_id),
+            endpoint=endpoint,
+            key=key,
+            user_id=int(actor_id) if actor_id else None,
+            request_hash=digest,
+            status=IdempotencyKey.STATUS_COMPLETED,
+        )
+        db.session.add(marker)
+        db.session.flush()
+        return marker
 
     @classmethod
     def get_or_create_balance(cls, user_id, leave_type_id, year, tenant_id=None):
@@ -582,16 +875,38 @@ class LeaveBalanceService:
         return balance
 
     @classmethod
-    def accrue_leave(cls, user_id, leave_type_id, year, days, tenant_id=None):
+    def accrue_leave(cls, user_id, leave_type_id, year, days, tenant_id=None, actor_id=None):
+        amount = Decimal(str(days or 0))
+        if amount < 0:
+            raise ValueError(gettext("عدد أيام الإجازة لا يمكن أن يكون سالباً."))
         balance = cls.get_or_create_balance(user_id, leave_type_id, year, tenant_id)
-        balance.taken_days = (balance.taken_days or Decimal("0")) + Decimal(str(days))
-        balance.recalculate()
+        if amount:
+            actor_id = actor_id or cls._current_actor_id()
+            key, digest = cls._marker_key(
+                "hr:leave-accrual", (tenant_id, user_id, leave_type_id, year, amount, actor_id or 0)
+            )
+            if cls._has_marker("hr:leave-accrual", key, tenant_id):
+                return balance
+            # Accrual is an entitlement credit, never a consumption debit.
+            balance.entitled_days = (balance.entitled_days or Decimal("0")) + amount
+            balance.recalculate()
+            cls._write_marker("hr:leave-accrual", key, digest, tenant_id, actor_id)
         db.session.flush()
         return balance
 
     @classmethod
-    def carry_forward_leave(cls, user_id, leave_type_id, from_year, tenant_id=None):
+    def carry_forward_leave(cls, user_id, leave_type_id, from_year, tenant_id=None, actor_id=None):
         from models import LeaveBalance, LeaveType
+
+        from_year = int(from_year)
+        if from_year >= date.today().year:
+            raise ValueError(gettext("لا يمكن تحويل رصيد سنة حالية أو قادمة."))
+        to_year = from_year + 1
+        endpoint = "hr:leave-carry-forward"
+        actor_id = actor_id or cls._current_actor_id()
+        key, digest = cls._marker_key(endpoint, (tenant_id, user_id, leave_type_id, from_year, to_year))
+        if cls._has_marker(endpoint, key, tenant_id):
+            return cls.get_balance(user_id, leave_type_id, to_year, tenant_id)
 
         old_balance = LeaveBalance.query.filter_by(
             tenant_id=tenant_id,
@@ -607,12 +922,21 @@ class LeaveBalanceService:
             return None
 
         lt = LeaveType.query.filter_by(id=leave_type_id, tenant_id=tenant_id).first()
-        max_cf = Decimal(str(lt.max_carry_forward)) if lt and lt.max_carry_forward else remaining
-        cf_days = min(remaining, max_cf)
+        cap = Decimal("0")
+        for candidate in (getattr(lt, "max_carry_forward", 0), getattr(lt, "carry_forward_days", 0)):
+            if candidate and Decimal(str(candidate)) > cap:
+                cap = Decimal(str(candidate))
+        cf_days = min(remaining, cap) if cap > 0 else remaining
 
-        new_balance = cls.get_or_create_balance(user_id, leave_type_id, from_year + 1, tenant_id)
-        new_balance.carried_forward = cf_days
+        # Additive: another year's carry-forward adds to what is already on
+        # the destination balance, and the source is reduced by exactly the
+        # days moved so the same entitlement cannot be carried twice.
+        new_balance = cls.get_or_create_balance(user_id, leave_type_id, to_year, tenant_id)
+        new_balance.carried_forward = (new_balance.carried_forward or Decimal("0")) + cf_days
         new_balance.recalculate()
+        old_balance.entitled_days = max(Decimal("0"), (old_balance.entitled_days or Decimal("0")) - cf_days)
+        old_balance.recalculate()
+        cls._write_marker(endpoint, key, digest, tenant_id, actor_id)
         db.session.flush()
         return new_balance
 
@@ -645,44 +969,56 @@ class OvertimeService:
 
     @classmethod
     def create_entry(cls, data, user):
-        tid = cls._tid(user)
+        tid = HRService._require_active_tenant(user)
         from models import OvertimeEntry
 
+        hours = Decimal(str(data.get("hours") or 0))
+        multiplier = Decimal(str(data.get("rate_multiplier") or "1"))
+        if hours <= 0:
+            raise ValueError(gettext("عدد ساعات العمل الإضافي يجب أن يكون أكبر من صفر."))
+        if not (Decimal("0") < multiplier <= Decimal("2")):
+            raise ValueError(gettext("معامل الأجر الإضافي يجب أن يكون بين 0 و 2."))
+        target = HRService._target_user_check(user, int(data["user_id"]), branch_id=data.get("branch_id"))
         entry = OvertimeEntry(
             tenant_id=tid,
-            user_id=int(data["user_id"]),
-            branch_id=int(data["branch_id"]) if data.get("branch_id") else None,
+            user_id=target.id,
+            branch_id=int(data["branch_id"]) if data.get("branch_id") else target.branch_id,
             overtime_date=data["overtime_date"],
-            hours=Decimal(str(data["hours"])),
-            rate_multiplier=Decimal(str(data.get("rate_multiplier", "1.0"))),
+            hours=hours,
+            rate_multiplier=multiplier,
             overtime_type=data.get("overtime_type", "standard"),
             notes=data.get("notes"),
-            status="pending",
         )
+        # The client never chooses the starting state, even if it posts one.
+        entry.state = "draft"
         db.session.add(entry)
         db.session.flush()
         return entry
 
     @classmethod
-    def approve_entry(cls, entry, user):
-        if entry.status != "pending":
+    def transition_status(cls, entry, new_state, user, reason=None):
+        """The only way an overtime entry leaves the unapproved state."""
+        state = getattr(entry, "state", None)
+        if state not in ("draft", "pending"):
             raise ValueError(gettext("طلب إضافي ليس في انتظار المراجعة."))
-        entry.status = "approved"
+        if new_state not in ("approved", "rejected"):
+            raise ValueError(gettext("حالة العمل الإضافي غير صالحة."))
+        HRService._actor_scope_check(user, entry.user_id, entry.tenant_id, entry.branch_id)
+        entry.state = new_state
         entry.approved_by = user.id
         entry.approved_at = datetime.now(UTC)
+        if new_state == "rejected":
+            entry.rejected_reason = reason
         db.session.flush()
         return entry
 
     @classmethod
+    def approve_entry(cls, entry, user):
+        return cls.transition_status(entry, "approved", user)
+
+    @classmethod
     def reject_entry(cls, entry, user, reason=""):
-        if entry.status != "pending":
-            raise ValueError(gettext("طلب إضافي ليس في انتظار المراجعة."))
-        entry.status = "rejected"
-        entry.rejected_reason = reason
-        entry.approved_by = user.id
-        entry.approved_at = datetime.now(UTC)
-        db.session.flush()
-        return entry
+        return cls.transition_status(entry, "rejected", user, reason)
 
     @classmethod
     def list_entries(cls, user, filters=None):
@@ -690,6 +1026,10 @@ class OvertimeService:
         from models import OvertimeEntry
 
         query = OvertimeEntry.query.filter_by(tenant_id=tid)
+        if not is_global_owner_user(user):
+            scoped = branch_scope_id_for(user)
+            if scoped is not None:
+                query = query.filter(OvertimeEntry.branch_id == scoped)
         filters = filters or {}
         if filters.get("user_id"):
             query = query.filter_by(user_id=int(filters["user_id"]))

@@ -11,8 +11,8 @@
       <link rel="stylesheet" href="{{ dist_url('css/layout-utilities.css') }}">
   <style nonce="{{ csp_nonce() }}">
     :root {
-      --primary: {{ tenant.brand_color_primary or '#1B7A4E' }};
-      --secondary: {{ tenant.brand_color_secondary or '#CE1126' }};
+      --primary: {{ (tenant.brand_color_primary or '#1B7A4E') | hex_color }};
+      --secondary: {{ (tenant.brand_color_secondary or '#CE1126') | hex_color }};
     }
     body {
       font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;

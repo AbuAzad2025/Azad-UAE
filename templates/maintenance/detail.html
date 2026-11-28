@@ -45,6 +45,17 @@
       <a href="{{ url_for('maintenance.index') }}" class="btn btn-outline-secondary">
         <i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>{{ t('Back') }}
       </a>
+      {% if current_user.has_permission('manage_maintenance') and not order.is_archived %}
+      <form method="POST" action="{{ url_for('maintenance.archive_entity', order_id=order.id) }}"
+            data-confirm="{{ t('سيتم أرشفة أمر الصيانة وإخفاؤه من القائمة. لا يمكن التراجع. هل تريد المتابعة؟') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="kind" value="order">
+        <input type="hidden" name="entity_id" value="{{ order.id }}">
+        <button type="submit" class="btn btn-outline-secondary">
+          <i class="fas fa-archive mr-1" aria-hidden="true"></i>{{ t('Archive Order') }}
+        </button>
+      </form>
+      {% endif %}
     </div>
   </div>
 
@@ -108,6 +119,7 @@
                 <th class="text-end">{{ t('Tax') }}</th>
                 <th class="text-end">{{ t('Total') }}</th>
                 <th class="text-center">{{ t('Stock') }}</th>
+                <th class="text-center">{{ t('Actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -132,16 +144,32 @@
                   <span class="badge bg-secondary">{{ t('Pending') }}</span>
                   {% endif %}
                 </td>
+                <td class="text-center">
+                  {% if line.is_archived %}
+                  <span class="badge bg-secondary">{{ t('Archived') }}</span>
+                  {% elif current_user.has_permission('manage_maintenance') %}
+                  <form method="POST" action="{{ url_for('maintenance.archive_entity', order_id=order.id) }}"
+                        data-confirm="{{ t('سيتم أرشفة السطر ولن يظهر في الفاتورة. هل تريد المتابعة؟') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="kind" value="line">
+                    <input type="hidden" name="entity_id" value="{{ line.id }}">
+                    <button type="submit" class="btn btn-sm btn-outline-secondary"
+                            aria-label="{{ t('Archive part line') }}">
+                      <i class="fas fa-archive" aria-hidden="true"></i>
+                    </button>
+                  </form>
+                  {% endif %}
+                </td>
               </tr>
               {% else %}
-              <tr><td colspan="7" class="text-center py-3 text-muted">{{ t('No spare parts yet') }}</td></tr>
+              <tr><td colspan="8" class="text-center py-3 text-muted">{{ t('No spare parts yet') }}</td></tr>
               {% endfor %}
             </tbody>
           </table>
 
           {% if current_user.has_permission('maintenance_work') and order.status in ['received', 'diagnosis', 'in_progress'] %}
           <form method="POST" action="{{ url_for('maintenance.add_line', order_id=order.id) }}"
-                class="row g-2 align-items-end needs-validation" novalidate>
+                class="row g-2 align-items-end needs-validation" novalidate data-line-row>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="col-md-4">
               <label class="form-label" for="mntPartProduct">{{ t('Part') }}</label>
@@ -155,29 +183,29 @@
             <div class="col-md-2">
               <label class="form-label" for="mntPartQty">{{ t('Qty') }}</label>
               <input type="number" step="0.001" min="0.001" class="form-control mnt-qty-input" id="mntPartQty"
-                     name="quantity" value="1" data-line-qty required>
+                     name="quantity" value="{{ request.form.get('quantity', '1') }}" data-line-qty required>
             </div>
             <div class="col-md-2">
               <label class="form-label" for="mntPartPrice">{{ t('Price') }}</label>
               <input type="number" step="0.001" min="0" class="form-control mnt-price-input" id="mntPartPrice"
-                     name="unit_price" value="0" data-line-price required>
+                     name="unit_price" value="{{ request.form.get('unit_price', '0') }}" data-line-price required>
             </div>
             <div class="col-md-2">
               <label class="form-label" for="mntPartDiscMode">{{ t('Discount Type') }}</label>
               <select class="form-select" id="mntPartDiscMode" name="discount_mode" data-line-disc-mode>
-                <option value="percent">%</option>
-                <option value="value">{{ t('Value') }}</option>
+                <option value="percent" {% if request.form.get('discount_mode', 'percent') == 'percent' %}selected{% endif %}>%</option>
+                <option value="value" {% if request.form.get('discount_mode') == 'value' %}selected{% endif %}>{{ t('Value') }}</option>
               </select>
             </div>
             <div class="col-md-2">
               <label class="form-label" for="mntPartDiscPct">{{ t('Discount') }}</label>
               <input type="number" step="0.01" min="0" max="100" class="form-control" id="mntPartDiscPct"
-                     name="discount_percent" value="0" data-line-disc-pct>
+                     name="discount_percent" value="{{ request.form.get('discount_percent', '0') }}" data-line-disc-pct>
             </div>
             <div class="col-md-2">
               <label class="form-label" for="mntPartDiscVal">{{ t('Discount Value') }}</label>
               <input type="number" step="0.001" min="0" class="form-control" id="mntPartDiscVal"
-                     name="discount_value" value="0" data-line-disc-val>
+                     name="discount_value" value="{{ request.form.get('discount_value', '0') }}" data-line-disc-val>
             </div>
             <div class="col-md-10">
               <label class="form-label" for="mntPartWarehouse">{{ t('Warehouse') }}</label>
@@ -188,6 +216,9 @@
                 </option>
                 {% endfor %}
               </select>
+            </div>
+            <div class="col-md-2">
+              <span class="text-muted small">{{ t('Line Total') }}: <span class="font-weight-bold" data-line-total>0.000</span></span>
             </div>
             <div class="col-md-2">
               <button type="submit" class="btn btn-primary w-100">
@@ -216,6 +247,7 @@
                 <th class="text-end">{{ t('Discount') }}</th>
                 <th class="text-end">{{ t('Tax') }}</th>
                 <th class="text-end">{{ t('Total') }}</th>
+                <th class="text-center">{{ t('Actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -234,23 +266,39 @@
                 </td>
                 <td class="text-end">{{ '%.3f'|format(svc.tax_amount|float) }}</td>
                 <td class="text-end fw-semibold">{{ '%.3f'|format(svc.line_total|float) }}</td>
+                <td class="text-center">
+                  {% if svc.is_archived %}
+                  <span class="badge bg-secondary">{{ t('Archived') }}</span>
+                  {% elif current_user.has_permission('manage_maintenance') %}
+                  <form method="POST" action="{{ url_for('maintenance.archive_entity', order_id=order.id) }}"
+                        data-confirm="{{ t('سيتم أرشفة الخدمة ولن تظهر في الفاتورة. هل تريد المتابعة؟') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="kind" value="service">
+                    <input type="hidden" name="entity_id" value="{{ svc.id }}">
+                    <button type="submit" class="btn btn-sm btn-outline-secondary"
+                            aria-label="{{ t('Archive service line') }}">
+                      <i class="fas fa-archive" aria-hidden="true"></i>
+                    </button>
+                  </form>
+                  {% endif %}
+                </td>
               </tr>
               {% else %}
-              <tr><td colspan="7" class="text-center py-3 text-muted">{{ t('No services yet') }}</td></tr>
+              <tr><td colspan="8" class="text-center py-3 text-muted">{{ t('No services yet') }}</td></tr>
               {% endfor %}
             </tbody>
           </table>
 
           {% if current_user.has_permission('maintenance_work') and order.status in ['received', 'diagnosis', 'in_progress'] and templates %}
           <form method="POST" action="{{ url_for('maintenance.add_service', order_id=order.id) }}"
-                class="row g-2 align-items-end needs-validation" novalidate>
+                class="row g-2 align-items-end needs-validation" novalidate data-line-row>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="col-md-4">
               <label class="form-label" for="mntSvcCode">{{ t('Service Template') }}</label>
               <select class="form-select" id="mntSvcCode" name="service_code" required>
                 <option value="">{{ t('Select') }}</option>
                 {% for template in templates %}
-                <option value="{{ template.service_code }}" data-price="{{ template.fixed_price }}">
+                <option value="{{ template.service_code }}" data-price="{{ template.fixed_price }}" {% if request.form.get('service_code') == template.service_code %}selected{% endif %}>
                   {{ template.name_ar or template.name }} ({{ template.service_code }})
                 </option>
                 {% endfor %}
@@ -259,24 +307,36 @@
             <div class="col-md-2">
               <label class="form-label" for="mntSvcPrice">{{ t('Price') }}</label>
               <input type="number" step="0.001" min="0" class="form-control mnt-price-input" id="mntSvcPrice"
-                     name="unit_price" value="0" data-line-price required>
+                     name="unit_price" value="{{ request.form.get('unit_price', '0') }}" data-line-price required>
             </div>
             <div class="col-md-2">
               <label class="form-label" for="mntSvcMode">{{ t('Discount Type') }}</label>
               <select class="form-select" id="mntSvcMode" name="discount_mode" data-line-disc-mode>
-                <option value="percent">%</option>
-                <option value="value">{{ t('Value') }}</option>
+                <option value="percent" {% if request.form.get('discount_mode', 'percent') == 'percent' %}selected{% endif %}>%</option>
+                <option value="value" {% if request.form.get('discount_mode') == 'value' %}selected{% endif %}>{{ t('Value') }}</option>
               </select>
             </div>
             <div class="col-md-2">
               <label class="form-label" for="mntSvcPct">{{ t('Discount') }}</label>
               <input type="number" step="0.01" min="0" max="100" class="form-control" id="mntSvcPct"
-                     name="discount_percent" value="0" data-line-disc-pct>
+                     name="discount_percent" value="{{ request.form.get('discount_percent', '0') }}" data-line-disc-pct>
             </div>
             <div class="col-md-2">
               <label class="form-label" for="mntSvcVal">{{ t('Discount Value') }}</label>
               <input type="number" step="0.001" min="0" class="form-control" id="mntSvcVal"
-                     name="discount_value" value="0" data-line-disc-val>
+                     name="discount_value" value="{{ request.form.get('discount_value', '0') }}" data-line-disc-val>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label" for="mntSvcEngineer">{{ t('Engineer') }}</label>
+              <select class="form-select" id="mntSvcEngineer" name="engineer_id">
+                <option value="">{{ t('Unassigned') }}</option>
+                {% for user in users %}
+                <option value="{{ user.id }}">{{ user.full_name or user.username }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2">
+              <span class="text-muted small">{{ t('Line Total') }}: <span class="font-weight-bold" data-line-total>0.000</span></span>
             </div>
             <div class="col-md-2">
               <button type="submit" class="btn btn-primary w-100">
@@ -318,7 +378,8 @@
           <table class="table table-sm">
             <thead>
               <tr><th>{{ t('Number') }}</th><th>{{ t('Type') }}</th><th>{{ t('Date') }}</th>
-                  <th class="text-end">{{ t('Amount') }}</th><th class="text-center">{{ t('GL') }}</th></tr>
+                  <th class="text-end">{{ t('Amount') }}</th><th class="text-center">{{ t('GL') }}</th>
+                  <th class="text-center">{{ t('Actions') }}</th></tr>
             </thead>
             <tbody>
               {% if invoice %}
@@ -331,6 +392,7 @@
                   {% if invoice.gl_posted %}<span class="badge bg-success">{{ t('Posted') }}</span>
                   {% else %}<span class="badge bg-secondary">{{ t('Not Posted') }}</span>{% endif %}
                 </td>
+                <td class="text-center">-</td>
               </tr>
               {% endif %}
               {% for receipt in receipts %}
@@ -342,6 +404,22 @@
                 <td class="text-center">
                   {% if receipt.gl_posted %}<span class="badge bg-success">{{ t('Posted') }}</span>
                   {% else %}<span class="badge bg-secondary">{{ t('Not Posted') }}</span>{% endif %}
+                </td>
+                <td class="text-center">
+                  {% if receipt.is_archived %}
+                  <span class="badge bg-secondary">{{ t('Archived') }}</span>
+                  {% elif current_user.has_permission('manage_maintenance') %}
+                  <form method="POST" action="{{ url_for('maintenance.archive_entity', order_id=order.id) }}"
+                        data-confirm="{{ t('سيتم أرشفة السند ولن يظهر في الطباعة. القيد المحاسبي لا يُلغى. هل تريد المتابعة؟') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="kind" value="receipt">
+                    <input type="hidden" name="entity_id" value="{{ receipt.id }}">
+                    <button type="submit" class="btn btn-sm btn-outline-secondary"
+                            aria-label="{{ t('Archive receipt') }}">
+                      <i class="fas fa-archive" aria-hidden="true"></i>
+                    </button>
+                  </form>
+                  {% endif %}
                 </td>
               </tr>
               {% endfor %}
@@ -399,19 +477,19 @@
             <div>
               <label class="form-label" for="mntOrderDiscMode">{{ t('Discount Type') }}</label>
               <select class="form-select" id="mntOrderDiscMode" name="discount_mode">
-                <option value="percent" {% if not order.discount_total_value %}selected{% endif %}>%</option>
-                <option value="value" {% if order.discount_total_value %}selected{% endif %}>{{ t('Value') }}</option>
+                <option value="percent" {% if request.form.get('discount_mode', 'percent' if not order.discount_total_value else 'value') == 'percent' %}selected{% endif %}>%</option>
+                <option value="value" {% if request.form.get('discount_mode', 'percent' if not order.discount_total_value else 'value') == 'value' %}selected{% endif %}>{{ t('Value') }}</option>
               </select>
             </div>
             <div>
               <label class="form-label" for="mntOrderDiscPct">{{ t('Discount') }} (%)</label>
               <input type="number" step="0.01" min="0" max="100" class="form-control" id="mntOrderDiscPct"
-                     name="discount_percent" value="{{ '%.2f'|format(order.discount_total_percent|float) }}">
+                     name="discount_percent" value="{{ request.form.get('discount_percent', '%.2f'|format(order.discount_total_percent|float)) }}">
             </div>
             <div>
               <label class="form-label" for="mntOrderDiscVal">{{ t('Discount Value') }}</label>
               <input type="number" step="0.001" min="0" class="form-control" id="mntOrderDiscVal"
-                     name="discount_value" value="{{ '%.3f'|format(order.discount_total_value|float) }}">
+                     name="discount_value" value="{{ request.form.get('discount_value', '%.3f'|format(order.discount_total_value|float)) }}">
             </div>
             <button type="submit" class="btn btn-outline-primary">
               <i class="fas fa-tag mr-1" aria-hidden="true"></i>{{ t('Apply') }}
@@ -495,7 +573,30 @@
               </button>
             </form>
             {% endif %}
-            {% if current_user.has_permission('manage_maintenance') and order.warranty_checked %}
+            {% if device and current_user.has_permission('manage_maintenance') %}
+            <form method="POST" action="{{ url_for('maintenance.correct_device', order_id=order.id) }}"
+                  class="d-grid gap-2 needs-validation" novalidate>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="device_id" value="{{ device.id }}">
+              <label class="form-label" for="mntCorrectSerial">{{ t('Serial Number') }}</label>
+              <input type="text" class="form-control form-control-sm" id="mntCorrectSerial" name="serial_number"
+                     value="{{ device.serial_number or '' }}" maxlength="100">
+              <label class="form-label" for="mntCorrectImei">IMEI</label>
+              <input type="text" class="form-control form-control-sm" id="mntCorrectImei" name="imei"
+                     value="{{ device.imei or '' }}" maxlength="100">
+              <label class="form-label" for="mntCorrectPlate">{{ t('Plate') }}</label>
+              <input type="text" class="form-control form-control-sm" id="mntCorrectPlate" name="plate"
+                     value="{{ device.plate or '' }}" maxlength="50">
+              <label class="form-label" for="mntCorrectReason">{{ t('Reason') }}</label>
+              <input type="text" class="form-control form-control-sm" id="mntCorrectReason" name="reason"
+                     placeholder="{{ t('Reason') }}" required>
+              <button type="submit" class="btn btn-outline-secondary btn-sm">
+                <i class="fas fa-pen mr-1" aria-hidden="true"></i>{{ t('Correct Device Record') }}
+              </button>
+            </form>
+            {% endif %}
+            {% if (current_user.has_permission('manage_maintenance') or current_user.has_permission('maintenance_work'))
+                  and order.warranty_checked %}
             <form method="POST" action="{{ url_for('maintenance.cancel_warranty', order_id=order.id) }}"
                   class="d-flex gap-1">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -521,13 +622,75 @@
         </div>
       </div>
 
+      <!-- Technician assignment -->
+      {% if current_user.has_permission('maintenance_work') or current_user.has_permission('manage_maintenance') %}
+      {% if order.status not in ['closed', 'cancelled'] %}
+      <div class="card mb-4">
+        <div class="card-header"><h3 class="card-title mb-0">{{ t('Assign Technician') }}</h3></div>
+        <div class="card-body">
+          <form method="POST" action="{{ url_for('maintenance.assign_technicians', order_id=order.id) }}"
+                class="d-grid gap-2 needs-validation" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div>
+              <label class="form-label" for="mntEngineer">{{ t('Engineer') }}</label>
+              <select class="form-select" id="mntEngineer" name="engineer_id">
+                <option value="">{{ t('Unassigned') }}</option>
+                {% for user in users %}
+                <option value="{{ user.id }}" {% if order.engineer_id == user.id %}selected{% endif %}>
+                  {{ user.full_name or user.username }}
+                </option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="mntServiceAdvisor">{{ t('Service Advisor') }}</label>
+              <select class="form-select" id="mntServiceAdvisor" name="service_advisor_id">
+                <option value="">{{ t('Unassigned') }}</option>
+                {% for user in users %}
+                <option value="{{ user.id }}" {% if order.service_advisor_id == user.id %}selected{% endif %}>
+                  {{ user.full_name or user.username }}
+                </option>
+                {% endfor %}
+              </select>
+            </div>
+            <button type="submit" class="btn btn-outline-primary">
+              <i class="fas fa-user-check mr-1" aria-hidden="true"></i>{{ t('Assign') }}
+            </button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+      {% endif %}
+
+      <!-- Customer approval -->
+      {% if order.status == 'waiting_approval' and (current_user.has_permission('manage_maintenance') or current_user.has_permission('maintenance_receive')) %}
+      <div class="card mb-4 border-info">
+        <div class="card-header bg-info text-white"><h3 class="card-title mb-0">{{ t('Customer Approval') }}</h3></div>
+        <div class="card-body">
+          <p class="small text-muted">{{ t('Work can only start after the customer approval is recorded.') }}</p>
+          <form method="POST" action="{{ url_for('maintenance.record_approval', order_id=order.id) }}"
+                class="d-grid gap-2 needs-validation" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div>
+              <label class="form-label" for="mntApprovalNote">{{ t('Note') }}</label>
+              <input type="text" class="form-control" id="mntApprovalNote" name="note"
+                     value="{{ request.form.get('note', '') }}">
+            </div>
+            <button type="submit" class="btn btn-info">
+              <i class="fas fa-signature mr-1" aria-hidden="true"></i>{{ t('Record Approval') }}
+            </button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+
       <!-- Status transition -->
       {% if current_user.has_permission('maintenance_work') and order.status not in ['closed', 'cancelled'] %}
       <div class="card mb-4">
         <div class="card-header"><h3 class="card-title mb-0">{{ t('Change Status') }}</h3></div>
         <div class="card-body">
           <form method="POST" action="{{ url_for('maintenance.change_status', order_id=order.id) }}"
-                class="d-grid gap-2 needs-validation" novalidate>
+                class="d-grid gap-2 needs-validation" novalidate data-maintenance-status-form>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div>
               <label class="form-label" for="mntNewStatus">{{ t('Status') }}</label>
@@ -539,15 +702,41 @@
                 <option value="waiting_parts">{{ t('Waiting Parts') }}</option>
                 <option value="ready">{{ t('Ready') }}</option>
                 <option value="on_hold">{{ t('On Hold') }}</option>
-                <option value="cancelled">{{ t('Cancelled') }}</option>
               </select>
             </div>
             <div>
               <label class="form-label" for="mntStatusNote">{{ t('Note') }}</label>
-              <input type="text" class="form-control" id="mntStatusNote" name="note">
+              <input type="text" class="form-control" id="mntStatusNote" name="note" value="{{ request.form.get('note', '') }}">
+              <small class="form-text text-muted">{{ t('إلغاء الطلب يتم من إجراء منفصل بصلاحية الإدارة.') }}</small>
+              <small class="form-text text-warning" data-approval-hint hidden>
+                {{ t('Work can only start after the customer approval is recorded.') }}
+              </small>
             </div>
             <button type="submit" class="btn btn-primary">
               <i class="fas fa-check mr-1" aria-hidden="true"></i>{{ t('Save') }}
+            </button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Cancel (posts a deposit refund — management only) -->
+      {% if current_user.has_permission('manage_maintenance') and order.status not in ['closed', 'cancelled'] %}
+      <div class="card mb-4 border-danger">
+        <div class="card-header"><h3 class="card-title mb-0">{{ t('Cancel Order') }}</h3></div>
+        <div class="card-body">
+          <p class="small text-muted">{{ t('Cancelling refunds any deposit and reverses its ledger entry.') }}</p>
+          <form method="POST" action="{{ url_for('maintenance.cancel_order', order_id=order.id) }}"
+                class="d-grid gap-2 needs-validation" novalidate
+                data-confirm="{{ t('سيتم إلغاء الأمر واسترداد العربون وإلغاء القيد المحاسبي. لا يمكن التراجع. هل تريد المتابعة؟') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div>
+              <label class="form-label" for="mntCancelOrderNote">{{ t('Reason') }}</label>
+              <input type="text" class="form-control" id="mntCancelOrderNote" name="note"
+                     value="{{ request.form.get('note', '') }}">
+            </div>
+            <button type="submit" class="btn btn-outline-danger">
+              <i class="fas fa-ban mr-1" aria-hidden="true"></i>{{ t('Cancel Order') }}
             </button>
           </form>
         </div>
@@ -565,7 +754,7 @@
             <div>
               <label class="form-label" for="mntDepositAmount">{{ t('Amount') }}</label>
               <input type="number" step="0.001" min="0" class="form-control" id="mntDepositAmount"
-                     name="amount" value="0" required>
+                     name="amount" value="{{ request.form.get('amount', '0') }}" required>
             </div>
             <div>
               <label class="form-label" for="mntDepositMode">{{ t('Payment Method') }}</label>
@@ -578,7 +767,7 @@
             </div>
             <div>
               <label class="form-label" for="mntDepositRef">{{ t('Reference Number') }}</label>
-              <input type="text" class="form-control" id="mntDepositRef" name="payment_reference">
+              <input type="text" class="form-control" id="mntDepositRef" name="payment_reference" value="{{ request.form.get('payment_reference', '') }}">
             </div>
             <button type="submit" class="btn btn-primary">
               <i class="fas fa-coins mr-1" aria-hidden="true"></i>{{ t('Collect') }}
@@ -595,31 +784,39 @@
           <h3 class="card-title mb-0">{{ t('Close and Collect') }}</h3>
         </div>
         <div class="card-body">
+          <div class="alert alert-light border small">
+            <strong>{{ t('قبل الإغلاق') }}:</strong>
+            <ul class="list-unstyled mb-0 mt-1">
+              <li>{% if order.warranty_checked %}<i class="fas fa-check text-success mr-1" aria-hidden="true"></i>{% else %}<i class="fas fa-exclamation-triangle text-warning mr-1" aria-hidden="true"></i>{% endif %}{{ t('فحص حالة الضمان') }}</li>
+              <li>{% if device %}<i class="fas fa-check text-success mr-1" aria-hidden="true"></i>{% else %}<i class="fas fa-exclamation-triangle text-warning mr-1" aria-hidden="true"></i>{% endif %}{{ t('تسجيل الجهاز في سجل الضمان') }}</li>
+              <li>{% if lines and lines|rejectattr('movement_id', 'none')|list|length == lines|length %}<i class="fas fa-check text-success mr-1" aria-hidden="true"></i>{% else %}<i class="fas fa-exclamation-triangle text-warning mr-1" aria-hidden="true"></i>{% endif %}{{ t('صرف كل قطع الغيار من المخزون') }}</li>
+              <li>{{ t('الرصيد المستحق') }}: {{ '%.3f'|format(order.balance_due|float) }} {{ order.currency }}</li>
+            </ul>
+          </div>
           <form method="POST" action="{{ url_for('maintenance.close', order_id=order.id) }}"
-                class="d-grid gap-2 needs-validation" novalidate>
+                class="d-grid gap-2 needs-validation" novalidate
+                data-confirm="{{ t('سيتم إغلاق الطلب وإنشاء الفاتورة وتسجيل القبض وإدخال القيود المحاسبية. لا يمكن التراجع. هل تريد المتابعة؟') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div>
               <label class="form-label" for="mntCloseAmount">{{ t('Amount Received') }}</label>
               <input type="number" step="0.001" min="0" class="form-control" id="mntCloseAmount"
-                     name="amount_received" value="{{ '%.3f'|format(order.total_amount|float) }}" required>
+                     name="amount_received" value="{{ request.form.get('amount_received', '%.3f'|format(order.total_amount|float)) }}" required>
             </div>
             <div>
               <label class="form-label" for="mntCloseMode">{{ t('Payment Method') }}</label>
               <select class="form-select" id="mntCloseMode" name="payment_mode">
-                <option value="cash">{{ t('Cash') }}</option>
-                <option value="card">{{ t('Card') }}</option>
-                <option value="bank_transfer">{{ t('Bank Transfer') }}</option>
-                <option value="e_wallet">{{ t('E-Wallet') }}</option>
-                <option value="account">{{ t('On Account') }}</option>
+                {% for value, label in [('cash', t('Cash')), ('card', t('Card')), ('bank_transfer', t('Bank Transfer')), ('e_wallet', t('E-Wallet')), ('account', t('On Account'))] %}
+                <option value="{{ value }}" {% if request.form.get('payment_mode', 'cash') == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
               </select>
             </div>
             <div>
               <label class="form-label" for="mntCloseRef">{{ t('Reference Number') }}</label>
-              <input type="text" class="form-control" id="mntCloseRef" name="payment_reference">
+              <input type="text" class="form-control" id="mntCloseRef" name="payment_reference" value="{{ request.form.get('payment_reference', '') }}">
             </div>
             <div>
               <label class="form-label" for="mntCloseNotes">{{ t('Notes') }}</label>
-              <input type="text" class="form-control" id="mntCloseNotes" name="notes">
+              <input type="text" class="form-control" id="mntCloseNotes" name="notes" value="{{ request.form.get('notes', '') }}">
             </div>
             <button type="submit" class="btn btn-success">
               <i class="fas fa-lock mr-1" aria-hidden="true"></i>{{ t('Close Order and Collect') }}
@@ -642,12 +839,13 @@
             {{ t('The return left a credit balance: the customer is owed money.') }}
           </p>
           <form method="POST" action="{{ url_for('maintenance.refund_credit', order_id=order.id) }}"
-                class="d-grid gap-2 needs-validation" novalidate>
+                class="d-grid gap-2 needs-validation" novalidate
+                data-confirm="{{ t('سيتم صرف مبلغ للعميل وإدخال قيد استرداد. لا يمكن التراجع. هل تريد المتابعة؟') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div>
               <label class="form-label" for="mntRefundAmount">{{ t('Amount') }}</label>
               <input type="number" step="0.001" min="0" class="form-control" id="mntRefundAmount"
-                     name="amount" value="0" required>
+                     name="amount" value="{{ request.form.get('amount', '0') }}" required>
             </div>
             <div>
               <label class="form-label" for="mntRefundMode">{{ t('Payment Method') }}</label>
@@ -658,11 +856,11 @@
             </div>
             <div>
               <label class="form-label" for="mntRefundRef">{{ t('Reference Number') }}</label>
-              <input type="text" class="form-control" id="mntRefundRef" name="payment_reference">
+              <input type="text" class="form-control" id="mntRefundRef" name="payment_reference" value="{{ request.form.get('payment_reference', '') }}">
             </div>
             <div>
               <label class="form-label" for="mntRefundNotes">{{ t('Notes') }}</label>
-              <input type="text" class="form-control" id="mntRefundNotes" name="notes">
+              <input type="text" class="form-control" id="mntRefundNotes" name="notes" value="{{ request.form.get('notes', '') }}">
             </div>
             <button type="submit" class="btn btn-danger">
               <i class="fas fa-undo mr-1" aria-hidden="true"></i>{{ t('Refund') }}
@@ -681,11 +879,12 @@
         </div>
         <div class="card-body">
           <form method="POST" action="{{ url_for('maintenance.create_return', order_id=order.id) }}"
-                class="d-grid gap-2 needs-validation" novalidate>
+                class="d-grid gap-2 needs-validation" novalidate
+                data-confirm="{{ t('سيتم إنشاء مرتجع وإعادة القطع للمخزون وعكس القيود المحاسبية. هل تريد المتابعة؟') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div>
               <label class="form-label" for="mntReturnReason">{{ t('Reason') }}</label>
-              <input type="text" class="form-control" id="mntReturnReason" name="reason" required>
+              <input type="text" class="form-control" id="mntReturnReason" name="reason" value="{{ request.form.get('reason', '') }}" required>
             </div>
             {% for line in lines %}
             <div class="d-flex justify-content-between align-items-center gap-2">
@@ -695,7 +894,7 @@
               <input type="number" step="0.001" min="0" max="{{ line.net_quantity }}"
                      class="form-control form-control-sm mnt-return-qty"
                      id="mntReturn{{ line.id }}" name="return_qty_{{ line.id }}"
-                     value="0" aria-label="{{ t('Return quantity') }}">
+                     value="{{ request.form.get('return_qty_' ~ line.id, '0') }}" aria-label="{{ t('Return quantity') }}">
             </div>
             {% endfor %}
             <button type="submit" class="btn btn-warning">

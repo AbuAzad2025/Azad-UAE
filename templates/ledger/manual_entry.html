@@ -24,8 +24,8 @@
   <div class="card-header bg-success text-white">
     <h5 class="mb-0">
       <i class="fas fa-magic mr-2" aria-hidden="true"></i>{{ t('Quick Templates') }}
-      <button type="button" class="btn btn-light float-left ic-2" data-action="toggle-card" data-card="quickTemplates" title="Toggle">
-        <i class="fas fa-minus" aria-hidden="true"></i>
+      <button type="button" class="btn btn-light float-left ic-2" data-action="toggle-card" data-card="quickTemplates" title="{{ t('Toggle') }}" aria-label="{{ t('Toggle') }}">
+        <i class="fas fa-minus" id="quickTemplatesIcon" aria-hidden="true"></i>
       </button>
     </h5>
   </div>
@@ -62,11 +62,11 @@
     </h3>
   </div>
   <div class="card-body">
-    <form class="needs-validation manual-entry-form" method="post" action="{{ url_for('ledger.manual_entry') }}" id="journalEntryForm">
+    <form class="needs-validation manual-entry-form" method="post" action="{{ url_for('ledger.manual_entry') }}" id="journalEntryForm" data-journal-tolerance="{{ journal_tolerance }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="{{ t('CSRF Token') }}">
-      <input type="hidden" name="line_count" id="lineCountHidden" value="2" aria-label="line count">
-      
-      
+
+
+
       <div class="row">
         <div class="col-md-6">
           <div class="form-group">
@@ -77,8 +77,8 @@
         </div>
         <div class="col-md-3">
           <div class="form-group">
-            <label>{{ t('Date') }} <span class="text-danger">*</span></label>
-            <input type="date" name="entry_date" class="form-control" required aria-label="entry date">
+            <label for="entry_date">{{ t('Date') }} <span class="text-danger">*</span></label>
+            <input type="date" name="entry_date" id="entry_date" class="form-control" required aria-label="{{ t('Date') }}">
           </div>
         </div>
         <div class="col-md-3">
@@ -138,16 +138,16 @@
                 <tr>
                   <th colspan="3" class="text-left">{{ t('Total_3') }}:</th>
                   <th class="text-center text-success">
-                    <span id="totalDebit">0.00</span>
+                    <span id="totalDebit">0.000</span>
                   </th>
                   <th class="text-center text-danger">
-                    <span id="totalCredit">0.00</span>
+                    <span id="totalCredit">0.000</span>
                   </th>
                 </tr>
                 <tr id="balanceRow">
                   <th colspan="3" class="text-left">{{ t('Difference') }}:</th>
-                  <th colspan="2" class="text-center" id="balanceCell">
-                    <span id="difference" class="badge badge-secondary">0.00</span>
+                  <th colspan="2" class="text-center" id="balanceCell" role="status" aria-live="polite">
+                    <span id="difference" class="badge badge-secondary">0.000</span>
                   </th>
                 </tr>
               </tfoot>
@@ -169,7 +169,7 @@
             <i class="fas fa-redo mr-2" aria-hidden="true"></i>{{ t('Reset_Form') }}
           </button>
           <div class="float-left">
-            <div id="balanceStatus" class="alert alert-warning d-inline-block mb-0 py-2">
+            <div id="balanceStatus" class="alert alert-warning d-inline-block mb-0 py-2" role="status" aria-live="polite">
               <i class="fas fa-exclamation-triangle mr-2" aria-hidden="true"></i>
 {{ t('Entry_Unbalanced') }}
             </div>
@@ -225,6 +225,12 @@ function accEsc(v) {
 
 let lineCounter = 0;
 
+// The server refuses a difference greater than this (services/gl_posting.py,
+// services/advanced_journal_manager.py). Keep Save and the displayed totals on
+// exactly the same tolerance so a balanced-looking entry never gets rejected.
+const JOURNAL_TOLERANCE =
+  parseFloat(document.getElementById('journalEntryForm').dataset.journalTolerance || '0.001') || 0.001;
+
 // Add new line
 function addLine() {
   const tbody = document.getElementById('linesTableBody');
@@ -244,11 +250,11 @@ function addLine() {
     </td>
     <td>
       <input type="number" name="line_${lineCounter}_debit" class="form-control text-center debit-input" 
-             step="0.01" min="0" value="0" aria-label="line ${lineCounter} debit">
+             step="0.001" min="0" value="0" aria-label="line ${lineCounter} debit">
     </td>
   <td>
     <input type="number" name="line_${lineCounter}_credit" class="form-control text-center credit-input" 
-            step="0.01" min="0" value="0" aria-label="line ${lineCounter} credit">
+            step="0.001" min="0" value="0" aria-label="line ${lineCounter} credit">
   </td>
   <td>
     <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete-line" title="{{ t('Delete_Line') }}">
@@ -258,7 +264,6 @@ function addLine() {
   `;
   tbody.appendChild(row);
   lineCounter++;
-  document.getElementById('lineCountHidden').value = lineCounter;
 }
 
 // On debit change, zero the credit
@@ -299,8 +304,8 @@ function calculateJournalTotals() {
     totalCredit += parseFloat(input.value) || 0;
   });
   
-  document.getElementById('totalDebit').textContent = totalDebit.toFixed(2);
-  document.getElementById('totalCredit').textContent = totalCredit.toFixed(2);
+  document.getElementById('totalDebit').textContent = totalDebit.toFixed(3);
+  document.getElementById('totalCredit').textContent = totalCredit.toFixed(3);
   
   const difference = Math.abs(totalDebit - totalCredit);
   const differenceSpan = document.getElementById('difference');
@@ -309,9 +314,9 @@ function calculateJournalTotals() {
   
   if (!differenceSpan || !submitBtn) return; // Safety check
   
-  differenceSpan.textContent = difference.toFixed(2);
+  differenceSpan.textContent = difference.toFixed(3);
   
-  if (difference < 0.01 && totalDebit > 0 && totalCredit > 0) {
+  if (difference <= JOURNAL_TOLERANCE && totalDebit > 0 && totalCredit > 0) {
     // Balanced ✅
     differenceSpan.className = 'badge badge-success';
     differenceSpan.innerHTML = '<i class="fas fa-check mr-1" aria-hidden="true"></i> {{ t('Entry_Balanced') }}';
@@ -350,6 +355,22 @@ function resetForm() {
 
 // Quick templates
 function loadTemplate(templateType) {
+  // Never silently discard lines the accountant has already typed.
+  const currentRows = Array.from(document.querySelectorAll('#linesTableBody tr'));
+  const hasTypedData = currentRows.some((row) => {
+    const account = row.querySelector('.account-select');
+    const debit = row.querySelector('.debit-input');
+    const credit = row.querySelector('.credit-input');
+    const description = row.querySelector('input[type="text"]');
+    return (
+      (account && account.value) ||
+      (debit && parseFloat(debit.value) > 0) ||
+      (credit && parseFloat(credit.value) > 0) ||
+      (description && description.value.trim())
+    );
+  });
+  if (hasTypedData && !confirm({{ _('سيتم استبدال السطور المدخلة. هل تريد المتابعة؟')|tojson }})) return;
+
   // Clear current rows
   document.getElementById('linesTableBody').innerHTML = '';
   lineCounter = 0;
@@ -398,20 +419,20 @@ function addLineWithData(accountCode, accountName, debit, credit) {
     <td>
       <select name="line_${lineCounter}_account" class="form-control account-select" required aria-label="line ${lineCounter} account">
         <option value="">{{ t('None') }}</option>
-        ${accounts.map(acc => `<option value="${acc.code}" ${acc.code === accountCode ? 'selected' : ''}>${acc.full_name}</option>`).join('')}
+        ${accounts.map(acc => `<option value="${accEsc(acc.code)}" ${acc.code === accountCode ? 'selected' : ''}>${accEsc(acc.full_name)}</option>`).join('')}
       </select>
     </td>
     <td>
       <input type="text" name="line_${lineCounter}_description" class="form-control" aria-label="{{ t('Description') }}" 
-             value="${accountName}" placeholder="{{ t('Description_3') }} ({{ t('Optional') }})" maxlength="500">
+             value="${accEsc(accountName)}" placeholder="{{ t('Description_3') }} ({{ t('Optional') }})" maxlength="500">
     </td>
     <td>
       <input type="number" name="line_${lineCounter}_debit" class="form-control text-center debit-input" 
-             step="0.01" min="0" value="${debit}" aria-label="line ${lineCounter} debit">
+             step="0.001" min="0" value="${debit}" aria-label="line ${lineCounter} debit">
     </td>
     <td>
       <input type="number" name="line_${lineCounter}_credit" class="form-control text-center credit-input" 
-             step="0.01" min="0" value="${credit}" aria-label="line ${lineCounter} credit">
+             step="0.001" min="0" value="${credit}" aria-label="line ${lineCounter} credit">
     </td>
   `;
   tbody.appendChild(row);
@@ -423,7 +444,6 @@ function addLineWithData(accountCode, accountName, debit, credit) {
   if (creditInput) creditInput.value = credit;
   
   lineCounter++;
-  document.getElementById('lineCountHidden').value = lineCounter;
 }
 
 // Toggle card visibility
@@ -470,8 +490,8 @@ function deleteLine(button) {
 
 // On page load
 document.addEventListener('DOMContentLoaded', () => {
-  // Set current date
-  document.querySelector('input[name="entry_date"]').value = new Date().toISOString().split('T')[0];
+  // Use the tenant's server-side today, not the UTC date from the browser.
+  document.querySelector('input[name="entry_date"]').value = {{ today.isoformat()|tojson }};
   
   // Add two default lines
   addLine();

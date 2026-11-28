@@ -219,12 +219,52 @@ def admin_catalog():
     store = StoreService.get_tenant_store(tenant_id, create=True)
     online_wh = StoreService.get_online_warehouse(tenant_id, create=False)
     include_zero = request.args.get("all") == "1"
+    search = (request.args.get("search") or "").strip()
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    per_page = 20
     products, stock_map = StoreService.get_catalog_products(tenant_id, include_zero=include_zero)
 
-    rows = []
+    all_rows = []
     for product in products:
         qty = stock_map.get(product.id, Decimal("0"))
-        rows.append({"product": product, "quantity": qty})
+        if search and search.lower() not in (
+            f"{product.name or ''} {product.name_ar or ''} {product.sku or ''}".lower()
+        ):
+            continue
+        all_rows.append({"product": product, "quantity": qty})
+
+    total = len(all_rows)
+    start = (page - 1) * per_page
+    rows = all_rows[start : start + per_page]
+
+    class _Pagination:
+        def __init__(self, items, page, per_page, total):
+            self.items = items
+            self.page = page
+            self.per_page = per_page
+            self.total = total
+            self.pages = (total + per_page - 1) // per_page if per_page else 0
+            self.has_prev = page > 1
+            self.has_next = page < self.pages
+            self.prev_num = page - 1 if self.has_prev else None
+            self.next_num = page + 1 if self.has_next else None
+
+        def iter_pages(self, left_edge=2, left_current=2, right_current=3, right_edge=2):
+            last = 0
+            for num in range(1, self.pages + 1):
+                if (
+                    num <= left_edge
+                    or (self.page - left_current - 1 < num < self.page + right_current)
+                    or num > self.pages - right_edge
+                ):
+                    if last + 1 != num:
+                        yield None
+                    yield num
+                    last = num
+
+    pagination = _Pagination(rows, page, per_page, total)
+    tenant = db.session.get(Tenant, tenant_id)
+    currency = StorePricingService.resolve_display_currency(store, tenant)
 
     return render_template(
         "store/admin_catalog.html",
@@ -232,6 +272,9 @@ def admin_catalog():
         online_warehouse=online_wh,
         rows=rows,
         include_zero=include_zero,
+        search=search,
+        pagination=pagination,
+        currency=currency,
     )
 
 
@@ -257,64 +300,91 @@ def admin_prices():
     for p in prices:
         price_map.setdefault(p.product_id, {})[p.currency_code] = p
 
-    currencies = ["USD", "AED", "ILS", "SAR", "AED"]
+    currencies = ["USD", "AED", "ILS", "SAR"]
 
     if request.method == "POST":
         try:
             with atomic_transaction("store_price_save"):
                 product_id = int(request.form.get("product_id", 0))
-                currency_code = (request.form.get("currency_code") or "").strip().upper()
-                price_raw = (request.form.get("price") or "").strip()
-                is_default = request.form.get("is_default") == "on"
-                is_active = request.form.get("is_active") == "on"
-
-                if not product_id or not currency_code or not price_raw:
+                if not product_id:
                     raise ValueError(gettext("المنتج والعملة والسعر مطلوبان."))
 
                 product = Product.query.filter_by(id=product_id, tenant_id=tenant_id).first()
                 if not product:
                     raise ValueError(gettext("المنتج غير موجود."))
 
-                try:
-                    price_val = Decimal(price_raw)
-                except (InvalidOperation, ValueError):
-                    raise ValueError(gettext("السعر يجب أن يكون رقماً.")) from None
-                if not price_val.is_finite():
-                    raise ValueError(gettext("السعر يجب أن يكون رقماً."))
-                if price_val < 0:
-                    raise ValueError(gettext("السعر لا يمكن أن يكون سالباً."))
-
-                # If setting default, unset other defaults for this product+currency
-                if is_default:
-                    StoreProductPrice.query.filter_by(
-                        tenant_id=tenant_id,
-                        product_id=product_id,
-                        currency_code=currency_code,
-                        is_default=True,
-                    ).update({"is_default": False})
-
-                existing = StoreProductPrice.query.filter_by(
-                    tenant_id=tenant_id,
-                    product_id=product_id,
-                    currency_code=currency_code,
-                ).first()
-
-                if existing:
-                    existing.price = price_val
-                    existing.is_active = is_active
-                    existing.is_default = is_default
-                    existing.source = "manual"
-                else:
-                    new_price = StoreProductPrice(
-                        tenant_id=tenant_id,
-                        product_id=product_id,
-                        currency_code=currency_code,
-                        price=price_val,
-                        is_active=is_active,
-                        is_default=is_default,
-                        source="manual",
+                # The modal posts one row per currency: price_<CCY>,
+                # default_<CCY>, active_<CCY>. Accept the legacy single-
+                # currency names as well so older bookmarks keep working.
+                entries = []
+                for currency_code in currencies:
+                    price_raw = (request.form.get(f"price_{currency_code}") or "").strip()
+                    if price_raw:
+                        entries.append(
+                            (
+                                currency_code,
+                                price_raw,
+                                request.form.get(f"default_{currency_code}") == "on",
+                                request.form.get(f"active_{currency_code}") == "on",
+                            )
+                        )
+                legacy_price = (request.form.get("price") or "").strip()
+                legacy_currency = (request.form.get("currency_code") or "").strip().upper()
+                if legacy_price or legacy_currency:
+                    entries.append(
+                        (
+                            legacy_currency,
+                            legacy_price,
+                            request.form.get("is_default") == "on",
+                            request.form.get("is_active") == "on",
+                        )
                     )
-                    db.session.add(new_price)
+
+                for currency_code, price_raw, is_default, is_active in entries:
+                    if not currency_code or not price_raw:
+                        raise ValueError(gettext("المنتج والعملة والسعر مطلوبان."))
+                    try:
+                        price_val = Decimal(str(price_raw))
+                    except (InvalidOperation, ValueError):
+                        raise ValueError(gettext("السعر يجب أن يكون رقماً.")) from None
+                    if not price_val.is_finite():
+                        raise ValueError(gettext("السعر يجب أن يكون رقماً."))
+                    if price_val < 0:
+                        raise ValueError(gettext("السعر لا يمكن أن يكون سالباً."))
+
+                    # If setting default, unset other defaults for this product+currency
+                    if is_default:
+                        StoreProductPrice.query.filter_by(
+                            tenant_id=tenant_id,
+                            product_id=product_id,
+                            currency_code=currency_code,
+                            is_default=True,
+                        ).update({"is_default": False})
+
+                    existing = StoreProductPrice.query.filter_by(
+                        tenant_id=tenant_id,
+                        product_id=product_id,
+                        currency_code=currency_code,
+                    ).first()
+
+                    if existing:
+                        existing.price = price_val
+                        existing.is_active = is_active
+                        existing.is_default = is_default
+                        existing.source = "manual"
+                    else:
+                        new_price = StoreProductPrice(
+                            tenant_id=tenant_id,
+                            product_id=product_id,
+                            currency_code=currency_code,
+                            price=price_val,
+                            is_active=is_active,
+                            is_default=is_default,
+                            source="manual",
+                        )
+                        db.session.add(new_price)
+                if not entries:
+                    raise ValueError(gettext("السعر مطلوب."))
                 db.session.flush()
                 LoggingCore.log_audit("update", "store_product_prices", product_id)
             flash(gettext("تم حفظ السعر بنجاح."), "success")
@@ -559,18 +629,26 @@ def admin_coupons():
         try:
             with atomic_transaction("coupon_operation"):
                 if action == "create":
-                    StoreCouponService.create_coupon(
-                        tenant_id,
-                        {
-                            "code": request.form.get("code"),
-                            "description": request.form.get("description"),
-                            "discount_percent": request.form.get("discount_percent"),
-                            "discount_amount": request.form.get("discount_amount"),
-                            "min_order_amount": request.form.get("min_order_amount"),
-                            "max_uses": request.form.get("max_uses"),
-                            "is_active": request.form.get("is_active") == "on",
-                        },
-                    )
+                    coupon_data = {
+                        "code": request.form.get("code"),
+                        "description": request.form.get("description"),
+                        "discount_percent": request.form.get("discount_percent"),
+                        "discount_amount": request.form.get("discount_amount"),
+                        "min_order_amount": request.form.get("min_order_amount"),
+                        "max_uses": request.form.get("max_uses"),
+                        "valid_from": request.form.get("valid_from"),
+                        "valid_until": request.form.get("valid_until"),
+                        "is_active": request.form.get("is_active") == "on",
+                    }
+                    # Blank form inputs are absent values, not zero/empty
+                    # discounts — the service would otherwise see both
+                    # discount fields as "provided" and refuse every create.
+                    coupon_data = {
+                        key: value
+                        for key, value in coupon_data.items()
+                        if value is not None and (not isinstance(value, str) or value.strip())
+                    }
+                    StoreCouponService.create_coupon(tenant_id, coupon_data)
                     flash(gettext("تم إنشاء الكوبون."), "success")
                 elif action == "toggle":
                     try:
@@ -722,10 +800,9 @@ def approve_provisional_order(provisional_id: int):
     tenant_id = _tenant_id()
     provisional = StoreProvisionalOrder.query.filter_by(id=int(provisional_id), tenant_id=tenant_id).first_or_404()
 
-    if provisional.status != StoreProvisionalOrder.STATUS_PENDING:
-        flash(gettext("هذا الطلب غير قابل للموافقة (الحالة الحالية: {}).").format(provisional.status), "warning")
-        return redirect(url_for("store.admin_orders"))
-
+    # The pending->converted claim is taken inside convert_provisional_to_sale
+    # under the caller's transaction. Checking status here would be a TOCTOU
+    # race: two admins could both pass this guard and convert twice.
     sale = None
     try:
         with atomic_transaction("approve_provisional_order"):
@@ -888,10 +965,14 @@ def public_product_detail(product_id):
     store_price = StorePricingService.resolve_store_price(product, tenant, ctx["store_currency"])
     related = StoreService.get_related_products(tenant_id, product_id, product.category_id or 0)
     reviews = StoreService.approved_reviews(tenant_id, product_id)
+    # The catalog reads the online warehouse; use the same store-scoped stock
+    # here instead of the raw product.current_stock so the two pages agree.
+    available_stock = StoreService.online_stock_map(tenant_id, [product_id]).get(product_id, Decimal("0"))
 
     return render_template(
         "store/public_product_detail.html",
         product=product,
+        available_stock=available_stock,
         store_price=store_price,
         # store_currency is already in ctx; passing it explicitly as well used
         # to raise a duplicate-keyword TypeError on every product page.
@@ -947,6 +1028,77 @@ def public_cart_add():
     StoreService.save_cart(flask_session, tenant_id, cart)
 
     return jsonify({"success": True, "cart_count": len(cart)})
+
+
+@store_bp.route("/cart/set", methods=["POST"])
+@limiter.limit("30 per minute")
+def public_cart_set():
+    """Set (not add to) the quantity of a cart line.
+
+    The cart page's quantity input used to post to ``/cart/add``, which adds to
+    the existing quantity — typing ``5`` over ``2`` produced ``7``. This
+    endpoint replaces the line's quantity, clamped to the tenant's online
+    stock, and never touches stock or cost accounting.
+    """
+    store = _resolve_public_store()
+    tenant_id = store.tenant_id
+
+    data = request.get_json(silent=True) or {}
+    product_id = _parse_int(data.get("product_id"))
+    quantity = _parse_int(data.get("quantity"), 0)
+    if not product_id or quantity is None or quantity < 0 or quantity > 999:
+        return jsonify({"success": False, "error": "invalid product or quantity"}), 400
+
+    product = Product.query.filter_by(id=product_id, tenant_id=tenant_id, is_active=True).first()
+    if product is None:
+        return jsonify({"success": False, "error": "product not found"}), 404
+
+    cart = StoreService.get_cart(flask_session, tenant_id)
+    key = str(product_id)
+    if quantity <= 0:
+        cart.pop(key, None)
+        StoreService.save_cart(flask_session, tenant_id, cart)
+        return jsonify({"success": True, "cart_count": len(cart), "quantity": 0})
+
+    stock_map = StoreService.online_stock_map(tenant_id, [product_id])
+    max_qty = Decimal(str(stock_map.get(product_id, Decimal("0"))))
+    if max_qty <= 0:
+        cart.pop(key, None)
+        StoreService.save_cart(flask_session, tenant_id, cart)
+        return jsonify({"success": False, "error": "out_of_stock", "cart_count": len(cart)}), 400
+
+    final_qty = min(Decimal(quantity), max_qty)
+    cart[key] = float(final_qty) if final_qty != final_qty.to_integral_value() else int(final_qty)
+    StoreService.save_cart(flask_session, tenant_id, cart)
+
+    return jsonify({"success": True, "cart_count": len(cart), "quantity": float(final_qty)})
+
+
+@store_bp.route("/cart/preview-total", methods=["POST"])
+@limiter.limit("30 per minute")
+def public_cart_preview_total():
+    """Display-only currency conversion for the public cart total.
+
+    This never posts anything; the authoritative total is recomputed by the
+    checkout route with the submitted currency.
+    """
+    store = _resolve_public_store()
+    tenant_id = store.tenant_id
+
+    data = request.get_json(silent=True) or {}
+    currency_code = (data.get("currency_code") or "").strip().upper()
+    if currency_code not in {"USD", "AED", "ILS", "SAR"}:
+        return jsonify({"success": False, "error": "invalid currency"}), 400
+
+    cart = StoreService.get_cart(flask_session, tenant_id)
+    totals = StoreService.cart_totals(tenant_id=tenant_id, cart=cart, currency_code=currency_code)
+    return jsonify(
+        {
+            "success": True,
+            "subtotal": float(totals.store_subtotal),
+            "currency": currency_code,
+        }
+    )
 
 
 @store_bp.route("/cart/remove", methods=["POST"])

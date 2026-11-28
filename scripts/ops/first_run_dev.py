@@ -15,6 +15,7 @@ Works for both PostgreSQL (postgres:123@localhost) and SQLite.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -53,17 +54,24 @@ def _ensure_db(db_url: str) -> None:
     dbname = make_url(db_url).database or ""
     if not dbname or unquote(dbname).casefold() in {"erp-full", "erp-lite", "erp_azad_full"}:
         raise RuntimeError(f"Refusing to reset protected database: {dbname or '(empty)'}")
+    # The name comes from an operator-supplied URL. Bind it as a value in the
+    # query and validate + quote it for the DDL statements so a crafted URL
+    # cannot inject SQL into the reset script.
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", dbname):
+        raise RuntimeError(f"Refusing to reset database with unsafe name: {dbname!r}")
+    quoted_dbname = '"' + dbname.replace('"', '""') + '"'
     eng = create_engine(
         admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool, connect_args={"connect_timeout": 3}
     )
     with eng.connect() as conn:
         conn.execute(
             text(
-                f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='{dbname}' AND pid<>pg_backend_pid()"
-            )
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=:dbname AND pid<>pg_backend_pid()"
+            ),
+            {"dbname": dbname},
         )
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{dbname}"'))
-        conn.execute(text(f"CREATE DATABASE \"{dbname}\" WITH ENCODING 'UTF8' TEMPLATE template0"))
+        conn.execute(text(f"DROP DATABASE IF EXISTS {quoted_dbname}"))
+        conn.execute(text(f"CREATE DATABASE {quoted_dbname} WITH ENCODING 'UTF8' TEMPLATE template0"))
         print(f"created database {dbname}")
     eng.dispose()
 
@@ -155,21 +163,30 @@ def main() -> None:
     _ensure_db(env["DATABASE_URL"])
     _ensure_db(env["TEST_DATABASE_URL"])
 
-    # 2. Run migrations (creates 162 tables, 32 revisions)
+    # 2. Run migrations (single head, 74 revisions)
     _run([sys.executable, "-m", "flask", "db", "upgrade"], env=env)
 
-    # 3. Trigger system_init via app boot (creates 37 perms, 8 roles, owner, 3 currencies, 76 industry fields, GL base)
+    # 3. Trigger system_init via app boot (56 permissions, 17 roles, owner from
+    # OWNER_PASSWORD, 3 currencies, 74 industry fields, 118 base GL accounts)
     _run([sys.executable, "-c", "from app import create_app; app=create_app(); print('system_init done')"], env=env)
 
-    # 4. No seed-packages: the platform owner creates SaaS packages from the
-    # Owner panel (payment_vault/packages-management). Only first-run platform
-    # essentials remain (permissions, roles, owner user, currencies, industry
-    # fields, GL base) — all created idempotently by system_init app boot.
+    # 4. Seed the three standard commercial tiers idempotently. Owner-created
+    # packages are never overwritten by a repeat run; fresh installs otherwise
+    # had no plan to select and the pricing CTAs led nowhere.
+    _run(
+        [
+            sys.executable,
+            "-c",
+            "from app import create_app; from services.saas_provisioning_service import seed_packages; "
+            "app=create_app(); ctx=app.app_context(); ctx.push(); print('seed_packages', seed_packages())",
+        ],
+        env=env,
+    )
 
     # 5. Verify
     _run([sys.executable, "-m", "flask", "db", "current"], env=env)
     print("\n[OK] Dev first-run complete - clean DB ready at", env["DATABASE_URL"])
-    print("   Owner: username=owner  password from OWNER_PASSWORD env or auto-generated (see instance/secret_key)")
+    print("   Owner: username=owner — password is required via OWNER_PASSWORD (the boot never invents one)")
     css_dist = PROJECT_ROOT / "static" / "css" / "dist" / "landing.css"
     if css_dist.is_file():
         size_kb = round(css_dist.stat().st_size / 1024, 1)

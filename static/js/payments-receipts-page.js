@@ -30,7 +30,7 @@
 			table = $tableEl.DataTable({
 				language: { url: languageUrl },
 				order: [[2, "desc"]],
-				pageLength: 25,
+				pageLength: 20,
 				dom: "Bfrtip",
 				buttons: window.SmartPrint ? window.SmartPrint.buildButtons(printOptions) : [],
 			});

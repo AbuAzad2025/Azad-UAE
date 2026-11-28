@@ -16,8 +16,8 @@
 <style nonce="{{ csp_nonce() }}">
   :root {
     /* ألوان افتراضية - تُعاد تعريفها في كل تنويع */
-    --header-color: {{ settings.header_color or '#667eea' }};
-    --accent-color: {{ settings.accent_color or '#764ba2' }};
+    --header-color: {{ (settings.header_color or '#667eea') | hex_color }};
+    --accent-color: {{ (settings.accent_color or '#764ba2') | hex_color }};
     --accent-gradient: linear-gradient(135deg, var(--header-color) 0%, var(--accent-color) 100%);
     --font-family: 'Tajawal', 'Arial', sans-serif;
     --font-size-base: 9px;
@@ -69,7 +69,8 @@
     <h3>🏢 {{ t('Data_2') }} {{ t('Customer') }}</h3>
     {% if sale.customer %}
     <p><strong>{{ t('Name') }}:</strong> {{ sale.customer.name }}</p>
-    {% if sale.customer.phone %}<p><strong>{{ t('Phone') }}:</strong> {{ sale.customer.phone }}</p>{% endif %}
+    {% if sale.customer.tax_number %}<p><strong>{{ t('Tax_Number') }}:</strong> <span class="code">{{ sale.customer.tax_number }}</span></p>{% endif %}
+    {% if sale.customer.phone %}<p><strong>{{ t('Phone') }}:</strong> <span class="phone">{{ sale.customer.phone }}</span></p>{% endif %}
     {% if sale.customer.email %}<p><strong>{{ t('Email_2') }}:</strong> {{ sale.customer.email }}</p>{% endif %}
     <p><strong>{{ t('Address') }}:</strong> {{ sale.customer.address or '-' }}</p>
     {% else %}<p>-</p>{% endif %}
@@ -124,6 +125,12 @@
     <strong class="amount p-amount-green">- {{ format_currency(sale.discount_amount, sale.currency) }}</strong>
   </div>
   {% endif %}
+  {% if sale.promotion_discount and sale.promotion_discount > 0 %}
+  <div class="total-row">
+    <span>{{ t('Campaign_Discounts') }}:</span>
+    <strong class="amount p-amount-green">- {{ format_currency(sale.promotion_discount, sale.currency) }}</strong>
+  </div>
+  {% endif %}
   {% if sale.shipping_cost and sale.shipping_cost > 0 %}
   <div class="total-row">
     <span>{{ t('Shipping') }}:</span>
@@ -140,6 +147,19 @@
     <span>{{ t('Total_3') }} {{ t('النهائي') }}:</span>
     <strong class="amount">{{ format_currency(sale.total_amount, sale.currency) }}</strong>
   </div>
+  {# Amount-in-words is rendered once by print_unified_amount_qr.html (single source). #}
+  {% if sale.paid_amount is not none %}
+  <div class="total-row">
+    <span>{{ t('Paid_Up') }}:</span>
+    <strong class="amount">{{ format_currency(sale.paid_amount, sale.currency) }}</strong>
+  </div>
+  {% endif %}
+  {% if sale.balance_due is not none %}
+  <div class="total-row">
+    <span>{{ t('Balance_Due') }}:</span>
+    <strong class="amount">{{ format_currency(sale.balance_due, sale.currency) }}</strong>
+  </div>
+  {% endif %}
   {% include 'partials/print_unified_amount_qr.html' %}
 </div>
 
@@ -192,15 +212,8 @@
 {% endif %}
 
 {# =============================================================================
-   NOTES & SIGNATURES & FOOTER — الملاحظات والتواقيع والتذييل
+   SIGNATURES & FOOTER — الملاحظات تُعرض مرة واحدة أعلى المستند
    ============================================================================= #}
-{% if sale.notes %}
-<div class="notes-section">
-  <h4>📝 {{ t('Notes') }}</h4>
-  <p>{{ sale.notes }}</p>
-</div>
-{% endif %}
-
 {{ render_signatures([t('توقيع البائع'), t('توقيع العميل')]) }}
 
 {# Footer with bank info, terms, social links #}
@@ -230,6 +243,8 @@
   {% endif %}
 
   <p class="p-note-divider">{% if settings and settings.footer_text_ar %}{{ settings.footer_text_ar }}{% else %}{{ t('شكراً') }} {{ t('لتعاملكم') }} {{ t('معنا') }}{% endif %}</p>
+
+  {# Audit meta (printed-by + timestamp) is added once by layouts/base_print.html. #}
 
   {% if settings and (settings.facebook_url or settings.instagram_url or settings.whatsapp_number) %}
   <div class="social-links">

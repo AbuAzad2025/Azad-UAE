@@ -43,7 +43,17 @@ def system_health():
 
     try:
         health_data = HealthCheckService.get_health_data()
-        return render_template("owner/system_health.html", health=health_data)
+        # The page used to show a hardcoded "healthy" banner while the real
+        # full check lived in the service. Run it and surface the derived
+        # overall status alongside the dashboard metrics.
+        full_check = HealthCheckService.run_full_health_check()
+        health_data["overall_status"] = full_check.get("overall_status", "unknown")
+        return render_template(
+            "owner/system_health.html",
+            health=health_data,
+            full_check=full_check,
+            overall_status=full_check.get("overall_status", "unknown"),
+        )
     except Exception as e:
         flash(gettext(f"خطأ في تحميل معلومات النظام: {safe_error(e, context=__name__)}"), "danger")
         return redirect(url_for("owner.dashboard"))
@@ -89,6 +99,40 @@ def login_history():
         users=users,
         stats=stats,
     )
+
+
+@owner_bp.route("/notifications")
+@owner_required
+def notifications_list():
+    from services.notification_service import NotificationService
+
+    return render_template(
+        "owner/notifications.html",
+        notifications=NotificationService.get_recent_notifications(100),
+    )
+
+
+@owner_bp.route("/notifications/<int:notification_id>/read", methods=["POST"])
+@owner_required
+def notification_mark_read(notification_id: int):
+    from services.notification_service import NotificationService
+
+    NotificationService.mark_as_read(notification_id, actor_id=current_user.id)
+    flash(gettext("تم تحديث الإشعار."), "success")
+    return redirect(url_for("owner.notifications_list"))
+
+
+@owner_bp.route("/notifications/purge", methods=["POST"])
+@owner_required
+def notification_purge():
+    from services.notification_service import NotificationService
+
+    if (request.form.get("confirm_purge") or "").strip() != "PURGE NOTIFICATIONS":
+        flash(gettext("⚠️ يلزم كتابة PURGE NOTIFICATIONS لتأكيد الحذف."), "warning")
+        return redirect(url_for("owner.notifications_list"))
+    cleared = NotificationService.purge(actor_id=current_user.id)
+    flash(gettext(f"تم حذف {cleared} إشعار من الذاكرة (سجلات التدقيق محفوظة)."), "success")
+    return redirect(url_for("owner.notifications_list"))
 
 
 @owner_bp.route("/performance-metrics")
@@ -268,10 +312,29 @@ def api_keys():
             flash(gettext("❌ الخدمة مطلوبة"), "danger")
             return redirect(url_for("owner.api_keys"))
 
+        scope = (request.form.get("scope") or "write").strip().lower()
+        if scope not in ("read", "write"):
+            flash(gettext("❌ نطاق المفتاح غير صالح"), "danger")
+            return redirect(url_for("owner.api_keys"))
+
+        tenant_id = request.form.get("tenant_id", type=int)
+        # A payment-vault key is only useful — and only accepted — when it is
+        # bound to a tenant. Owner-created keys used to be platform-wide by
+        # default, which made them unusable for the vault API and dangerous
+        # anywhere a NULL tenant was treated as "all tenants".
+        if service == "payment_vault":
+            if tenant_id is None:
+                tenant_id = get_active_tenant_id(current_user)
+            if tenant_id is None:
+                flash(gettext("❌ يجب ربط مفتاح الخزينة بمستأجر"), "danger")
+                return redirect(url_for("owner.api_keys"))
+
         key = APIKey(
             name=name,
             key=APIKey.generate_key(),
             service=service,
+            scope=scope,
+            tenant_id=tenant_id,
             created_by=current_user.id,
         )
 
@@ -408,6 +471,27 @@ def export_error_audit_logs():
         payload, mimetype, filename = LoggingCore.export_error_logs(
             category, level, is_resolved, source, from_date, to_date, search, fmt
         )
+        LoggingCore.log_audit(
+            action="export_error_logs",
+            table_name="error_audit_logs",
+            record_id=None,
+            changes={
+                "actor_id": current_user.id,
+                "format": fmt,
+                "filters": {
+                    "category": category,
+                    "level": level,
+                    "resolved": is_resolved,
+                    "source": source,
+                    "from_date": from_date,
+                    "to_date": to_date,
+                    "search": search,
+                },
+                "count": LoggingCore._last_export_count,
+                "filename": filename,
+            },
+            severity="medium",
+        )
         return (
             payload,
             200,
@@ -424,11 +508,96 @@ def export_error_audit_logs():
 @owner_bp.route("/error-audit-logs/clear", methods=["POST"])
 @owner_required
 def clear_error_audit_logs():
-    """Clear all error audit logs (owner only)."""
+    """Clear *old* error logs only, with typed confirmation and an audit trail."""
+    from datetime import UTC, datetime, timedelta
+
+    confirmation = (request.form.get("confirm_clear") or "").strip()
+    if confirmation != "DELETE ERROR LOGS":
+        flash(gettext("⚠️ يلزم كتابة DELETE ERROR LOGS لتأكيد الحذف."), "warning")
+        return redirect(url_for("owner.error_audit_logs"))
+
+    days = min(max(request.form.get("days", 90, type=int) or 90, 1), 3650)
+    cutoff = datetime.now(UTC) - timedelta(days=days)
     try:
-        with atomic_transaction("clear_error_logs"):
-            deleted = LoggingCore.clear_all_error_logs()
-        flash(gettext(f"✅ تم مسح {deleted} سجل خطأ من النظام"), "success")
+        deleted = LoggingCore.clear_all_error_logs(cutoff=cutoff, actor_id=current_user.id)
+        LoggingCore.log_audit(
+            action="delete",
+            table_name="error_audit_logs",
+            record_id=None,
+            changes={
+                "actor_id": current_user.id,
+                "days": days,
+                "cutoff": cutoff.isoformat(),
+                "deleted": deleted,
+            },
+            severity="high",
+        )
+        flash(gettext(f"✅ تم مسح {deleted} سجل خطأ أقدم من {days} يوماً"), "success")
     except Exception as e:
         flash(gettext(f"❌ فشل في مسح سجلات الأخطاء: {safe_error(e, context=__name__)}"), "danger")
     return redirect(url_for("owner.error_audit_logs"))
+
+
+@owner_bp.route("/audit-logs/export")
+@owner_required
+def export_business_audit_logs():
+    """Real, audited CSV export for the business audit-log page."""
+    import csv
+    import io
+
+    from flask import Response
+
+    from models import AuditLog
+
+    action = (request.args.get("action") or "").strip()
+    from_date = (request.args.get("from_date") or "").strip()
+    to_date = (request.args.get("to_date") or "").strip()
+    tenant_id = request.args.get("tenant_id", type=int)
+
+    query = AuditLog.query
+    if action:
+        query = query.filter_by(action=action)
+    if tenant_id:
+        query = query.filter_by(tenant_id=tenant_id)
+    if from_date:
+        query = query.filter(AuditLog.created_at >= from_date)
+    if to_date:
+        query = query.filter(AuditLog.created_at <= f"{to_date} 23:59:59")
+    rows = query.order_by(AuditLog.created_at.desc()).limit(10000).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["id", "tenant_id", "user_id", "action", "table_name", "record_id", "ip_address", "created_at", "changes"]
+    )
+    for log in rows:
+        writer.writerow(
+            [
+                log.id,
+                log.tenant_id,
+                log.user_id,
+                log.action,
+                log.table_name,
+                log.record_id,
+                log.ip_address,
+                log.created_at.isoformat() if log.created_at else "",
+                json.dumps(log.changes or {}, ensure_ascii=False, default=str),
+            ]
+        )
+
+    LoggingCore.log_audit(
+        action="export",
+        table_name="audit_logs",
+        record_id=None,
+        changes={
+            "actor_id": current_user.id,
+            "count": len(rows),
+            "filters": {"action": action, "from_date": from_date, "to_date": to_date, "tenant_id": tenant_id},
+        },
+        severity="medium",
+    )
+    return Response(
+        "\ufeff" + buf.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="audit_logs.csv"'},
+    )

@@ -133,6 +133,15 @@ class TestARBuildReport:
             "services.ar_reconciliation_service.ARReconciliationService._ops_unpaid",
             return_value=Decimal(str(ops_bal)),
         )
+        # The workshop keeps its own AR (1134) and its own subledger query.
+        mocker.patch(
+            "services.ar_reconciliation_service._get_maintenance_account",
+            return_value="1134",
+        )
+        mocker.patch(
+            "services.ar_reconciliation_service.ARReconciliationService._ops_maintenance_unpaid",
+            return_value=Decimal(str(ops_bal)),
+        )
 
     def test_all_matched_within_tolerance(self, mocker, app):
         with app.app_context():
@@ -141,8 +150,10 @@ class TestARBuildReport:
 
             report = ARReconciliationService.build_report(tenant_id=1, branch_id=1)
         assert report["all_matched"] is True
-        assert len(report["rows"]) == 3
+        # Trade AR, partners, merchants and the maintenance workshop control.
+        assert len(report["rows"]) == 4
         assert report["account_codes"]["receivable"] == "1130"
+        assert report["account_codes"]["maintenance"] == "1134"
 
     def test_mismatch_flags_difference(self, mocker, app):
         with app.app_context():

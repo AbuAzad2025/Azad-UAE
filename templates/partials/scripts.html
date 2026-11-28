@@ -147,7 +147,7 @@
   
   // Auto-load SweetAlert2 when DeleteManager/SmartPrint used
   document.addEventListener('click', (e) => {
-    if (e.target.closest('[data-action="delete"], [data-action="archive"], [data-action="restore"], [data-action="smart-print"]')) {
+    if (e.target.closest('[data-action="delete"], [data-action="archive"], [data-action="restore"], [data-action="smart-print"], [data-delete-item]')) {
       window.lazyLoad.sweetalert2();
     }
   });

@@ -39,9 +39,10 @@
 
   <div class="ps-panel">
     <h3>{{ t('subtotal') }}</h3>
+    <div id="cartFeedback" class="ps-card-meta" role="status" aria-live="polite"></div>
     <div class="ps-summary-row total">
       <span>{{ t('total') }}</span>
-      <span>{{ format_currency(totals.store_subtotal, currency=totals.store_currency) }}</span>
+      <span id="cartTotal">{{ format_currency(totals.store_subtotal, currency=totals.store_currency) }}</span>
     </div>
 
     <form id="checkoutForm" method="post" action="{{ url_for('store.public_checkout') }}">
@@ -105,8 +106,10 @@
 document.addEventListener('DOMContentLoaded', function () {
   const csrf = document.querySelector('meta[name="csrf-token"]');
   const token = csrf ? csrf.getAttribute('content') : '';
-  const cartAddUrl = '{{ url_for('store.public_cart_add') }}';
+  const cartSetUrl = '{{ url_for('store.public_cart_set') }}';
   const cartRemoveUrl = '{{ url_for('store.public_cart_remove') }}';
+  const previewUrl = '{{ url_for('store.public_cart_preview_total') }}';
+  const feedback = document.getElementById('cartFeedback');
 
   function postJson(url, payload) {
     return fetch(url, {
@@ -116,22 +119,93 @@ document.addEventListener('DOMContentLoaded', function () {
     }).then(function (response) { return response.json(); });
   }
 
+  function say(message, isError) {
+    if (!feedback) return;
+    feedback.textContent = message || '';
+    feedback.setAttribute('role', isError ? 'alert' : 'status');
+  }
+
+  function refreshTotal(currencyCode) {
+    return postJson(previewUrl, { currency_code: currencyCode }).then(function (result) {
+      if (!result || !result.success) return;
+      const el = document.getElementById('cartTotal');
+      if (el) el.textContent = Number(result.subtotal).toFixed(2) + ' ' + result.currency;
+      document.querySelectorAll('.ps-line-item .ps-price').forEach(function (node) {
+        node.setAttribute('data-currency', result.currency);
+      });
+    });
+  }
+
+  function refreshBadge() {
+    if (window.ShopCart && typeof window.ShopCart.refreshCartBadge === 'function') {
+      void window.ShopCart.refreshCartBadge();
+    }
+  }
+
+  function updateLineTotal(input, qty) {
+    const line = input.closest('.ps-line-item');
+    if (!line) return;
+    const meta = line.querySelector('.ps-card-meta');
+    const priceEl = line.querySelector('.ps-price');
+    if (!meta || !priceEl) return;
+    const unit = parseFloat((meta.textContent || '').split('×')[0].replace(/[^0-9.]/g, ''));
+    if (!isFinite(unit)) return;
+    const currency = priceEl.getAttribute('data-currency') || '{{ totals.store_currency }}';
+    priceEl.textContent = (unit * qty).toFixed(3) + ' ' + currency;
+  }
+
   document.querySelectorAll('.qty-input').forEach(function (input) {
     input.addEventListener('change', function () {
-      postJson(cartAddUrl, {
+      const previous = parseInt(input.dataset.previous || input.value, 10);
+      const requested = parseInt(input.value, 10);
+      input.dataset.previous = String(previous);
+      postJson(cartSetUrl, {
         product_id: parseInt(input.dataset.productId, 10),
-        quantity: parseInt(input.value, 10),
-        currency_code: '{{ totals.store_currency }}'
-      }).then(function () { window.location.reload(); });
+        quantity: requested
+      }).then(function (result) {
+        if (!result || !result.success) {
+          input.value = String(previous);
+          say(result && result.error === 'out_of_stock' ? '{{ t('out_of_stock') }}' : '{{ t('error_adding_to_cart') }}', true);
+          return;
+        }
+        const finalQty = parseInt(result.quantity, 10);
+        input.value = String(finalQty);
+        input.dataset.previous = String(finalQty);
+        updateLineTotal(input, finalQty);
+        say('{{ t('success') }}');
+        refreshBadge();
+        void refreshTotal(document.getElementById('currency_code').value);
+      }).catch(function () {
+        input.value = String(previous);
+        say('{{ t('error_adding_to_cart') }}', true);
+      });
     });
   });
 
   document.querySelectorAll('.remove-item').forEach(function (button) {
     button.addEventListener('click', function () {
       postJson(cartRemoveUrl, { product_id: parseInt(button.dataset.productId, 10) })
-        .then(function () { window.location.reload(); });
+        .then(function (result) {
+          if (!result || !result.success) {
+            say('{{ t('error_adding_to_cart') }}', true);
+            return;
+          }
+          const line = button.closest('.ps-line-item');
+          if (line) line.remove();
+          say('{{ t('success') }}');
+          refreshBadge();
+          void refreshTotal(document.getElementById('currency_code').value);
+          if (!document.querySelector('.ps-line-item')) window.location.reload();
+        });
     });
   });
+
+  const currencySelect = document.getElementById('currency_code');
+  if (currencySelect) {
+    currencySelect.addEventListener('change', function () {
+      void refreshTotal(currencySelect.value);
+    });
+  }
 
   const form = document.getElementById('checkoutForm');
   if (form) {
@@ -150,15 +224,15 @@ document.addEventListener('DOMContentLoaded', function () {
       .then(function (result) {
         button.disabled = false;
         if (result && result.success) {
-          window.alert('{{ t('order_sent') }}: ' + result.provisional_number);
+          say('{{ t('order_sent') }}: ' + result.provisional_number);
           window.location.href = '{{ url_for('store.public_catalog', store=store.store_slug) }}';
         } else {
-          window.alert((result && result.error) || '{{ t('error_sending_order') }}');
+          say((result && result.error) || '{{ t('error_sending_order') }}', true);
         }
       })
       .catch(function () {
         button.disabled = false;
-        window.alert('{{ t('error_sending_order') }}');
+        say('{{ t('error_sending_order') }}', true);
       });
     });
   }

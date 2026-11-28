@@ -2,6 +2,13 @@
 {% block title %}{{ tenant_name_ar or company_name_ar or 'نظام المحاسبة' }} - {{ t('Cheque Details') }} #{{ cheque.cheque_bank_number }}{% endblock %}
 {% block page_title %}<i class="fas fa-money-check" aria-hidden="true"></i> {{ t('Details') }} {{ t('Cheque') }}{% endblock %}
 
+{% block extra_css %}
+<style nonce="{{ csp_nonce() }}">
+/* No !important: the clearance preview is toggled with classList. */
+.preview-hidden { display: none; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="row">
   
@@ -275,7 +282,7 @@
         <hr>
         {% endif %}
 
-        {% if cheque.status not in ['cleared', 'cancelled'] %}
+        {% if cheque.status not in ['cleared', 'cancelled'] and current_user.is_admin() %}
         <button type="button" class="btn btn-secondary btn-block mb-2" data-action="cancel-cheque">
           <i class="fas fa-ban mr-2" aria-hidden="true"></i>{{ t('Cancel') }} {{ t('Cheque') }}
         </button>
@@ -283,7 +290,7 @@
 
         
         <button type="button" class="btn btn-danger btn-block" 
-                data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|tojson}}">
+                data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|tojson|forceescape}}">
           <i class="fas fa-trash mr-2" aria-hidden="true"></i>{{ t('أرشفة') }}
         </button>
 
@@ -316,14 +323,14 @@
 
 
 
-<div class="modal fade" id="clearModal">
+<div class="modal fade" id="clearModal" role="dialog" aria-modal="true" aria-labelledby="clearModalTitle">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header bg-success">
-        <h5 class="modal-title text-white">
+        <h5 class="modal-title text-white" id="clearModalTitle">
           <i class="fas fa-check" aria-hidden="true"></i> {{ t('Confirm') }} {{ t('صرف') }} {{ t('Cheque') }}
         </h5>
-        <button type="button" class="close text-white" data-dismiss="modal">&times;</button>
+        <button type="button" class="close text-white" data-dismiss="modal" aria-label="{{ t('إغلاق') }}">&times;</button>
       </div>
       <form class="needs-validation" novalidate method="POST" action="{{ url_for('cheques.clear_cheque', id=cheque.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
@@ -365,7 +372,7 @@
                    value="..." readonly>
           </div>
           
-          <div id="gain_loss_preview" class="d-none alert">
+          <div id="gain_loss_preview" class="preview-hidden alert">
             <strong>{{ t('فرق') }} {{ t('Currency') }}:</strong> <span id="gain_loss_amount"></span>
           </div>
           {% endif %}
@@ -382,14 +389,14 @@
 </div>
 
 
-<div class="modal fade" id="bounceModal">
+<div class="modal fade" id="bounceModal" role="dialog" aria-modal="true" aria-labelledby="bounceModalTitle">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header bg-warning">
-        <h5 class="modal-title">
+        <h5 class="modal-title" id="bounceModalTitle">
           <i class="fas fa-undo" aria-hidden="true"></i> {{ t('تسجيل') }} {{ t('إرتداد') }} {{ t('Cheque') }}
         </h5>
-        <button type="button" class="close" data-dismiss="modal">&times;</button>
+        <button type="button" class="close" data-dismiss="modal" aria-label="{{ t('إغلاق') }}">&times;</button>
       </div>
       <form method="POST" novalidate action="{{ url_for('cheques.bounce_cheque', id=cheque.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
@@ -414,14 +421,14 @@
 </div>
 
 
-<div class="modal fade" id="depositModal">
+<div class="modal fade" id="depositModal" role="dialog" aria-modal="true" aria-labelledby="depositModalTitle">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header bg-primary">
-        <h5 class="modal-title text-white">
+        <h5 class="modal-title text-white" id="depositModalTitle">
           <i class="fas fa-university" aria-hidden="true"></i> {{ t('إيداع') }} {{ t('Cheque') }} في {{ t('Bank') }}
         </h5>
-        <button type="button" class="close text-white" data-dismiss="modal">&times;</button>
+        <button type="button" class="close text-white" data-dismiss="modal" aria-label="{{ t('إغلاق') }}">&times;</button>
       </div>
       <form method="POST" novalidate action="{{ url_for('cheques.deposit_cheque', id=cheque.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
@@ -452,14 +459,14 @@
 </div>
 
 
-<div class="modal fade" id="cancelModal">
+<div class="modal fade" id="cancelModal" role="dialog" aria-modal="true" aria-labelledby="cancelModalTitle">
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header bg-secondary">
-        <h5 class="modal-title text-white">
+        <h5 class="modal-title text-white" id="cancelModalTitle">
           <i class="fas fa-ban" aria-hidden="true"></i> {{ t('Cancel') }} {{ t('Cheque') }}
         </h5>
-        <button type="button" class="close text-white" data-dismiss="modal">&times;</button>
+        <button type="button" class="close text-white" data-dismiss="modal" aria-label="{{ t('إغلاق') }}">&times;</button>
       </div>
       {% if current_user.is_admin() %}
       <form method="POST" novalidate action="{{ url_for('cheques.cancel', id=cheque.id) }}">
@@ -558,14 +565,14 @@ function calculateActualAmount() {
     const $amount = $('#gain_loss_amount');
     
     if (difference > 0) {
-      $gainLoss.removeClass('alert-danger').addClass('alert-success').show();
+      $gainLoss.removeClass('alert-danger').addClass('alert-success').removeClass('preview-hidden');
       $amount.html('<span class="text-success">+' + difference.toFixed(2) + ' ' + {{ tenant_currency_symbol|tojson }} + ' (' + {{ t('Profit_2')|tojson }} + ')</span>');
     } else {
-      $gainLoss.removeClass('alert-success').addClass('alert-danger').show();
+      $gainLoss.removeClass('alert-success').addClass('alert-danger').removeClass('preview-hidden');
       $amount.html('<span class="text-danger">' + difference.toFixed(2) + ' ' + {{ tenant_currency_symbol|tojson }} + ' (' + {{ t('Loss')|tojson }} + ')</span>');
     }
   } else {
-    $('#gain_loss_preview').hide();
+    $('#gain_loss_preview').addClass('preview-hidden');
   }
 }
 }

@@ -101,7 +101,11 @@ class TestTicketsCreate:
                 return_value=_mock_ticket(),
             ),
         ):
-            resp = tickets_client.post("/tickets/create", data={"subject": "Help"}, follow_redirects=False)
+            resp = tickets_client.post(
+                "/tickets/create",
+                data={"subject": "Help", "body": "Need assistance with the ledger."},
+                follow_redirects=False,
+            )
         assert resp.status_code == 302
         assert "/tickets/" in resp.location
 

@@ -27,9 +27,20 @@ def _strategy(country="AE"):
 class TestTaxService:
     """TaxService — country strategy and GL-backed VAT return."""
 
+    @staticmethod
+    def _ae_tenant(mocker):
+        # The single VAT resolver is utils.tax_settings, not Tenant.query.
+        return mocker.patch(
+            "utils.tax_settings._resolve_tenant",
+            return_value=MagicMock(
+                enable_tax=True,
+                vat_country="ae",
+                default_tax_rate=Decimal("5"),
+            ),
+        )
+
     def test_calculate_sale_tax_uses_tenant_country(self, mocker):
-        tenant = MagicMock(vat_country="ae")
-        mocker.patch("models.Tenant.query").get.return_value = tenant
+        self._ae_tenant(mocker)
         mocker.patch("utils.localization.get_strategy", return_value=_strategy("AE"))
         sale = MagicMock(amount_aed=100, tax_rate=5)
 
@@ -40,6 +51,7 @@ class TestTaxService:
         assert result["tax_amount"] == Decimal("5")
 
     def test_calculate_purchase_tax(self, mocker):
+        self._ae_tenant(mocker)
         mocker.patch("services.tax_service.TaxService._get_strategy", return_value=_strategy())
         purchase = MagicMock(amount_aed=200, tax_rate=5)
 
@@ -87,3 +99,27 @@ class TestTaxService:
 
         result = TaxService.get_vat_return("2025-01-01", "2025-01-31", tenant_id=1)
         assert result["source"] == "gl"
+        # A debit balance is payable; refundable stays zero.
+        assert result["net_payable_raw"] == Decimal("60")
+        assert result["net_payable"] == Decimal("60")
+        assert result["net_refundable"] == Decimal("0")
+
+    def test_get_vat_return_credit_is_refundable_not_negative_payable(self, mocker):
+        """A credit VAT balance is money owed back to the taxpayer."""
+        strategy = _strategy()
+        strategy.format_tax_return.return_value = {
+            "output_vat": Decimal("20"),
+            "input_vat": Decimal("45"),
+            "net_vat": Decimal("-25"),
+        }
+        mocker.patch("services.tax_service.TaxService._get_strategy", return_value=strategy)
+        mocker.patch(
+            "services.gl_service.GLService.get_vat_report",
+            return_value={"vat_output": 20, "vat_input": 45},
+        )
+        from services.tax_service import TaxService
+
+        result = TaxService.get_vat_return("2025-01-01", "2025-01-31", tenant_id=1)
+        assert result["net_payable_raw"] == Decimal("-25")
+        assert result["net_payable"] == Decimal("0")
+        assert result["net_refundable"] == Decimal("25")

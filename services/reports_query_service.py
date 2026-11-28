@@ -603,24 +603,38 @@ class ReportsQueryService:
     def fetch_report_customers(tenant_id, scoped_branch_id):
         from models import Customer, Sale
 
-        customers_query = Customer.query
+        # tenant_query is the ORM-level tenant guard; the explicit predicate
+        # below still matters for a platform owner with an active tenant.
+        customers_query = tenant_query(Customer)
         if tenant_id is not None:
             customers_query = customers_query.filter(Customer.tenant_id == tenant_id)
         if scoped_branch_id is not None:
+            # A sale id is only meaningful inside the same tenant: without
+            # Sale.tenant_id an identical branch id in another tenant can pull
+            # that tenant's customers into this tenant's dropdown.
+            sale_tenant_ids = [Sale.tenant_id == tenant_id] if tenant_id is not None else []
             customer_ids = select(Sale.customer_id).where(
-                Sale.branch_id == scoped_branch_id, Sale.customer_id.isnot(None)
+                Sale.branch_id == scoped_branch_id,
+                Sale.customer_id.isnot(None),
+                *sale_tenant_ids,
             )
             customers_query = customers_query.filter(Customer.id.in_(customer_ids))
         return customers_query.order_by(Customer.name).limit(500).all()
 
     @staticmethod
-    def fetch_report_sellers(scoped_branch_id):
+    def fetch_report_sellers(scoped_branch_id, tenant_id=None):
         from models import Sale, User
         from utils.tenanting import scoped_user_query
 
         sellers_query = scoped_user_query(active_only=True)
+        if tenant_id is not None:
+            sellers_query = sellers_query.filter(User.tenant_id == tenant_id)
         if scoped_branch_id is not None:
-            seller_ids = select(Sale.seller_id).where(Sale.branch_id == scoped_branch_id, Sale.seller_id.isnot(None))
+            seller_ids = select(Sale.seller_id).where(
+                Sale.branch_id == scoped_branch_id,
+                Sale.seller_id.isnot(None),
+                *([Sale.tenant_id == tenant_id] if tenant_id is not None else []),
+            )
             sellers_query = sellers_query.filter(User.id.in_(seller_ids))
         return sellers_query.order_by(User.username).limit(500).all()
 
@@ -1244,7 +1258,15 @@ class ReportsQueryService:
             invoices = []
 
             for purchase in supplier_purchases:
-                purchase_total = Decimal(str(purchase.total_amount or 0))
+                # Payments are aggregated in base currency (Payment.amount_aed).
+                # Compare against the invoice's base amount, not its own
+                # document currency, or a foreign-currency bill ages against
+                # the wrong balance. The fallback only covers legacy/stub rows
+                # that do not expose a numeric base amount at all.
+                base_amount = getattr(purchase, "amount_aed", None)
+                if not isinstance(base_amount, (Decimal, int, float)):
+                    base_amount = getattr(purchase, "total_amount", 0)
+                purchase_total = Decimal(str(base_amount or 0))
                 allocated = min(purchase_total, remaining_paid) if remaining_paid > 0 else Decimal("0")
                 remaining_paid -= allocated
                 balance = purchase_total - allocated

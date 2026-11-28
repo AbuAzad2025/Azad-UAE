@@ -179,6 +179,12 @@ class Timesheet(db.Model):
     hours = db.Column(db.Numeric(8, 2), nullable=False)
     description = db.Column(db.String(500))
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
+    # Approval trail. These are declared on the model so the ORM can read and
+    # write them; they still need a migration before a migrated database has
+    # the columns (the project service treats a NULL status as legacy-approved).
+    status = db.Column(db.String(20), default="pending", index=True)
+    approved_by = db.Column(db.Integer, nullable=True)
+    approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     tenant = db.relationship("Tenant", foreign_keys=[tenant_id])
     branch = db.relationship("Branch", foreign_keys=[branch_id])

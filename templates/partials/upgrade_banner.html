@@ -1,4 +1,8 @@
-<div id="upgrade-banner" class="row d-none az-enter">
+{# One server-side near-limit state, shared with the dashboard. The old
+   client-side loop derived the warning independently and could show it three
+   times across the shell; here it is rendered once, from plan_near_limit. #}
+{% if plan_near_limit and tenant_subscription.plan != 'enterprise' %}
+<div id="upgrade-banner" class="row az-enter">
   <div class="col-12">
     <div class="alert alert-warning alert-dismissible fade show erp-flash erp-flash-warning" role="alert">
       <div class="d-flex align-items-center flex-wrap">
@@ -9,63 +13,46 @@
           <strong>{{ t('Plan_Upgrade') }}</strong>
           <span class="mx-2">&mdash;</span>
           <span>{{ t('Plan_Limit_Warning') }}</span>
-          <a href="#" class="btn btn-sm btn-warning ml-3 mt-1 mt-md-0" data-action="open-upgrade-link" data-url="{{ wa_upgrade_link }}">
+          <span class="badge badge-warning ml-2">
+            {{ plan_usage_labels.get(plan_near_limit.key, plan_near_limit.key) }}
+            {{ plan_near_limit.current }}/{{ plan_near_limit.limit }} ({{ plan_near_limit.percent }}%)
+          </span>
+          <div class="progress mt-2 h-6" role="progressbar"
+               aria-label="{{ _('النسبة') }}: {{ plan_usage_labels.get(plan_near_limit.key, plan_near_limit.key) }}"
+               aria-valuenow="{{ plan_near_limit.percent }}" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar {% if plan_near_limit.percent >= 100 %}bg-danger{% elif plan_near_limit.percent >= 90 %}bg-warning{% else %}bg-info{% endif %}"
+                 style="width: {{ plan_near_limit.percent }}%"></div>
+          </div>
+          {% if wa_upgrade_link %}
+          {# wa_upgrade_link is a normalised WhatsApp number, not a URL. #}
+          <a href="https://wa.me/{{ wa_upgrade_link }}" target="_blank" rel="noopener noreferrer"
+             class="btn btn-sm btn-warning ml-3 mt-1 mt-md-0">
             <i class="fab fa-whatsapp ml-1" aria-hidden="true"></i>{{ t('Contact_Developer_For_Upgrade') }}
           </a>
+          {% endif %}
         </div>
         <button type="button" class="close" data-dismiss="alert" data-action="dismiss-alert" aria-label="{{ _('إغلاق') }}">&times;</button>
       </div>
-      <div class="row mt-2" id="upgrade-meter-container"></div>
     </div>
   </div>
 </div>
+{% endif %}
 <script nonce="{{ csp_nonce() }}">
-(function() {
-  const usage = {{ tenant_usage | tojson }};
-  const sub = {{ tenant_subscription | tojson }};
-  let maxed = false;
-  let html = '';
-
-  for (const key in usage) {
-    const u = usage[key];
-    if (u.max && u.max > 0 && u.percent >= 80) {
-      maxed = true;
-      const barClass = u.percent >= 100 ? 'bg-danger' : (u.percent >= 90 ? 'bg-warning' : 'bg-info');
-      html += '<div class="col-md-4 col-sm-6 mb-1 az-enter" style="animation-delay:' + (Object.keys(usage).indexOf(key) * 0.05) + 's">' +
-        '<small class="text-muted">' + key + ': ' + u.current + '/' + u.max + '</small>' +
-        '<div class="progress h-6">' +
-        '<div class="progress-bar ' + barClass + '" style="width:' + u.percent + '%;transition:width 1s ease-out"></div>' +
-        '</div></div>';
-    }
-  }
-
-  if (maxed && sub.plan !== 'enterprise') {
-    const container = document.getElementById('upgrade-meter-container');
-    const banner = document.getElementById('upgrade-banner');
-    if (container) container.innerHTML = html;
-    if (banner) {
-      banner.classList.remove('d-none');
-      banner.classList.add('az-enter');
-    }
-  }
-})();
-
 if (!window.__upgradeBannerDelegationBound) {
   window.__upgradeBannerDelegationBound = true;
   document.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-action]');
+    const el = e.target.closest('[data-action="dismiss-alert"]');
     if (!el) return;
-    const action = el.dataset.action;
-    if (action === 'open-upgrade-link') window.open(el.dataset.url, '_blank', 'noopener,noreferrer');
-    else if (action === 'dismiss-alert') {
-      const alert = el.closest('.alert');
-      if (alert) {
-        alert.style.transition = 'all 0.3s ease';
-        alert.style.opacity = '0';
-        alert.style.transform = 'translateY(-10px)';
-        setTimeout(() => alert.remove(), 300);
-      }
+    const alert = el.closest('.alert');
+    if (!alert) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      alert.remove();
+      return;
     }
+    alert.style.transition = 'all 0.3s ease';
+    alert.style.opacity = '0';
+    alert.style.transform = 'translateY(-10px)';
+    setTimeout(() => alert.remove(), 300);
   });
 }
 </script>

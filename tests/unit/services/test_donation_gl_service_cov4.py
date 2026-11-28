@@ -235,3 +235,46 @@ def test_record_platform_receipt_field_fallbacks(app):
     assert txn.payment_method == "donation"
     assert txn.crypto_currency == "DONATION"
     assert txn.is_verified is True
+
+
+class TestCompleteDonationSources:
+    """One completion path, whatever evidence delivered the settled payment."""
+
+    @pytest.mark.parametrize(
+        "source,owner_override,expected_verified",
+        [
+            ("webhook", False, True),
+            ("nowpayments_callback", False, True),
+            ("owner_override", False, True),
+            ("manual", False, False),
+            ("manual", True, True),
+        ],
+    )
+    def test_source_decides_receipt_verification(self, app, mocker, source, owner_override, expected_verified):
+        donation = _donation(id=91, tenant_id=None, status="pending", completed_at=None)
+        mocker.patch("services.donation_gl_service.DonationGLService._post_platform_donation_revenue")
+        receipt = mocker.patch("services.donation_gl_service.DonationGLService._platform_receipt_rows")
+
+        with app.app_context():
+            assert DonationGLService.complete_donation(donation, source=source, owner_override=owner_override) is True
+
+        assert donation.status == "completed"
+        assert donation.completed_at is not None
+        receipt.assert_called_once()
+        assert receipt.call_args.kwargs["is_verified"] is expected_verified
+
+    def test_completion_key_is_donation_scoped(self):
+        """Webhook, callback and owner override converge on one key."""
+        donation = _donation(id=77)
+        assert DonationGLService._completion_idempotency_key(donation) == "donation-complete:77"
+
+    def test_already_posted_is_one_shot(self, app, mocker):
+        donation = _donation(id=92, gl_posted=True, status="pending", completed_at=None)
+        post = mocker.patch("services.donation_gl_service.DonationGLService._post_completed_donation_rows")
+
+        with app.app_context():
+            assert DonationGLService.complete_donation(donation, source="webhook") is True
+
+        # The stale status is repaired, but no second GL/receipt is created.
+        assert donation.status == "completed"
+        post.assert_not_called()

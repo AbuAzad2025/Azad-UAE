@@ -327,3 +327,31 @@ class OvertimeEntry(db.Model):
     @property
     def total_hours_value(self):
         return Decimal(str(self.hours)) * Decimal(str(self.rate_multiplier))
+
+    @property
+    def state(self):
+        """UI-facing lifecycle state.
+
+        The persisted column is ``status`` and its unapproved value is
+        ``pending``; operators call that state a draft. Keeping the two names
+        in sync here means a form can never smuggle a final state into a new
+        entry, while existing rows keep their historical ``status`` value.
+        """
+        return "draft" if self.status == "pending" else self.status
+
+    @state.setter
+    def state(self, value):
+        if value == "draft":
+            self.status = "pending"
+        elif value in ("pending", "approved", "rejected"):
+            self.status = value
+        else:
+            raise ValueError("invalid overtime state")
+
+    @property
+    def pay_amount(self):
+        """Overtime pay for this entry, priced at the claimant's current wage."""
+        from services.hr_service import OvertimeService
+
+        base_salary = getattr(getattr(self, "user", None), "basic_salary", None) or 0
+        return OvertimeService.calculate_overtime_pay(base_salary, self.hours, self.rate_multiplier)

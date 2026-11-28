@@ -15,21 +15,21 @@
               <select name="leave_type_id" id="leave_type_id" class="form-control" required>
                 <option value="">{{ t('None') }}</option>
                 {% for lt in leave_types %}
-                <option value="{{ lt.id }}">{{ lt.name_ar or lt.name }}</option>
+                <option value="{{ lt.id }}" {% if form_data and form_data.get('leave_type_id')|string == lt.id|string %}selected{% endif %}>{{ lt.name_ar or lt.name }}</option>
                 {% endfor %}
               </select></div>
           </div>
           <div class="col-md-3">
             <div class="form-group"><label for="date_from">{{ t('من التاريخ') }}</label>
-              <input id="date_from" name="date_from" type="date" class="form-control" required></div>
+              <input id="date_from" name="date_from" type="date" class="form-control" value="{{ form_data.get('date_from') if form_data else '' }}" min="{{ now().strftime('%Y-%m-%d') }}" required></div>
           </div>
           <div class="col-md-3">
             <div class="form-group"><label for="date_to">{{ t('إلى التاريخ') }}</label>
-              <input id="date_to" name="date_to" type="date" class="form-control" required></div>
+              <input id="date_to" name="date_to" type="date" class="form-control" value="{{ form_data.get('date_to') if form_data else '' }}" min="{{ (form_data.get('date_from') if form_data else None) or now().strftime('%Y-%m-%d') }}" required></div>
           </div>
           <div class="col-12">
             <div class="form-group"><label for="reason">{{ t('السبب') }}</label>
-              <textarea id="reason" name="reason" class="form-control" rows="3" maxlength="500"></textarea></div>
+              <textarea id="reason" name="reason" class="form-control" rows="3" maxlength="500">{{ form_data.get('reason') if form_data else '' }}</textarea></div>
           </div>
         </div>
         <button type="submit" class="btn btn-success"><i class="fas fa-paper-plane" aria-hidden="true"></i> {{ t('Submit') }} {{ t('الطلب') }}</button>

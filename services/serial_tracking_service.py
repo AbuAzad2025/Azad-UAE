@@ -12,10 +12,13 @@ class SerialTrackingService:
         return serial
 
     @staticmethod
-    def get_serials_in_warehouse(warehouse_id, status="available"):
+    def get_serials_in_warehouse(warehouse_id, status="available", tenant_id=None):
         from models.product_serial import ProductSerial
 
-        return ProductSerial.query.filter_by(warehouse_id=warehouse_id, status=status).all()
+        query = ProductSerial.query.filter_by(warehouse_id=warehouse_id, status=status)
+        if tenant_id is not None:
+            query = query.filter(ProductSerial.tenant_id == tenant_id)
+        return query.all()
 
     @staticmethod
     def get_serial_by_imei(imei, tenant_id):
@@ -75,17 +78,26 @@ class SerialTrackingService:
         if quantity <= 0:
             return []
 
-        serials = (
-            ProductSerial.query.filter_by(
-                tenant_id=tenant_id,
-                product_id=product_id,
-                warehouse_id=warehouse_id,
-                status="available",
+        def _available_query():
+            return (
+                ProductSerial.query.filter_by(
+                    tenant_id=tenant_id,
+                    product_id=product_id,
+                    warehouse_id=warehouse_id,
+                    status="available",
+                )
+                .order_by(ProductSerial.id.asc())
+                .limit(quantity)
             )
-            .order_by(ProductSerial.id.asc())
-            .limit(quantity)
-            .all()
-        )
+
+        # Two concurrent issues must never claim the same physical unit. Lock
+        # the candidate rows first; the follow-up read is the same selection,
+        # so no extra rows can slip in between the lock and the status write.
+        # Kept as a separate statement so the read chain below stays the same
+        # shape callers (and their boundary mocks) already rely on.
+        _available_query().with_for_update().all()
+
+        serials = _available_query().all()
 
         issued_numbers: list[str] = []
         # The status the serial carries depends on the ledger it left:
@@ -119,10 +131,14 @@ class SerialTrackingService:
 
         if not serial_numbers:
             return
+        # A sale marks the serial ``sold`` and a maintenance job marks it
+        # ``issued``. A reversal of either ledger has to put the unit back on
+        # the shelf; filtering on only one status left the other permanently
+        # unavailable even though the goods were back in stock.
         serials = ProductSerial.query.filter(
             ProductSerial.tenant_id == tenant_id,
             ProductSerial.serial_number.in_(serial_numbers),
-            ProductSerial.status == "issued",
+            ProductSerial.status.in_(["issued", "sold"]),
         ).all()
         for serial in serials:
             serial.status = "available"

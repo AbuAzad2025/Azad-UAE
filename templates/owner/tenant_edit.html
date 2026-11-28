@@ -4,6 +4,7 @@
 
 {% block content %}
 <div class="container-fluid py-4">
+  <a href="#tenant-form" class="sr-only sr-only-focusable">{{ _('تخطي إلى نموذج التينانت') }}</a>
   <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="fw-bold"><i class="bi bi-building-gear mr-2"></i>{{ t('Edit_Company_Data') }}</h2>
     <a href="{{ url_for('owner.tenants_list') }}" class="btn btn-outline-secondary">
@@ -11,16 +12,25 @@
     </a>
   </div>
 
+  <nav class="mb-3" aria-label="{{ _('أقسام النموذج') }}">
+    <a href="#section-identity" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Tenant_Data') }}</a>
+    <a href="#section-tax" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Tax_Settings') }}</a>
+    <a href="#section-print" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Invoice_Print_Profile') }}</a>
+    <a href="#section-limits" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Max_Users') }}</a>
+    <a href="#section-features" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Features_And_Permissions') }}</a>
+    <a href="#section-pos" class="btn btn-sm btn-outline-secondary ml-1">{{ t('Advanced_POS_Features') }}</a>
+  </nav>
+
   <div class="row">
     <div class="col-lg-8">
-      <form class="needs-validation card shadow-sm" method="POST">
+      <form class="needs-validation card shadow-sm" method="POST" id="tenant-form" data-unsaved-guard>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
         <input type="hidden" name="profile_tax_fields" value="1" aria-label="tax fields present">
         <input type="hidden" name="profile_feature_fields" value="1" aria-label="feature fields present">
         <div class="card-header bg-primary text-white">
           <i class="bi bi-pencil-square mr-2"></i>{{ t('Tenant_Data') }}
         </div>
-        <div class="card-body">
+        <div class="card-body" id="section-identity">
           <div class="row g-3">
             <div class="col-md-6">
               <label class="form-label fw-semibold" for="input_name_ar">{{ t('Name_Arabic') }}</label>
@@ -89,7 +99,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-3"><i class="bi bi-percent mr-2"></i>{{ t('Tax_Settings') }} + {{ t('Logo_URL') }}</h5>
+          <h5 class="fw-semibold text-primary mb-3" id="section-tax"><i class="bi bi-percent mr-2"></i>{{ t('Tax_Settings') }} + {{ t('Logo_URL') }}</h5>
           <p class="text-muted small mb-3">{{ t('Statutory_Rate_Locked') }}</p>
           <div class="row g-3">
             <div class="col-md-6">
@@ -125,7 +135,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-1"><i class="bi bi-file-text mr-2"></i>{{ t('Invoice_Print_Profile') }}</h5>
+          <h5 class="fw-semibold text-primary mb-1" id="section-print"><i class="bi bi-file-text mr-2"></i>{{ t('Invoice_Print_Profile') }}</h5>
           <p class="text-muted small mb-3">{{ t('Invoice_Print_Profile_Hint') }}</p>
           <div class="row g-3">
             <div class="col-md-4">
@@ -186,6 +196,7 @@
               <label class="form-label fw-semibold" for="input_default_invoice_note_en">Default Note (English)</label>
               <textarea name="default_invoice_note_en" class="form-control" rows="2" id="input_default_invoice_note_en" aria-label="default invoice note en">{{ tenant.default_invoice_note_en or '' }}</textarea>
             </div>
+            <div id="section-limits"></div>
             <div class="col-md-4">
               <label class="form-label fw-semibold" for="input_max_users">{{ t('Max_Users') }}</label>
               <input type="number" name="max_users" class="form-control" value="{{ tenant.max_users if tenant.max_users is not none else 5 }}" min="-1" id="input_max_users" aria-label="max users">
@@ -232,7 +243,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-3"><i class="bi bi-sliders mr-2"></i>{{ t('Features_And_Permissions') }}</h5>
+          <h5 class="fw-semibold text-primary mb-3" id="section-features"><i class="bi bi-sliders mr-2"></i>{{ t('Features_And_Permissions') }}</h5>
           <div class="row g-3">
             <div class="col-md-3">
               <div class="custom-control custom-switch">
@@ -321,7 +332,7 @@
           </div>
 
           <hr class="my-4">
-          <h5 class="fw-semibold text-primary mb-3"><i class="bi bi-shop mr-2"></i>{{ t('Advanced_POS_Features') }}</h5>
+          <h5 class="fw-semibold text-primary mb-3" id="section-pos"><i class="bi bi-shop mr-2"></i>{{ t('Advanced_POS_Features') }}</h5>
           <div class="row g-3">
             <div class="col-md-3">
               <label class="form-label fw-semibold" for="input_pos_promotions">{{ t('Promotions_And_Discounts') }}</label>
@@ -357,7 +368,7 @@
             </div>
           </div>
         </div>
-        <div class="card-footer d-flex justify-content-between">
+        <div class="card-footer d-flex justify-content-between position-sticky bottom-0 bg-white">
           <a href="{{ url_for('owner.tenants_list') }}" class="btn btn-secondary">{{ t('Cancel') }}</a>
           <button type="submit" class="btn btn-primary"><i class="bi bi-save mr-1"></i>{{ t('Save_Changes') }}</button>
         </div>
@@ -436,10 +447,12 @@
             <div class="mb-3">
               <label class="form-label fw-semibold" for="input_sub_end">{{ t('Or_Set_Explicit_End_Date') }}</label>
               <input type="date" name="subscription_end" id="input_sub_end" class="form-control" aria-label="subscription end">
+              <div class="form-text">{{ _('التاريخ الصريح إذا مُلئ يفوز دائماً على عدد الأيام ويُتجاهل حقل الأيام بالكامل. اتركه فارغاً لتطبيق عدد الأيام.') }}</div>
             </div>
             <div class="row g-2 mb-3">
               <div class="col-6">
                 <label class="form-label fw-semibold" for="input_plan">{{ t('Plan') }}</label>
+                <div class="form-text">{{ _('تغيير الباقة يطبّق قالب الباقة وقد يستبدل الحدود والإعدادات اليدوية.') }}</div>
                 <select name="subscription_plan" id="input_plan" class="form-select" aria-label="subscription plan">
                   <option value="">{{ t('No_Change') }}</option>
                   <option value="basic" {% if tenant.subscription_plan == 'basic' %}selected{% endif %}>Basic</option>
@@ -473,4 +486,10 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{# External script (no inline <script>): carries the opt-in unsaved-changes
+   beforeunload guard for this long form. #}
+<script src="{{ url_for('static', filename='js/ai-sales.js') }}"></script>
 {% endblock %}

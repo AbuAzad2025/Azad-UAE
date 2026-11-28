@@ -408,6 +408,11 @@ class GLJournalEntry(db.Model):
             allow_closed_period=allow_closed_period,
         )
         reversal.entry_type = "reversing"
+        # A reversal of a fiscal-year closing entry must not be mistaken for
+        # another closing entry: the year-close idempotency check and the P&L
+        # exclusion both look at reference_type == "closing".
+        if str(self.reference_type or "").lower() == "closing":
+            reversal.reference_type = "closing_reversal"
         reversal.reversed_entry_id = self.id
         self.is_reversed = True
         db.session.flush()

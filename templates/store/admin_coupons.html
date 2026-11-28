@@ -76,6 +76,26 @@
 
             <div class="col-6 form-group">
 
+              <label for="input_valid_from">{{ t('Valid from') }}</label>
+
+              <input type="datetime-local" name="valid_from" class="form-control" id="input_valid_from" aria-label="valid from">
+
+            </div>
+
+            <div class="col-6 form-group">
+
+              <label for="input_valid_until">{{ t('Valid until') }}</label>
+
+              <input type="datetime-local" name="valid_until" class="form-control" id="input_valid_until" aria-label="valid until">
+
+            </div>
+
+          </div>
+
+          <div class="row">
+
+            <div class="col-6 form-group">
+
               <label for="input_min_order_amount">حد {{ t('minimum') }} {{ t('for_order') }}</label>
 
               <input type="number" name="min_order_amount" class="form-control" min="0" step="0.01" id="input_min_order_amount" aria-label="min order amount">

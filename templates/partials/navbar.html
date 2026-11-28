@@ -1,9 +1,10 @@
 <nav class="main-header navbar navbar-expand navbar-white navbar-light erp-navbar" role="navigation" aria-label="{{ _('الشريط العلوي') }}">
     <!-- Brand Zone -->
     <div class="erp-navbar-brand-zone">
-      <a class="erp-navbar-pushmenu" data-widget="pushmenu" href="#" role="button" title="{{ t('Toggle_Sidebar') }}" aria-label="{{ t('Toggle_Sidebar') }}">
+      <button type="button" class="erp-navbar-pushmenu" data-widget="pushmenu" title="{{ t('Toggle_Sidebar') }}"
+              aria-label="{{ t('Toggle_Sidebar') }}" aria-expanded="false" aria-controls="erpSidebar">
         <i class="fas fa-bars" aria-hidden="true"></i>
-      </a>
+      </button>
       <a href="{{ url_for('owner.dashboard' if is_platform_owner_shell else 'main.dashboard') }}" class="erp-navbar-brand-link" aria-label="{{ t('Dashboard') }}">
         <i class="fas fa-shield-alt erp-navbar-brand-icon" aria-hidden="true"></i>
         <span class="erp-navbar-brand-name d-none d-md-inline">{{ tenant_name_ar or company_name_ar or t('Default_Brand') }}</span>
@@ -11,72 +12,81 @@
     </div>
 
     <!-- Main Navigation Links -->
-    <div class="erp-navbar-main-zone" role="menubar">
+    <nav class="erp-navbar-main-zone" aria-label="{{ _('التنقل السريع') }}">
       {% if current_user.is_authenticated %}
       {% if not is_platform_owner_shell %}
-      <a href="{{ url_for('main.dashboard') }}" class="erp-nav-main-link {% if request.endpoint == 'main.dashboard' %}active{% endif %}" 
-          {% if request.endpoint == 'main.dashboard' %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Dashboard') }}">
+      {% set _nav_state = nav_active('main.dashboard', 'exact') %}
+      <a href="{{ url_for('main.dashboard') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Dashboard') }}">
         <i class="fas fa-home" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Dashboard') }}</span>
       </a>
       {% if current_user.has_permission('manage_sales') %}
-      <a href="{{ url_for('sales.index') }}" class="erp-nav-main-link {% if request.endpoint and 'sales' in request.endpoint %}active{% endif %}" 
-          {% if request.endpoint and 'sales' in request.endpoint %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Sales') }}">
+      {% set _nav_state = nav_active('sales.index') %}
+      <a href="{{ url_for('sales.index') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Sales') }}">
         <i class="fas fa-shopping-cart" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Sales') }}</span>
       </a>
       {% endif %}
       {% if current_user.is_authenticated and current_user.has_permission('manage_purchases') %}
-      <a href="{{ url_for('purchases.index') }}" class="erp-nav-main-link {% if request.endpoint and 'purchases' in request.endpoint %}active{% endif %}" 
-          {% if request.endpoint and 'purchases' in request.endpoint %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Procurement') }}">
+      {% set _nav_state = nav_active('purchases.index') %}
+      <a href="{{ url_for('purchases.index') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Procurement') }}">
         <i class="fas fa-truck" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Procurement') }}</span>
       </a>
       {% endif %}
       {% if current_user.is_authenticated and current_user.has_permission('manage_products') %}
-      <a href="{{ url_for('products.index') }}" class="erp-nav-main-link {% if request.endpoint and 'products' in request.endpoint %}active{% endif %}" 
-          {% if request.endpoint and 'products' in request.endpoint %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Inventory') }}">
+      {% set _nav_state = nav_active('products.index') %}
+      <a href="{{ url_for('products.index') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Inventory') }}">
         <i class="fas fa-warehouse" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Inventory') }}</span>
       </a>
       {% endif %}
       {% if current_user.is_authenticated and current_user.has_permission('manage_payments') %}
-      <a href="{{ url_for('payments.receipts') }}" class="erp-nav-main-link {% if request.endpoint and 'payments' in request.endpoint %}active{% endif %}" 
-          {% if request.endpoint and 'payments' in request.endpoint %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Finance') }}">
+      {% set _nav_state = nav_active('payments.receipts') %}
+      <a href="{{ url_for('payments.receipts') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Finance') }}">
         <i class="fas fa-money-bill-wave" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Finance') }}</span>
       </a>
       {% endif %}
       {% if current_user.is_authenticated and current_user.has_permission('view_reports') %}
-      <a href="{{ url_for('reports.sales') }}" class="erp-nav-main-link {% if request.endpoint and 'reports' in request.endpoint %}active{% endif %}" 
-          {% if request.endpoint and 'reports' in request.endpoint %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Reports') }}">
+      {% set _nav_state = nav_active('reports.sales') %}
+      <a href="{{ url_for('reports.sales') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Reports') }}">
         <i class="fas fa-chart-bar" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Reports') }}</span>
       </a>
       {% endif %}
       {% endif %}
       {% if (current_user.is_owner and not current_user.tenant_id) or (current_user.role and current_user.role.slug == 'developer') %}
-      <a href="{{ url_for('owner.dashboard') }}" class="erp-nav-main-link {% if request.endpoint == 'owner.dashboard' %}active{% endif %}"
-          {% if request.endpoint == 'owner.dashboard' %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Owner_Dashboard') }}">
+      {% set _nav_state = nav_active('owner.dashboard', 'exact') %}
+      <a href="{{ url_for('owner.dashboard') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Owner_Dashboard') }}">
         <i class="fas fa-crown" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Owner_Dashboard') }}</span>
       </a>
-      <a href="{{ url_for('owner.tenants_list') }}" class="erp-nav-main-link {% if request.endpoint == 'owner.tenants_list' %}active{% endif %}"
-          {% if request.endpoint == 'owner.tenants_list' %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Manage_Tenants') }}">
+      {% set _nav_state = nav_active('owner.tenants_list', 'exact') %}
+      <a href="{{ url_for('owner.tenants_list') }}" class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Manage_Tenants') }}">
         <i class="fas fa-building" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Manage_Tenants') }}</span>
       </a>
       {% endif %}
       {% if current_user.is_authenticated and ((current_user.is_owner and not current_user.tenant_id) or (current_user.role and current_user.role.slug in ['developer','super_admin','manager'])) %}
-      <a href="{{ url_for('owner.company_info' if (current_user.role and current_user.role.slug in ['super_admin','manager']) else 'owner.system_config') }}" 
-         class="erp-nav-main-link {% if request.endpoint and 'owner.' in request.endpoint %}active{% endif %}" 
-          {% if request.endpoint and 'owner.' in request.endpoint %}aria-current="page"{% endif %} role="menuitem" title="{{ t('Settings') }}">
+      {% set _nav_state = nav_active('owner') %}
+      <a href="{{ url_for('owner.company_info' if (current_user.role and current_user.role.slug in ['super_admin','manager']) else 'owner.system_config') }}"
+         class="erp-nav-main-link{% if _nav_state.active %} active{% endif %}"
+          {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %} title="{{ t('Settings') }}">
         <i class="fas fa-cog" aria-hidden="true"></i>
         <span class="d-none d-lg-inline">{{ t('Settings') }}</span>
       </a>
       {% endif %}
       {% endif %}
-    </div>
+    </nav>
 
     <!-- Actions Zone -->
     <div class="erp-navbar-actions-zone">
@@ -230,6 +240,18 @@
   </nav>
 
   <script nonce="{{ csp_nonce() }}">
+  // Keep the pushmenu button's state in sync with AdminLTE's body class.
+  (function () {
+    var pushmenu = document.querySelector('.erp-navbar-pushmenu');
+    if (!pushmenu) return;
+    var sync = function () {
+      pushmenu.setAttribute('aria-expanded', document.body.classList.contains('sidebar-collapse') ? 'false' : 'true');
+    };
+    pushmenu.addEventListener('click', function () { setTimeout(sync, 0); });
+    window.addEventListener('resize', sync);
+    sync();
+  })();
+
   // Sidebar direction toggle (delegated, single listener)
   if (!window.__navbarDelegationBound) {
       window.__navbarDelegationBound = true;

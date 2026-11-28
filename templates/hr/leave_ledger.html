@@ -4,42 +4,123 @@
 <div class="container-fluid py-4">
   <h2 class="mb-4">{{ t('Leave Balance Ledger') }}</h2>
 
-  <div class="card mb-4"><div class="card-header"><h5>{{ t('Accrue Balance') }}</h5></div><div class="card-body">
-    <form method="POST" action="{{ url_for('hr.accrue_leave') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="row g-3 align-items-end">
-        <div class="col-md-3"><label class="form-label" for="f_user_id">{{ t('User ID') }} *</label><input type="number" name="user_id" class="form-control" required id="f_user_id"></div>
-        <div class="col-md-3"><label class="form-label" for="f_leave_type_id">{{ t('Leave Type') }} *</label>
-          <select name="leave_type_id" class="form-select" required id="f_leave_type_id"><option value="">{{ t('Select') }}</option>
-          {% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}
+  <div class="card mb-4">
+    <div class="card-header"><h5>{{ t('Accrue Balance') }}</h5></div>
+    <div class="card-body">
+      <form method="POST" action="{{ url_for('hr.accrue_leave') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-row align-items-end">
+          <div class="col-md-3">
+            <label for="f_user_id">{{ t('User') }} *</label>
+            <select name="user_id" class="form-control" required id="f_user_id">
+              {% for u in users %}
+              <option value="{{ u.id }}" {% if selected_user_id and selected_user_id|string == u.id|string %}selected{% endif %}>{{ u.full_name or u.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label for="f_leave_type_id">{{ t('Leave Type') }} *</label>
+            <select name="leave_type_id" class="form-control" required id="f_leave_type_id">
+              <option value="">{{ t('Select') }}</option>
+              {% for lt in leave_types %}{% if lt.is_active %}<option value="{{ lt.id }}">{{ lt.name_ar or lt.name }}</option>{% endif %}{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-2">
+            <label for="f_year">{{ t('Year') }} *</label>
+            <input type="number" name="year" class="form-control" required id="f_year" value="{{ selected_year }}">
+          </div>
+          <div class="col-md-2">
+            <label for="f_entitled_days">{{ t('Days') }} *</label>
+            <input type="number" step="0.5" min="0.5" name="entitled_days" class="form-control" required id="f_entitled_days">
+          </div>
+          <div class="col-md-2"><button type="submit" class="btn btn-primary w-100">{{ t('Accrue') }}</button></div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {% if current_user.has_permission('hr.manage') %}
+  <div class="card mb-4">
+    <div class="card-header"><h5>{{ t('Leave Types') }}</h5></div>
+    <div class="card-body">
+      <form method="POST" action="{{ url_for('hr.create_leave_type') }}" class="form-row align-items-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="col-md-3"><label for="lt_name">{{ t('Name') }} *</label><input id="lt_name" name="name" class="form-control" maxlength="100" required></div>
+        <div class="col-md-3"><label for="lt_name_ar">{{ t('Name') }} ({{ t('Arabic') }})</label><input id="lt_name_ar" name="name_ar" class="form-control" maxlength="100"></div>
+        <div class="col-md-2"><label for="lt_days">{{ t('Year') }}</label><input id="lt_days" type="number" name="days_per_year" class="form-control" min="0" value="0"></div>
+        <div class="col-md-2"><label for="lt_carry">{{ t('Carry') }}</label><input id="lt_carry" type="number" name="carry_forward_days" class="form-control" min="0" value="0"></div>
+        <div class="col-md-2"><button type="submit" class="btn btn-primary">{{ t('Create') }}</button></div>
+      </form>
+      <div class="table-responsive mt-3">
+        <table class="table table-sm table-hover mb-0">
+          <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Year') }}</th><th>{{ t('Carry') }}</th><th>{{ t('Status_2') }}</th><th>{{ t('Actions') }}</th></tr></thead>
+          <tbody>
+            {% for lt in leave_types %}
+            <tr>
+              <td>{{ lt.name_ar or lt.name }}</td>
+              <td>{{ lt.days_per_year }}</td>
+              <td>{{ lt.max_carry_forward or lt.carry_forward_days }}</td>
+              <td><span class="badge badge-{{ 'success' if lt.is_active else 'secondary' }}">{{ t('نشط') if lt.is_active else t('غير نشط') }}</span></td>
+              <td>
+                <form method="POST" action="{{ url_for('hr.toggle_leave_type', leave_type_id=lt.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="is_active" value="{{ '0' if lt.is_active else '1' }}">
+                  <button type="submit" class="btn btn-sm btn-secondary" title="{{ t('تفعيل') if not lt.is_active else t('إلغاء تفعيل') }}" aria-label="{{ t('تفعيل') if not lt.is_active else t('إلغاء تفعيل') }}"><i class="fas fa-power-off" aria-hidden="true"></i></button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card mb-4">
+    <div class="card-header"><h5>{{ t('Filter') }}</h5></div>
+    <div class="card-body">
+      <form method="GET" class="form-row align-items-end">
+        <div class="col-md-4">
+          <label for="filter_user_id">{{ t('User') }}</label>
+          <select name="user_id" id="filter_user_id" class="form-control">
+            <option value="">{{ t('All') }}</option>
+            {% for u in users %}
+            <option value="{{ u.id }}" {% if selected_user_id and selected_user_id|string == u.id|string %}selected{% endif %}>{{ u.full_name or u.name }}</option>
+            {% endfor %}
           </select>
         </div>
-        <div class="col-md-2"><label class="form-label" for="f_year">{{ t('Year') }} *</label><input type="number" name="year" class="form-control" required id="f_year"></div>
-        <div class="col-md-2"><label class="form-label" for="f_entitled_days">{{ t('Days') }} *</label><input type="number" step="0.5" name="entitled_days" class="form-control" required id="f_entitled_days"></div>
-        <div class="col-md-2"><button type="submit" class="btn btn-primary w-100">{{ t('Accrue') }}</button></div>
-      </div>
-    </form>
-  </div></div>
+        <div class="col-md-3">
+          <label for="filter_year">{{ t('Year') }}</label>
+          <input type="number" name="year" id="filter_year" class="form-control" value="{{ selected_year }}">
+        </div>
+        <div class="col-md-2">
+          <button type="submit" class="btn btn-primary" aria-label="{{ t('Filter') }}"><i class="fas fa-filter" aria-hidden="true"></i> {{ t('Filter') }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <div class="card">
     <div class="table-responsive">
       <table class="table table-hover mb-0">
         <thead class="table-light">
-          <tr><th>{{ t('User') }}</th><th>{{ t('Leave Type') }}</th><th>{{ t('Year') }}</th><th class="text-end">{{ t('Entitled') }}</th><th class="text-end">{{ t('Used') }}</th><th class="text-end">{{ t('Carried') }}</th><th class="text-end">{{ t('Available') }}</th></tr>
+          <tr><th>{{ t('User') }}</th><th>{{ t('Leave Type') }}</th><th>{{ t('Year') }}</th><th class="text-right">{{ t('Entitled') }}</th><th class="text-right">{{ t('Used') }}</th><th class="text-right">{{ t('Pending') }}</th><th class="text-right">{{ t('Carried') }}</th><th class="text-right">{{ t('Available') }}</th></tr>
         </thead>
         <tbody>
           {% for lb in balances %}
           <tr>
             <td>{{ lb.user.full_name if lb.user else lb.user_id }}</td>
-            <td>{{ lb.leave_type.name if lb.leave_type else lb.leave_type_id }}</td>
+            <td>{{ lb.leave_type.name_ar or lb.leave_type.name if lb.leave_type else lb.leave_type_id }}</td>
             <td>{{ lb.year }}</td>
-            <td class="text-end">{{ '%.1f'|format(lb.entitled_days|float) }}</td>
-            <td class="text-end">{{ '%.1f'|format(lb.used_days|float) }}</td>
-            <td class="text-end">{{ '%.1f'|format(lb.carried_forward_days|float) }}</td>
-            <td class="text-end fw-bold">{{ '%.1f'|format(lb.available_days|float) }}</td>
+            <td class="text-right">{{ '%.1f'|format(lb.entitled_days|float) }}</td>
+            <td class="text-right">{{ '%.1f'|format(lb.taken_days|float) }}</td>
+            <td class="text-right">{{ '%.1f'|format(lb.pending_days|float) }}</td>
+            <td class="text-right">{{ '%.1f'|format(lb.carried_forward|float) }}</td>
+            <td class="text-right font-weight-bold">{{ '%.1f'|format(lb.remaining_days|float) }}</td>
           </tr>
           {% else %}
-          <tr><td colspan="7" class="text-center text-muted py-4">{{ t('No leave balances') }}</td></tr>
+          <tr><td colspan="8" class="text-center text-muted py-4">{{ t('No leave balances for the selected user and year') }}</td></tr>
           {% endfor %}
         </tbody>
       </table>

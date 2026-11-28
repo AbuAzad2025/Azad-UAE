@@ -1,18 +1,27 @@
 """Safe redirect helpers — prevent open redirects."""
 
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from flask import url_for
 
 
 def is_safe_redirect_url(url: str | None) -> bool:
-    """Allow same-app relative paths only (reject protocol-relative and off-site URLs)."""
+    """Allow same-app relative paths only (reject protocol-relative and off-site URLs).
+
+    The value is percent-decoded *before* validation: encoded separators such as
+    ``/%5c/evil.example`` or ``/%2f%2fevil.example`` must not smuggle an
+    off-site target past the simple prefix check.
+    """
     if not url:
         return False
-    url = url.strip()
-    if not url.startswith("/") or url.startswith("//"):
+    decoded = unquote(url.strip())
+    if not decoded or "\\" in decoded:
         return False
-    parsed = urlparse(url)
+    if decoded == "/":
+        return True
+    if not decoded.startswith("/") or decoded.startswith("//"):
+        return False
+    parsed = urlparse(decoded)
     return not (parsed.scheme or parsed.netloc)
 
 

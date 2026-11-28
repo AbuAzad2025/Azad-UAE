@@ -242,6 +242,24 @@ class PackagePurchase(db.Model):
     package = db.relationship("Package", backref="purchases")
     tenant = db.relationship("Tenant", backref="package_purchases")
 
+    @property
+    def gateway_status(self):
+        """Signed gateway status carried in ``payment_details`` (no new column)."""
+        details = self.payment_details or {}
+        return details.get("gateway_status")
+
+    @gateway_status.setter
+    def gateway_status(self, value):
+        details = dict(self.payment_details or {})
+        details["gateway_status"] = value
+        self.payment_details = details
+
+    @property
+    def duration_type(self):
+        """Buyer's chosen billing term, also carried in ``payment_details``."""
+        details = self.payment_details or {}
+        return details.get("duration_type")
+
     def __repr__(self):
         return f"<PackagePurchase {self.customer_email} - {self.package.name_ar if self.package else 'N/A'}>"
 

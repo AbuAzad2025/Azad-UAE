@@ -3,6 +3,7 @@
 import logging
 
 from flask import request
+from flask_babel import gettext
 from flask_login import login_required
 
 from ai_knowledge.analytics.data_analyzer import data_analyzer
@@ -15,6 +16,20 @@ from .blueprint import ai_bp
 logger = logging.getLogger(__name__)
 
 
+def _fail(exc):
+    """P2: log the real exception server-side, return a localized generic error.
+
+    Echoing ``str(e)`` leaked SQL/model internals (and sometimes tenant data)
+    straight to the client. ``logger.exception`` keeps the diagnostic detail in
+    the server log where it belongs.
+    """
+    logger.exception("AI system/data endpoint failed: %s", exc)
+    return error_response(
+        message=gettext("حدث خطأ أثناء معالجة الطلب. يرجى المحاولة مرة أخرى."),
+        status_code=500,
+    )
+
+
 @ai_bp.route("/system/customer-balance/<customer_name>")
 @login_required
 @permission_required("manage_customers")
@@ -24,7 +39,7 @@ def get_customer_balance(customer_name):
         result = system_integrator.get_customer_balance(customer_name)
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/system/customer-debt/<int:customer_id>")
@@ -36,7 +51,7 @@ def analyze_customer_debt(customer_id):
         result = data_analyzer.analyze_customer_debt(customer_id)
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/system/product-stock/<product_name>")
@@ -48,7 +63,7 @@ def get_product_stock(product_name):
         result = system_integrator.get_product_stock(product_name)
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/system/summary")
@@ -67,7 +82,7 @@ def get_system_summary():
             },
         )
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/system/search/<search_term>")
@@ -79,7 +94,7 @@ def search_system_data(search_term):
         result = system_integrator.search_data(search_term)
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/system/add-customer", methods=["POST"])
@@ -92,7 +107,7 @@ def add_customer():
         result = system_integrator.add_customer(data)
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/data/analyze-sales")
@@ -105,7 +120,7 @@ def analyze_sales_performance():
         result = data_analyzer.analyze_sales_performance(period_days)
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/data/analyze-products")
@@ -118,7 +133,7 @@ def analyze_product_performance():
         result = data_analyzer.analyze_product_performance(product_id)
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)
 
 
 @ai_bp.route("/data/financial-ratios")
@@ -130,4 +145,4 @@ def get_financial_ratios():
         result = data_analyzer.get_financial_ratios()
         return success_response(data=result)
     except Exception as e:
-        return error_response(message=str(e), status_code=500)
+        return _fail(e)

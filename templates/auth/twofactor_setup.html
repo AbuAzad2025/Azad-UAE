@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ current_language or 'ar' }}" dir="rtl">
+<html lang="{{ current_language or 'ar' }}" {% if is_rtl %}dir="rtl"{% else %}dir="ltr"{% endif %}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -84,9 +84,16 @@
     .links a { color: #60a5fa; text-decoration: none; }
     section + section { margin-top: 24px; }
     h2 { font-size: 1.05rem; color: #f1f5f9; margin-bottom: 6px; }
+    .lang-switch { display: flex; justify-content: flex-end; gap: 12px; margin-bottom: 12px; font-size: 0.85rem; }
+    .lang-switch a { color: #94a3b8; text-decoration: none; padding: 4px 8px; border-radius: 8px; }
+    .lang-switch a.is-active { color: #fff; background: #1b7a4e; }
   </style>
 </head>
 <body>
+  <nav class="lang-switch" aria-label="{{ _('تغيير اللغة') }}">
+    <a href="{{ url_for('language.set_language', lang='ar', next=request.full_path) }}" class="{% if session.get('language', 'ar') == 'ar' %}is-active{% endif %}">AR</a>
+    <a href="{{ url_for('language.set_language', lang='en', next=request.full_path) }}" class="{% if session.get('language') == 'en' %}is-active{% endif %}">EN</a>
+  </nav>
   <main class="card">
     <h1>{{ _('المصادقة الثنائية (TOTP)') }}</h1>
     <p class="hint">{{ _('حمي حسابك برمز مؤقت يتجدد كل ٣٠ ثانية من تطبيق مصادقة مثل Google Authenticator.') }}</p>
@@ -103,42 +110,42 @@
     {% if already_enabled %}
       <section>
         <h2>{{ _('الحالة: مفعّلة ✓') }}</h2>
-        <p class="hint">{{ ('حسابك محمي بالمصادقة الثنائية حالياً.') }}</p>
+        <p class="hint">{{ _('حسابك محمي بالمصادقة الثنائية حالياً.') }}</p>
         <form method="POST" action="{{ url_for('auth.twofactor_disable') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <label for="password">{{ _('أدخل كلمة المرور لإلغاء التفعيل') }}</label>
           <input type="password" id="password" name="password" autocomplete="current-password" required>
-          <button type="submit" class="btn-danger">{{ ('إلغاء المصادقة الثنائية') }}</button>
+          <button type="submit" class="btn-danger">{{ _('إلغاء المصادقة الثنائية') }}</button>
         </form>
       </section>
     {% else %}
       {% if qr_data_uri %}
         <section>
-          <h2>{{ ('١) امسح رمز الاستجابة') }}</h2>
+          <h2>{{ _('١) امسح رمز الاستجابة') }}</h2>
           <div class="qr-wrap">
-            <img src="{{ qr_data_uri }}" alt="{{ ('رمز QR لتطبيق المصادقة') }}" width="200" height="200">
+            <img src="{{ qr_data_uri }}" alt="{{ _('رمز QR لتطبيق المصادقة') }}" width="200" height="200">
           </div>
-          <p class="hint">{{ ('أو أدخل المفتاح يدوياً:') }}</p>
+          <p class="hint">{{ _('أو أدخل المفتاح يدوياً:') }}</p>
           <div class="secret-box">{{ secret }}</div>
         </section>
         <section>
-          <h2>{{ ('٢) أكّد الرمز للتفعيل') }}</h2>
+          <h2>{{ _('٢) أكّد الرمز للتفعيل') }}</h2>
           <form method="POST" action="{{ url_for('auth.twofactor_enable') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <label for="code">{{ ('الرمز المكوّن من ٦ أرقام') }}</label>
+            <label for="code">{{ _('الرمز المكوّن من ٦ أرقام') }}</label>
             <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
                    pattern="[0-9 ]{6,8}" maxlength="8" required placeholder="••••••"
                    autocapitalize="none" spellcheck="false">
-            <button type="submit" class="btn-primary">{{ ('تفعيل المصادقة الثنائية') }}</button>
+            <button type="submit" class="btn-primary">{{ _('تفعيل المصادقة الثنائية') }}</button>
           </form>
         </section>
       {% else %}
-        <p class="hint">{{ ('تعذر إنشاء مفتاح التحقق — أعد تحميل الصفحة.') }}</p>
+        <p class="hint">{{ _('تعذر إنشاء مفتاح التحقق — أعد تحميل الصفحة.') }}</p>
       {% endif %}
     {% endif %}
 
     <div class="links">
-      <a href="{{ url_for('main.dashboard') }}">{{ ('رجوع للوحة التحكم') }}</a>
+      <a href="{{ url_for('main.dashboard') }}">{{ _('رجوع للوحة التحكم') }}</a>
     </div>
   </main>
 </body>

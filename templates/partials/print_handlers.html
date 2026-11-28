@@ -1,1 +1,5 @@
-{# print-handlers.js is already loaded by partials/scripts.html on every page #}
+{# Standalone print pages extend layouts/base_print.html and do NOT load
+   partials/scripts.html (that would pull the whole app shell). Load the
+   delegated print-handler script here instead; the `defer` attribute plus the
+   id guard below make it safe if a page happens to load it twice. #}
+<script id="ai-print-handlers" defer src="{{ dist_url('js/print-handlers.js') }}"></script>

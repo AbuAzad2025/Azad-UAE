@@ -1,4 +1,4 @@
-<aside class="main-sidebar sidebar-dark-primary elevation-4{{ ' owner-shell' if is_platform_owner_shell else '' }}" role="complementary" aria-label="{{ _('القائمة الجانبية') }}">
+<aside id="erpSidebar" class="main-sidebar sidebar-dark-primary elevation-4{{ ' owner-shell' if is_platform_owner_shell else '' }}" role="complementary" aria-label="{{ _('القائمة الجانبية') }}">
     <!-- Brand Link -->
     <a href="{{ url_for('owner.dashboard' if is_platform_owner_shell else 'main.dashboard') }}" class="brand-link erp-sidebar-brand-link" aria-label="{{ tenant_name_ar or company_name_ar or t('Default_Brand') }}">
       {% if tenant_logo_url %}
@@ -32,13 +32,14 @@
       </div>
 
       <!-- Sidebar Search (as in reference: top, with icon) -->
-      <div class="erp-sidebar-search px-3 py-2">
+      <div class="erp-sidebar-search px-3 py-2" data-results-label="{{ _('نتائج') }}" data-empty-label="{{ _('لا توجد بيانات') }}">
         <div class="input-group input-group-sm">
-          <input type="search" id="erpSidebarSearch" class="form-control form-control-sm bg-dark text-white border-0" placeholder="{{ t('Search') }}..." aria-label="{{ t('Search') }}" autocomplete="off">
+          <input type="search" id="erpSidebarSearch" class="form-control form-control-sm bg-dark text-white border-0" placeholder="{{ t('Search') }}..." aria-label="{{ t('Search') }}" autocomplete="off" aria-controls="erpSidebarNav">
           <div class="input-group-append">
             <span class="input-group-text bg-dark border-0 text-white-50"><i class="fas fa-search" aria-hidden="true"></i></span>
           </div>
         </div>
+        <span id="erpSidebarSearchStatus" class="sr-only" role="status" aria-live="polite"></span>
       </div>
 
       <!-- Navigation Macros -->
@@ -52,9 +53,10 @@
 
       {% macro _nav(href, icon, label, active_if=none, perm=true) %}
         {% if perm %}
+        {% set _nav_state = nav_active(active_if or '', 'exact') %}
         <li class="nav-item">
-          <a href="{{ href }}" class="nav-link{% if active_if is not none and request.endpoint == active_if %} active{% endif %}" 
-             {% if request.endpoint == active_if %}aria-current="page"{% endif %}>
+          <a href="{{ href }}" class="nav-link{% if _nav_state.active %} active{% endif %}"
+             {% if _nav_state.current %}aria-current="{{ _nav_state.current }}"{% endif %}>
             <i class="nav-icon {{ icon }}" aria-hidden="true"></i>
             <p>{{ label }}</p>
           </a>
@@ -64,8 +66,9 @@
 
       {% macro _tree(icon, label, match, perm=true, unit='') %}
         {% if perm %}
-        {% set _is_open = request.endpoint and match in request.endpoint %}
-        <li class="nav-item has-treeview{% if _is_open %} menu-open{% endif %}" {% if unit %}data-owner-unit="{{ unit }}"{% endif %}>
+        {% set _nav_state = nav_active(match, 'contains') %}
+        {% set _is_open = _nav_state.active %}
+        <li class="nav-item has-treeview{% if _is_open %} menu-open{% endif %}" {% if unit %}data-owner-unit="{{ unit }}"{% endif %} data-initial-open="{{ 'true' if _is_open else 'false' }}">
           <a href="#" class="nav-link{% if _is_open %} active{% endif %}" role="button" aria-haspopup="true" aria-expanded="{{ 'true' if _is_open else 'false' }}">
             <i class="nav-icon {{ icon }}" aria-hidden="true"></i>
             <p>{{ label }}<i class="right fas fa-angle-left" aria-hidden="true"></i></p>
@@ -83,7 +86,7 @@
 
       <!-- Navigation Menu -->
       <nav class="mt-2">
-        <ul class="nav nav-pills nav-sidebar flex-column erp-sidebar-nav" data-widget="treeview">
+        <ul id="erpSidebarNav" class="nav nav-pills nav-sidebar flex-column erp-sidebar-nav" data-widget="treeview">
 
         {% if not is_platform_owner_shell %}
           <!-- Dashboard -->
@@ -693,13 +696,8 @@
           {% set _co_perm = current_user.is_authenticated and (current_user.is_owner or (current_user.role and current_user.role.slug in ['developer','super_admin','manager'])) %}
           {{ _sec(t('System_Tools') if is_platform_owner_shell else t('Company_Management'), _co_perm) }}
 
-          {% if current_user.is_authenticated and ((current_user.is_owner and not current_user.tenant_id) or (current_user.role and current_user.role.slug == 'developer')) %}
-          {{ _nav(url_for('owner.dashboard'), 'fas fa-crown text-warning', t('Owner_Dashboard'), 'owner.dashboard') }}
-          {{ _nav(url_for('owner.system_config'), 'fas fa-cogs text-info', t('System_Settings'), 'owner.system_config') }}
-          {{ _nav(url_for('owner.users_list'), 'fas fa-users-cog', t('Platform_Users')) }}
-          {{ _nav(url_for('owner.system_health'), 'fas fa-heartbeat', t('System_Health')) }}
-          {{ _nav(url_for('ai.config'), 'fas fa-key text-info', t('AI_Keys')) }}
-          {% endif %}
+          {# Owner/platform entries are already rendered in the owner-shell
+             tree above; repeating them here produced duplicate links. #}
 
           {% if current_user.is_authenticated and current_user.role and current_user.role.slug in ['super_admin', 'manager'] and current_user.tenant_id %}
           {{ _nav(url_for('owner.company_dashboard'), 'fas fa-building text-info', t('Company_Dashboard'), 'owner.company_dashboard') }}
@@ -720,12 +718,37 @@
   </aside>
   <script nonce="{{ csp_nonce() }}">
   (function() {
+    var nav = document.getElementById('erpSidebarNav');
+    if (!nav) return;
+
+    // AdminLTE toggles .menu-open but never updates aria-expanded. Keep the
+    // two in sync for every treeview toggle, including dynamically added ones.
+    document.addEventListener('click', function(e) {
+      var link = e.target.closest('.has-treeview > .nav-link');
+      if (!link || !nav.contains(link)) return;
+      var parent = link.closest('.has-treeview');
+      if (!parent) return;
+      setTimeout(function() {
+        link.setAttribute('aria-expanded', parent.classList.contains('menu-open') ? 'true' : 'false');
+      }, 0);
+    });
+
     var input = document.getElementById('erpSidebarSearch');
     if (!input) return;
-    var nav = document.querySelector('.erp-sidebar-nav');
-    if (!nav) return;
+    var status = document.getElementById('erpSidebarSearchStatus');
+    var zone = input.closest('.erp-sidebar-search');
+    var resultsLabel = zone ? (zone.dataset.resultsLabel || '') : '';
+    var emptyLabel = zone ? (zone.dataset.emptyLabel || '') : '';
+
+    function setTreeOpen(parent, open) {
+      parent.classList.toggle('menu-open', open);
+      var link = parent.querySelector(':scope > .nav-link') || parent.querySelector('.nav-link');
+      if (link) link.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
     input.addEventListener('input', function() {
       var q = input.value.trim().toLowerCase();
+      var shown = 0;
       nav.querySelectorAll('.nav-item').forEach(function(li) {
         if (li.classList.contains('erp-sidebar-section-label')) {
           li.style.display = q ? 'none' : '';
@@ -733,7 +756,7 @@
         }
         var text = (li.textContent || '').toLowerCase();
         var show = !q || text.includes(q);
-        // Keep parent tree visible if any child matches
+        // Keep a parent visible when one of its children matches.
         if (!show && li.classList.contains('has-treeview')) {
           var hasVisibleChild = Array.from(li.querySelectorAll('.nav-treeview .nav-item')).some(function(c) {
             return (c.textContent || '').toLowerCase().includes(q);
@@ -741,7 +764,16 @@
           if (hasVisibleChild) show = true;
         }
         li.style.display = show ? '' : 'none';
+        if (show && !li.classList.contains('has-treeview')) shown += 1;
       });
+
+      // Highlighting a parent is useless while its tree stays collapsed.
+      nav.querySelectorAll('.has-treeview').forEach(function(parent) {
+        if (q) setTreeOpen(parent, (parent.textContent || '').toLowerCase().includes(q));
+        else setTreeOpen(parent, parent.dataset.initialOpen === 'true');
+      });
+
+      if (status) status.textContent = !q ? '' : (shown ? shown + ' ' + resultsLabel : emptyLabel);
     });
   })();
   </script>

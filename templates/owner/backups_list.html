@@ -348,6 +348,7 @@
           {% if is_platform_owner and (backup.get('backup_scope') == 'system' or backup.get('filename').startswith('azad_backup_system_') or 'system' in backup.get('filename')) %}
           <button type="button" class="btn btn-outline-warning"
                   data-action="open-target-restore" data-filename="{{ backup.get('filename') }}"
+                  data-scope="{{ backup.get('backup_scope') or 'system' }}"
                   title="{{ t('Restore_To_New_DB_Only') }}" aria-label="{{ t('Restore_To_New_Database') }}">
             <i class="fas fa-database mr-1" aria-hidden="true"></i> {{ t('Restore_To_New_DB') }}
           </button>
@@ -356,6 +357,8 @@
           <form method="POST" action="{{ url_for('owner.delete_backup') }}" data-action="confirm-delete-backup" data-confirm-prefix="{{ t('Confirm_Delete_Backup_Prefix')|e }}" data-filename="{{ backup.get('filename') }}" data-confirm-suffix="{{ t('Confirm_Delete_Backup_Suffix')|e }}" class="ic-7">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
             <input type="hidden" name="filename" value="{{ backup.get('filename') }}" aria-label="filename" minlength="2" maxlength="100">
+            <label class="sr-only" for="delete_confirm_{{ loop.index }}">{{ t('Type_To_Confirm') }}</label>
+            <input type="text" name="confirm_delete" id="delete_confirm_{{ loop.index }}" class="form-control form-control-sm mb-1" placeholder="DELETE BACKUP" pattern="DELETE BACKUP" required aria-label="{{ t('Type_To_Confirm') }}">
             <button type="submit" class="btn btn-danger" title="{{ t('Delete_Backup_Permanently') }}" aria-label="{{ t('Delete_Backup') }}">
               <i class="fas fa-trash mr-1" aria-hidden="true"></i> {{ t('Delete') }}
             </button>
@@ -454,15 +457,34 @@
             <input type="password" name="target_database_url" class="form-control" autocomplete="off"
                    placeholder="postgresql://user:pass@host:5432/new_db" required id="input_target_database_url">
           </div>
+          <div class="form-group form-check">
+            <input type="checkbox" name="remap" value="1" class="form-check-input" id="input_remap">
+            <label class="form-check-label" for="input_remap">Remap scope IDs</label>
+          </div>
           <div class="form-group">
-            <label for="restore_confirm_input">{{ t('Type_To_Confirm') }} <code>RESTORE CONFIRM</code></label>
+            <label for="restore_confirm_input">{{ t('Type_To_Confirm') }}:
+              <code>RESTORE CONFIRM</code> / <code>REMAP CONFIRM</code> (when remapping)</label>
             <input type="text" name="restore_confirm" id="restore_confirm_input" class="form-control" required
                    placeholder="RESTORE CONFIRM">
+          </div>
+          <div class="form-group">
+            <label for="uploads_destination_input">Uploads destination (optional)</label>
+            <input type="text" name="uploads_destination" id="uploads_destination_input" class="form-control"
+                   placeholder="static/uploads">
+            <label class="form-check-label" for="restore_uploads">
+              <input type="checkbox" name="restore_uploads" value="1" id="restore_uploads"> Restore uploads
+            </label>
+          </div>
+          <div class="form-group">
+            <label for="preview_token_input">Dry-run preview token</label>
+            <input type="text" name="preview_token" id="preview_token_input" class="form-control" autocomplete="off">
+            <small class="form-text text-muted">Run a successful dry-run first; paste its token here.</small>
           </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-dismiss="modal">{{ t('Cancel') }}</button>
-          <button type="submit" class="btn btn-warning">{{ t('Execute_On_Target') }}</button>
+          <button type="submit" name="dry_run" value="1" class="btn btn-info">Run dry-run preview</button>
+          <button type="submit" name="dry_run" value="0" class="btn btn-warning">{{ t('Execute_On_Target') }}</button>
         </div>
       </form>
     </div>

@@ -24,13 +24,16 @@
     {% if min_price %}<input type="hidden" name="min_price" value="{{ min_price }}">{% endif %}
     {% if max_price %}<input type="hidden" name="max_price" value="{{ max_price }}">{% endif %}
     {% if in_stock_only %}<input type="hidden" name="in_stock_only" value="1">{% endif %}
-    <input type="search" name="q" value="{{ search or '' }}" placeholder="{{ t('search') }}" aria-label="{{ t('search') }}" data-search-autocomplete autocomplete="off">
+    <input type="search" name="q" value="{{ search or '' }}" placeholder="{{ t('search') }}" aria-label="{{ t('search') }}" data-search-autocomplete autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="psAutocomplete">
     <button type="submit" aria-label="{{ t('search') }}"><i class="fas fa-search" aria-hidden="true"></i></button>
   </form>
-  <div class="ps-autocomplete-results d-none" id="psAutocomplete"></div>
+  <div class="ps-autocomplete-results d-none" id="psAutocomplete" role="region" aria-label="{{ t('search') }}"></div>
   <form class="needs-validation ps-toolbar-row" method="get" action="{{ url_for('shop.catalog', slug=store.store_slug) }}">
     {% if search %}<input type="hidden" name="q" value="{{ search }}">{% endif %}
     {% if category_id %}<input type="hidden" name="category" value="{{ category_id }}">{% endif %}
+    {% if min_price %}<input type="hidden" name="min_price" value="{{ min_price }}">{% endif %}
+    {% if max_price %}<input type="hidden" name="max_price" value="{{ max_price }}">{% endif %}
+    {% if in_stock_only %}<input type="hidden" name="in_stock_only" value="1">{% endif %}
     <div class="ps-sort">
       <label for="sort-select">{{ t('sort_by') }}</label>
       <select id="sort-select" name="sort" data-action="submit-form">
@@ -90,15 +93,17 @@
     {% set available_val = row.available if row.available is defined else (row.stock if row.stock is defined else 0) %}
     {% set stock = available_val %}
     <article class="ps-card">
-      <a href="{{ url_for('shop.product_detail', slug=store.store_slug, product_id=product.id) }}" class="ps-card-img" aria-label="{{ product.get_display_name(lang) }}">
-        {% if product.image_url %}
-        <img src="{{ product.image_url }}" alt="{{ product.get_display_name(lang) }}" loading="lazy" decoding="async">
-        {% else %}
-        <div class="ps-placeholder"><i class="fas fa-box-open" aria-hidden="true"></i></div>
-        {% endif %}
-        <span class="ps-stock-badge {% if stock <= 0 %}ps-stock-out{% elif stock <= (store.low_stock_threshold if store.low_stock_threshold else 5) %}ps-stock-low{% else %}ps-stock-in{% endif %}">{% if stock <= 0 %}{{ t('out_of_stock') }}{% elif stock <= (store.low_stock_threshold if store.low_stock_threshold else 5) %}{{ t('low_stock') }}{% else %}{{ t('in_stock') }}{% endif %}</span>
-        <span class="ps-quick-view" data-quick-view data-product-id="{{ product.id }}" role="button" tabindex="0" aria-label="{{ t('quick_view') }}"><i class="fas fa-eye" aria-hidden="true"></i></span>
-      </a>
+      <div class="ps-card-img">
+        <a href="{{ url_for('shop.product_detail', slug=store.store_slug, product_id=product.id) }}" style="display:block;width:100%;height:100%" aria-label="{{ product.get_display_name(lang) }}">
+          {% if product.image_url %}
+          <img src="{{ product.image_url }}" alt="{{ product.get_display_name(lang) }}" loading="lazy" decoding="async">
+          {% else %}
+          <div class="ps-placeholder"><i class="fas fa-box-open" aria-hidden="true"></i></div>
+          {% endif %}
+          <span class="ps-stock-badge {% if stock <= 0 %}ps-stock-out{% elif stock <= (store.low_stock_threshold if store.low_stock_threshold else 5) %}ps-stock-low{% else %}ps-stock-in{% endif %}">{% if stock <= 0 %}{{ t('out_of_stock') }}{% elif stock <= (store.low_stock_threshold if store.low_stock_threshold else 5) %}{{ t('low_stock') }}{% else %}{{ t('in_stock') }}{% endif %}</span>
+        </a>
+        <button type="button" class="ps-quick-view" data-quick-view data-product-id="{{ product.id }}" aria-label="{{ t('quick_view') }}"><i class="fas fa-eye" aria-hidden="true"></i></button>
+      </div>
       <div class="ps-card-body">
         <div class="ps-card-head">
           <h3 class="ps-card-title"><a href="{{ url_for('shop.product_detail', slug=store.store_slug, product_id=product.id) }}">{{ product.get_display_name(lang) }}</a></h3>

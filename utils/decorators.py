@@ -3,7 +3,7 @@ from datetime import UTC
 from functools import wraps
 from typing import Any
 
-from flask import abort, flash, redirect, request, session, url_for
+from flask import abort, flash, g, redirect, request, session, url_for
 from flask_login import current_user
 
 from extensions import db
@@ -13,6 +13,62 @@ from utils.branching import branch_scope_id_for, report_branch_scope_id_for
 from utils.pos_features import POS_SUBFEATURES, plan_meets, pos_feature_enabled
 
 TWO_FACTOR_SESSION_KEY = "twofa_verified"
+# Set when an account created with ``force_password_reset=True`` logs in for
+# the first time; the app factory keeps the user on the change-password form.
+FORCE_PASSWORD_RESET_SESSION_KEY = "force_password_reset_user"
+
+
+def _is_restored_remember_session() -> bool:
+    """True when the identity came from a remember-cookie, not a password entry.
+
+    Flask-Login marks a cookie-restored session ``_fresh = False``. A TOTP
+    challenge also refreshes the session (see ``auth.verify_2fa``), so this
+    stays false once the second factor has actually been answered.
+    """
+    return session.get("_fresh") is False
+
+
+def _two_factor_challenge_missing(user) -> bool:
+    return getattr(user, "two_factor_enabled", False) is True and (
+        not session.get(TWO_FACTOR_SESSION_KEY) or _is_restored_remember_session()
+    )
+
+
+def _role_is_active(user) -> bool:
+    """A retired role grants no authority, even through a decorator bypass.
+
+    Role.is_active is the soft-retirement flag. The strict ``is False`` test
+    keeps legacy/mock principals (which have no real boolean there) working,
+    while a real deactivated role is refused everywhere authority is derived
+    from the role.
+    """
+    role = getattr(user, "role", None)
+    if role is None:
+        return True
+    return getattr(role, "is_active", True) is not False
+
+
+def _deny_inactive_role():
+    from flask_babel import gettext
+
+    reason = gettext("هذا الدور غير نشط ولا يمكن استخدام صلاحياته.")
+    g.denial_reason = reason
+    flash(reason, "danger")
+    abort(403)
+
+
+def _tenant_admin_surface_user(user) -> bool:
+    """Tenant super_admin keeps tenant admin surfaces after the split.
+
+    ``is_admin_surface_user`` is now the *platform* predicate (tenantless
+    only). A super_admin attached to a company is still that company's admin;
+    granting it here keeps the strict platform predicate honest without
+    locking a legitimate company administrator out of ledger administration.
+    """
+    if getattr(user, "tenant_id", None) is None:
+        return False
+    role = getattr(user, "role", None)
+    return bool(role and getattr(role, "slug", None) == RoleEnum.SUPER_ADMIN.value)
 
 
 def two_factor_required(f):
@@ -26,12 +82,47 @@ def two_factor_required(f):
 
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        if current_user.is_authenticated:
-            flag = getattr(current_user, "two_factor_enabled", False)
-            if flag is True and not session.get(TWO_FACTOR_SESSION_KEY):
-                return redirect(url_for("auth.verify_2fa"))
+        if current_user.is_authenticated and _two_factor_challenge_missing(current_user):
+            return redirect(url_for("auth.verify_2fa"))
         return f(*args, **kwargs)
 
+    return decorated_function
+
+
+def owner_two_factor_before_request():
+    """Blueprint-level 2FA gate for ``owner_bp``.
+
+    Register this directly as ``@owner_bp.before_request`` so *every* route in
+    the owner panel — not just the two that currently carry the decorator —
+    re-challenges an enrolled platform owner. Tenant surfaces sharing the
+    blueprint (e.g. the company dashboard) and anonymous requests are left to
+    their own guards. Break-glass master logins are exempt because the login
+    path stamps the challenge marker for them.
+    """
+    if not current_user.is_authenticated:
+        return None
+    if not is_global_owner_user(current_user):
+        return None
+    if not _two_factor_challenge_missing(current_user):
+        return None
+    target = request.full_path if request.query_string else request.path
+    logging.getLogger(__name__).info(
+        "Owner panel 2FA challenge required for user %s", getattr(current_user, "username", "?")
+    )
+    return redirect(url_for("auth.verify_2fa", next=target))
+
+
+def owner_two_factor_required(f):
+    """Per-route form of :func:`owner_two_factor_before_request`."""
+
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        denied = owner_two_factor_before_request()
+        if denied is not None:
+            return denied
+        return f(*args, **kwargs)
+
+    decorated_function._required_guard = "owner_two_factor"
     return decorated_function
 
 
@@ -53,12 +144,17 @@ def permission_required(permission_code):
                 flash("الرجاء تسجيل الدخول أولاً", "warning")
                 return redirect(url_for("auth.login"))
 
+            if not _role_is_active(current_user):
+                return _deny_inactive_role()
+
             if is_global_owner_user(current_user):
                 return f(*args, **kwargs)
 
             code = permission_code.value if isinstance(permission_code, PermissionEnum) else permission_code
             if not current_user.has_permission(code):
-                flash(f"ليس لديك صلاحية للوصول لهذه الصفحة — الصلاحية المطلوبة: {code}", "danger")
+                reason = f"ليس لديك صلاحية للوصول لهذه الصفحة — الصلاحية المطلوبة: {code}"
+                flash(reason, "danger")
+                g.denial_reason = reason
                 abort(403)
 
             return f(*args, **kwargs)
@@ -79,13 +175,18 @@ def any_permission_required(*permission_codes):
                 flash("الرجاء تسجيل الدخول أولاً", "warning")
                 return redirect(url_for("auth.login"))
 
+            if not _role_is_active(current_user):
+                return _deny_inactive_role()
+
             if is_global_owner_user(current_user):
                 return f(*args, **kwargs)
 
             codes = [c.value if isinstance(c, PermissionEnum) else c for c in permission_codes if c]
             allowed = any(current_user.has_permission(code) for code in codes)
             if not allowed:
-                flash(f"ليس لديك صلاحية للوصول لهذه الصفحة — الصلاحية المطلوبة: {' / '.join(codes)}", "danger")
+                reason = f"ليس لديك صلاحية للوصول لهذه الصفحة — الصلاحية المطلوبة: {' / '.join(codes)}"
+                flash(reason, "danger")
+                g.denial_reason = reason
                 abort(403)
 
             return f(*args, **kwargs)
@@ -106,7 +207,9 @@ def admin_required(f):
             flash("الرجاء تسجيل الدخول أولاً", "warning")
             return redirect(url_for("auth.login"))
 
-        if not is_admin_surface_user(current_user):
+        if not _role_is_active(current_user):
+            return _deny_inactive_role()
+        if not (is_admin_surface_user(current_user) or _tenant_admin_surface_user(current_user)):
             flash("هذه الصفحة للإدارة فقط", "danger")
             abort(403)
 
@@ -130,7 +233,13 @@ def finance_admin_required(f):
         if not current_user.is_authenticated:
             flash("الرجاء تسجيل الدخول أولاً", "warning")
             return redirect(url_for("auth.login"))
-        if is_global_owner_user(current_user) or is_admin_surface_user(current_user):
+        if not _role_is_active(current_user):
+            return _deny_inactive_role()
+        if (
+            is_global_owner_user(current_user)
+            or is_admin_surface_user(current_user)
+            or _tenant_admin_surface_user(current_user)
+        ):
             return f(*args, **kwargs)
         role = getattr(current_user, "role", None)
         slug = getattr(role, "slug", None) if role else None
@@ -152,6 +261,9 @@ def seller_or_above(f):
             flash("الرجاء تسجيل الدخول أولاً", "warning")
             return redirect(url_for("auth.login"))
 
+        if not _role_is_active(current_user):
+            return _deny_inactive_role()
+
         from utils.constants import ROLE_LEVELS
 
         user_slug = getattr(getattr(current_user, "role", None), "slug", None)
@@ -172,13 +284,27 @@ def super_admin_required(f):
 
 def owner_required(f):
     """لوحة المالك: owner أو developer فقط."""
+    denial_text = "هذه الصفحة مخصصة لمالك المنصة فقط وليست متاحة لحسابك."
 
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if not current_user.is_authenticated:
+            flash(denial_text, "warning")
+            g.denial_reason = denial_text
+            abort(404)
+
+        # A retired role grants no authority. The one deliberate exception is
+        # the tenantless platform owner: they must still be able to reach the
+        # owner panel to reactivate a role they retired by mistake.
+        owner_recovery = getattr(current_user, "is_owner", False) and getattr(current_user, "tenant_id", None) is None
+        if not _role_is_active(current_user) and not owner_recovery:
+            flash(denial_text, "danger")
+            g.denial_reason = denial_text
             abort(404)
 
         if not is_global_owner_user(current_user):
+            flash(denial_text, "danger")
+            g.denial_reason = denial_text
             abort(404)
 
         return f(*args, **kwargs)
@@ -201,6 +327,9 @@ def owner_only(f):
         # must not reach platform-wide surfaces (vault, fees, packages).
         from utils.auth_helpers import is_global_owner_user
 
+        owner_recovery = getattr(current_user, "is_owner", False) and getattr(current_user, "tenant_id", None) is None
+        if not _role_is_active(current_user) and not owner_recovery:
+            abort(403)
         if not is_global_owner_user(current_user):
             abort(403)
         return f(*args, **kwargs)
@@ -218,6 +347,9 @@ def company_admin_required(f):
                 abort(404)
             flash("الرجاء تسجيل الدخول أولاً", "warning")
             return redirect(url_for("auth.login"))
+
+        if not _role_is_active(current_user):
+            return _deny_inactive_role()
 
         # The platform owner is the developer: no tenant surface is hidden
         # from them. Tenant-scoped pages render with the owner's own context.
@@ -249,6 +381,9 @@ def owner_or_company_admin(f):
             flash("الرجاء تسجيل الدخول أولاً", "warning")
             return redirect(url_for("auth.login"))
 
+        if not _role_is_active(current_user):
+            return _deny_inactive_role()
+
         if is_global_owner_user(current_user):
             return f(*args, **kwargs)
 
@@ -269,6 +404,9 @@ def branch_manager_required(f):
     def decorated_function(*args, **kwargs):
         if not current_user.is_authenticated:
             abort(404)
+
+        if not _role_is_active(current_user):
+            return _deny_inactive_role()
 
         if not (
             current_user.is_owner
@@ -291,6 +429,9 @@ def accountant_required(f):
     def decorated_function(*args, **kwargs):
         if not current_user.is_authenticated:
             abort(404)
+
+        if not _role_is_active(current_user):
+            return _deny_inactive_role()
 
         if not (
             current_user.is_owner

@@ -296,27 +296,71 @@ class EInvoiceService:
         if order is None:
             return None
 
+        # An order-level discount is visible on the document: every line is
+        # passed net of the share of that discount it carried, and the UBL
+        # LineExtensionAmount (built from ``subtotal``) is the discounted,
+        # tax-exclusive amount. Passing the pre-discount subtotal here used
+        # to show a document whose line total and taxable amount disagreed
+        # with what the customer actually paid.
+        def _money(value) -> Decimal:
+            try:
+                return Decimal(str(value or 0))
+            except (TypeError, ValueError, ArithmeticError):
+                return Decimal("0")
+
+        discount = _money(getattr(invoice, "discount_total_value", None)) or (
+            _money(getattr(invoice, "subtotal", None))
+            * _money(getattr(invoice, "discount_total_percent", None))
+            / Decimal("100")
+        ).quantize(Decimal("0.001"))
+        part_lines = [line for line in list(order.lines) if not getattr(line, "is_archived", False)]
+        service_lines = [line for line in list(order.services_lines) if not getattr(line, "is_archived", False)]
+        gross_lines = sum(
+            (_money(getattr(line, "line_total", None)) for line in part_lines + service_lines), Decimal("0")
+        )
+        includes_vat = bool(getattr(order, "prices_include_vat", False))
+
+        def _net_line(line, fallback_share: Decimal | None = None) -> Decimal:
+            # The line's stored taxable amount already has both discounts and
+            # the tax treatment applied. Service lines have no such column,
+            # so derive their share of the order discount here.
+            stored = getattr(line, "taxable_amount", None)
+            if stored is not None and _money(stored) > 0:
+                return _money(stored)
+            share = getattr(line, "aggregate_discount", None)
+            share = _money(share) if share is not None else (fallback_share or Decimal("0"))
+            net = _money(getattr(line, "line_total", None)) - share
+            if includes_vat:
+                net -= _money(getattr(line, "tax_amount", None))
+            return max(net, Decimal("0"))
+
         lines = []
-        for line in list(order.lines):
+        for line in part_lines:
             lines.append(
                 SimpleNamespace(
                     quantity=line.quantity,
                     unit_price=line.unit_price,
-                    line_total=line.line_total,
+                    line_total=_net_line(line),
                     product=line.product,
                     product_id=line.product_id,
                     tax_category=getattr(line.product, "tax_category", "standard") or "standard",
                 )
             )
-        for service_line in list(order.services_lines):
+        for service_line in service_lines:
+            gross = _money(getattr(service_line, "line_total", None))
+            share = (discount * gross / gross_lines).quantize(Decimal("0.001")) if gross_lines > 0 else Decimal("0")
+            # A service carries the tenant's statutory VAT like a part. A
+            # zero-rated service must not be filed under the standard
+            # category just because it has no product row to read it from.
+            category = "zero" if _money(getattr(service_line, "tax_rate", None)) == 0 else "standard"
             lines.append(
                 SimpleNamespace(
                     quantity=Decimal("1"),
                     unit_price=service_line.unit_price,
-                    line_total=service_line.line_total,
+                    line_total=_net_line(service_line, fallback_share=share),
                     product=None,
                     product_id=None,
-                    tax_category="standard",
+                    tax_category=category,
                 )
             )
 
@@ -329,7 +373,8 @@ class EInvoiceService:
             currency=invoice.currency,
             exchange_rate=invoice.exchange_rate,
             tax_rate=invoice.tax_rate,
-            subtotal=invoice.subtotal,
+            # Post-discount, tax-exclusive: the UBL line-extension total.
+            subtotal=_money(getattr(invoice, "taxable_amount", None)),
             taxable_amount=invoice.taxable_amount,
             tax_amount=invoice.tax_amount,
             total_amount=invoice.total_amount,

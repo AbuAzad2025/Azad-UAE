@@ -4,6 +4,7 @@ SaaS Provisioning Service — activates a purchased package onto a tenant.
 
 from __future__ import annotations
 
+import calendar
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -13,6 +14,38 @@ from extensions import db
 from utils.db_safety import atomic_transaction
 
 logger = logging.getLogger(__name__)
+
+_VALID_DURATIONS = frozenset({"monthly", "annual", "trial", "lifetime"})
+
+
+def _as_utc(value):
+    """Compare naive legacy timestamps with UTC ones without shifting the date."""
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _calendar_months_after(start: datetime, months: int) -> datetime:
+    """Add calendar months (clamped to the last day of the target month)."""
+    year = start.year + (start.month - 1 + months) // 12
+    month = (start.month - 1 + months) % 12 + 1
+    day = min(start.day, calendar.monthrange(year, month)[1])
+    return start.replace(year=year, month=month, day=day)
+
+
+def _purchase_duration(purchase) -> str | None:
+    """Carry the buyer's chosen duration into provisioning."""
+    details = getattr(purchase, "payment_details", None) or {}
+    duration = details.get("duration_type") or getattr(purchase, "duration_type", None)
+    if not duration:
+        return None
+    duration = str(duration).strip().lower()
+    aliases = {"year": "annual", "yearly": "annual", "month": "monthly", "perpetual": "lifetime"}
+    duration = aliases.get(duration, duration)
+    return duration if duration in _VALID_DURATIONS else None
+
 
 # ── Standard commercial package tiers (single source of truth) ──
 # -1 means "unlimited". Ids/slugs are stable; seed_packages() is idempotent.
@@ -152,34 +185,36 @@ DEFAULT_PACKAGES: tuple[dict, ...] = (
 
 
 def seed_packages() -> dict:
-    """Idempotently upsert the standard commercial package tiers by slug.
+    """Insert the standard commercial package tiers by slug — never update.
 
-    Returns {"created": [...], "updated": [...]} slug lists.
+    An owner-edited package is a price/limit decision, not seed data. Upserting
+    on every boot silently reset those edits, so existing slugs are left
+    untouched. Returns {"created": [...], "updated": []} slug lists.
     """
     from models.package import Package
 
-    created, updated = [], []
+    created: list[str] = []
+    unchanged: list[str] = []
     with atomic_transaction("seed_packages"):
         for spec in DEFAULT_PACKAGES:
-            pkg = Package.query.filter_by(slug=spec["slug"]).first()
-            if pkg is None:
-                pkg = Package(slug=spec["slug"])
-                db.session.add(pkg)
-                created.append(spec["slug"])
-            else:
-                updated.append(spec["slug"])
+            if Package.query.filter_by(slug=spec["slug"]).first() is not None:
+                # Report it for compatibility, but never write to an
+                # owner-edited tier on a repeat run.
+                unchanged.append(spec["slug"])
+                continue
+            pkg = Package(slug=spec["slug"])
             for key, value in spec.items():
-                if key == "slug":
-                    continue
                 if key == "price":
                     from decimal import Decimal
 
                     value = Decimal(str(value))
                 setattr(pkg, key, value)
             pkg.is_active = True
+            db.session.add(pkg)
+            created.append(spec["slug"])
         db.session.flush()
-    logger.info("seed_packages: created=%s updated=%s", created, updated)
-    return {"created": created, "updated": updated}
+    logger.info("seed_packages: created=%s (existing packages untouched)", created)
+    return {"created": created, "updated": unchanged}
 
 
 class SaaSProvisioningError(Exception):
@@ -192,8 +227,19 @@ class SaaSProvisioningService:
         tenant_id: int,
         package_id: int,
         duration_type: str = "monthly",
+        *,
+        purchase_id: int | None = None,
+        require_purchase: bool = False,
+        owner_override: bool = False,
+        commit: bool = True,
     ) -> dict:
-        from models.package import Package
+        """Activate a package onto a tenant.
+
+        ``purchase_id`` / ``require_purchase`` prove ownership of the tenant
+        and package; a gateway-verified status is additionally required unless
+        ``owner_override`` is passed by an owner acting through a route.
+        """
+        from models.package import Package, PackagePurchase
         from models.tenant import Tenant
 
         tenant = db.session.get(Tenant, tenant_id)
@@ -204,31 +250,87 @@ class SaaSProvisioningService:
         if not package or not package.is_active:
             raise SaaSProvisioningError(f"Package {package_id} not found or inactive")
 
+        # A webhook/API caller may name any tenant id. Provisioning a package
+        # for that tenant is only safe when a purchase row actually links the
+        # two. Owner-driven plan changes pass neither flag (an owner may set a
+        # plan directly), but they must never be used as a webhook shortcut.
+        purchase = None
+        if purchase_id is not None:
+            purchase = db.session.get(PackagePurchase, int(purchase_id))
+            if (
+                purchase is None
+                or int(purchase.tenant_id or 0) != int(tenant_id)
+                or int(purchase.package_id or 0) != int(package_id)
+            ):
+                raise SaaSProvisioningError("Purchase does not belong to this tenant and package")
+        elif require_purchase:
+            purchase = PackagePurchase.query.filter_by(
+                tenant_id=int(tenant_id),
+                package_id=int(package_id),
+            ).first()
+            if purchase is None:
+                raise SaaSProvisioningError("No purchase belongs to this tenant and package")
+
+        # A purchase link alone proves ownership, not payment. The gateway
+        # path stamps a signed status before calling us; an owner may bypass
+        # that guard explicitly from the owner panel.
+        if purchase is not None and not owner_override:
+            from services.auto_approval_service import has_verified_gateway_payment
+
+            if not has_verified_gateway_payment(purchase):
+                from models.donation import Donation
+
+                linked = Donation.query.filter(
+                    Donation.transaction_type == "purchase",
+                    Donation.customer_email == getattr(purchase, "customer_email", None),
+                    Donation.package == getattr(package, "slug", None),
+                ).first()
+                if linked is None or not has_verified_gateway_payment(linked):
+                    raise SaaSProvisioningError("Purchase has no verified gateway payment")
+
+        carried_duration = _purchase_duration(purchase) if purchase is not None else None
+        if carried_duration:
+            duration_type = carried_duration
+        duration_type = str(duration_type or "monthly").strip().lower()
+        aliases = {"year": "annual", "yearly": "annual", "month": "monthly", "perpetual": "lifetime"}
+        duration_type = aliases.get(duration_type, duration_type)
+        if duration_type not in _VALID_DURATIONS:
+            duration_type = "monthly"
+
         now = datetime.now(UTC)
+        # Renewals extend the current term rather than restarting the clock:
+        # buying another month a week before expiry must not lose that week.
+        current_end = _as_utc(getattr(tenant, "subscription_end", None))
+        start = max(now, current_end) if current_end and current_end > now else now
 
         if duration_type == "lifetime":
             subscription_end = None
             is_trial = False
         elif duration_type == "annual":
-            subscription_end = now + timedelta(days=365)
+            subscription_end = _calendar_months_after(start, 12)
             is_trial = False
         elif duration_type == "trial":
-            subscription_end = now + timedelta(days=7)
+            subscription_end = start + timedelta(days=7)
             is_trial = True
-            duration_type = "trial"
         else:
-            subscription_end = now + timedelta(days=30)
+            subscription_end = _calendar_months_after(start, 1)
             is_trial = False
 
         tenant.subscription_plan = package.slug
         tenant.subscription_plan_duration = duration_type
-        tenant.subscription_start = now
+        tenant.subscription_start = start
         tenant.subscription_end = subscription_end
         tenant.is_trial = is_trial
 
         package.apply_to_tenant(tenant)
 
-        with atomic_transaction("saas_provisioning_activate"):
+        # A caller that already owns a transaction (tenant onboarding) asks for
+        # a flush only, so activation cannot commit half of that boundary.
+        # Standalone callers keep the historical single-step commit.
+        if commit:
+            with atomic_transaction("saas_provisioning_activate"):
+                db.session.flush()
+        else:
             db.session.flush()
 
         logger.info(
@@ -258,14 +360,15 @@ class SaaSProvisioningService:
         }
 
     @staticmethod
-    def sync_tenant_package_flags(tenant_id: int) -> list[str]:
-        """Backfill a tenant's module flags from its active Package.
+    def sync_tenant_package_flags(tenant_id: int, *, commit: bool = True) -> list[str]:
+        """Backfill a tenant's module flags *and limits* from its active Package.
 
-        Safe for existing tenants: only flags with a real package counterpart
-        are touched, and flags the owner can override per tenant
-        (allow_custom_integrations) are deliberately skipped. Idempotent.
+        Safe for existing tenants: only columns with a real package counterpart
+        are touched, and the flag the owner can override per tenant
+        (allow_custom_integrations) is deliberately skipped. Idempotent.
+        Pass ``commit=False`` when the caller already owns the transaction.
         """
-        from models.package import TENANT_FLAG_COLUMNS, Package
+        from models.package import TENANT_FLAG_COLUMNS, TENANT_LIMIT_COLUMNS, Package
         from models.tenant import Tenant
 
         tenant = db.session.get(Tenant, int(tenant_id))
@@ -276,18 +379,27 @@ class SaaSProvisioningService:
             return []
 
         changed: list[str] = []
-        for col in TENANT_FLAG_COLUMNS:
+        for col in TENANT_FLAG_COLUMNS + TENANT_LIMIT_COLUMNS:
             if col == "allow_custom_integrations":
                 continue  # per-tenant override exists in the owner panel
             value = getattr(package, col, None)
             if value is None:
                 continue
-            value = bool(value)
-            if bool(getattr(tenant, col, False)) != value:
+            current = getattr(tenant, col, None)
+            if col in TENANT_LIMIT_COLUMNS:
+                differs = int(current) != int(value) if current is not None else True
+                value = int(value)
+            else:
+                value = bool(value)
+                differs = bool(current) != value
+            if differs:
                 setattr(tenant, col, value)
                 changed.append(col)
         if changed:
-            with atomic_transaction("sync_tenant_package_flags"):
+            if commit:
+                with atomic_transaction("sync_tenant_package_flags"):
+                    db.session.flush()
+            else:
                 db.session.flush()
         return changed
 
@@ -305,9 +417,39 @@ class SaaSProvisioningService:
         change → no template re-application). Caller wraps in an atomic
         transaction. Returns True when a package template was applied.
         """
-        from models.package import Package
+        from models.package import TENANT_FLAG_COLUMNS, TENANT_LIMIT_COLUMNS, Package
 
-        plan_changed = plan is not None and plan != tenant.subscription_plan
+        if duration is not None:
+            duration = str(duration).strip().lower()
+            duration = {"year": "annual", "yearly": "annual", "month": "monthly", "perpetual": "lifetime"}.get(
+                duration, duration
+            )
+            if duration not in _VALID_DURATIONS:
+                raise SaaSProvisioningError(f"Invalid subscription duration: {duration}")
+        if isinstance(is_trial, str):
+            is_trial = is_trial.strip().lower() in {"1", "true", "on", "yes"}
+
+        old_slug = (tenant.subscription_plan or "").lower()
+        plan_changed = plan is not None and plan != old_slug
+        # A manual override is a value that differs from the *old* package's
+        # template. Snapshot those before applying the new plan, then put them
+        # back: a plan change replaces the template, never the owner's explicit
+        # per-tenant decisions (and needs no provenance column).
+        overrides: dict[str, object] = {}
+        if plan_changed:
+            old_package = Package.query.filter_by(slug=old_slug, is_active=True).first()
+            if old_package is not None:
+                for col in TENANT_LIMIT_COLUMNS + TENANT_FLAG_COLUMNS + ("enable_pos",):
+                    template = getattr(old_package, col, None)
+                    current = getattr(tenant, col, None)
+                    if template is None or current is None:
+                        continue
+                    if col in TENANT_FLAG_COLUMNS or col == "enable_pos":
+                        differs = bool(current) != bool(template)
+                    else:
+                        differs = int(current) != int(template)
+                    if differs:
+                        overrides[col] = current
         tenant.apply_subscription_plan(plan, duration, is_trial)
         if not plan_changed:
             return False
@@ -315,6 +457,8 @@ class SaaSProvisioningService:
         if package is None:
             return False
         package.apply_to_tenant(tenant)
+        for col, value in overrides.items():
+            setattr(tenant, col, value)
         logger.info("Tenant %s plan changed to %s — package template applied", tenant.id, plan)
         return True
 

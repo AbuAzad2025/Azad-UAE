@@ -27,6 +27,12 @@
       </div>
     </div>
     <div class="card-body">
+      <div class="alert {% if overall_status == 'healthy' %}alert-success{% elif overall_status == 'warning' %}alert-warning{% else %}alert-danger{% endif %}">
+        <strong>Overall status</strong>: {{ overall_status|default('unknown') }}
+        {% if full_check and full_check.checks %}
+          <span class="small">— {% for name, check in full_check.checks.items() %}{{ name }}: {{ check.status|default('unknown') }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+        {% endif %}
+      </div>
       <div class="row">
         <div class="col-md-3">
           {% set cpu_status = health.cpu.status|default('unknown') %}

@@ -1,8 +1,10 @@
 {% extends 'base.html' %}
 
-{% block title %}{{ tenant_name_ar or company_name_ar }} - {{ _('سند القبض') }} #{{ receipt.receipt_number }}{% endblock %}
+{% set document_label = _('سند الصرف') if is_payment else _('سند القبض') %}
+{% set document_number = receipt.payment_number if is_payment else receipt.receipt_number %}
+{% block title %}{{ tenant_name_ar or company_name_ar }} - {{ document_label }} #{{ document_number }}{% endblock %}
 
-{% block page_title %}{{ _('سند القبض') }} {{ _('رقم') }}: {{ receipt.receipt_number }}{% endblock %}
+{% block page_title %}{{ document_label }} {{ _('رقم') }}: {{ document_number }}{% endblock %}
 
 
 {% block content %}
@@ -97,7 +99,7 @@
 
           
 
-          <dt class="col-sm-5">{{ _('العميل') }}:</dt>
+          <dt class="col-sm-5">{{ _('المورد') if is_payment else _('العميل') }}:</dt>
 
           <dd class="col-sm-7">
 
@@ -163,7 +165,7 @@
 
           <dt class="col-sm-5">{{ _('طريقة الدفع') }}:</dt>
 
-          <dd class="col-sm-7"><span class="badge badge-success">{{ receipt.payment_method }}</span></dd>
+          <dd class="col-sm-7"><span class="badge badge-success">{% if receipt.payment_method == 'cash' %}{{ _('نقدي') }}{% elif receipt.payment_method == 'card' %}{{ _('بطاقة ائتمان') }}{% elif receipt.payment_method == 'bank_transfer' %}{{ _('تحويل بنكي') }}{% elif receipt.payment_method == 'cheque' %}{{ _('شيك') }}{% elif receipt.payment_method == 'e_wallet' %}{{ _('محفظة إلكترونية') }}{% else %}{{ receipt.payment_method }}{% endif %}</span></dd>
 
           
 
@@ -213,13 +215,25 @@
 
           <dt class="col-sm-5">{{ _('حالة السند') }}:</dt>
 
-          <dd class="col-sm-7"><span class="badge badge-danger"><i class="fas fa-times-circle" aria-hidden="true"></i> {{ _('مرفوض / غير مؤكد') }}</span></dd>
+          <dd class="col-sm-7">
+            {% if receipt.rejection_reason %}
+            <span class="badge badge-danger"><i class="fas fa-times-circle" aria-hidden="true"></i> {{ _('مرفوض') }}</span>
+            {% else %}
+            <span class="badge badge-warning"><i class="fas fa-clock" aria-hidden="true"></i> {{ _('معلق') }}</span>
+            {% endif %}
+          </dd>
 
           {% elif receipt.confirmation_date %}
 
           <dt class="col-sm-5">{{ _('تاريخ التسوية / التأكيد') }}:</dt>
 
           <dd class="col-sm-7"><span class="badge badge-success"><i class="fas fa-check-circle" aria-hidden="true"></i> {{ receipt.confirmation_date.strftime('%Y-%m-%d %H:%M') }}</span></dd>
+
+          {% else %}
+
+          <dt class="col-sm-5">{{ _('حالة السند') }}:</dt>
+
+          <dd class="col-sm-7"><span class="badge badge-success"><i class="fas fa-check-circle" aria-hidden="true"></i> {{ _('مؤكد') }}</span></dd>
 
           {% endif %}
 
@@ -284,7 +298,29 @@
 
             {% set source_info = receipt.get_source_info() if not is_payment else None %}
 
-            {% if source_info %}
+            {% if allocations is defined and allocations %}
+
+              {% for allocation in allocations %}
+
+              <tr>
+
+                <td>
+                  {% if allocation.sale is defined and allocation.sale %}
+                    {{ allocation.sale.sale_number }}
+                  {% elif allocation.sale_number is defined and allocation.sale_number %}
+                    {{ allocation.sale_number }}
+                  {% else %}
+                    {{ _('فاتورة') }} #{{ allocation.sale_id }}
+                  {% endif %}
+                </td>
+
+                <td>{{ format_currency(allocation.amount, allocation.currency) }}</td>
+
+              </tr>
+
+              {% endfor %}
+
+            {% elif source_info %}
 
               <tr>
 

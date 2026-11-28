@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, datetime
+import logging
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from flask_babel import gettext
@@ -7,6 +8,37 @@ from flask_babel import gettext
 from extensions import db
 from models.gl import GLJournalEntry
 from models.journal_entry_audit import JournalEntryAudit
+
+logger = logging.getLogger(__name__)
+
+
+def _as_datetime(value):
+    """Normalize a form date (or a backdated date) at the service boundary.
+
+    GLJournalEntry.entry_date is a DateTime. Passing a bare ``date`` from a
+    form makes SQLite store midnight as a string and makes the period guard
+    operate on the wrong type, so the conversion happens here, once.
+    """
+    if value is None or isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime.combine(value, datetime.min.time(), tzinfo=UTC)
+    if isinstance(value, str):
+        text = value.strip().replace("Z", "+00:00")
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return datetime.strptime(text[:10], "%Y-%m-%d").replace(tzinfo=UTC)
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return value
+
+
+def _audit_value(value):
+    """Keep audit snapshots exact: Decimal → str, never a lossy float."""
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
+
 
 # ── Allowed state transitions ───────────────────────────────────────────
 _VALID_TRANSITIONS = {
@@ -26,26 +58,23 @@ class AdvancedJournalEntryManager:
 
     @staticmethod
     def _entry_or_404(entry_id, tenant_id=None):
-        from werkzeug.exceptions import NotFound
+        from werkzeug.exceptions import Forbidden, NotFound
 
+        from utils import tenanting
         from utils.gl_tenant import active_tenant_id, gl_entry_query
 
+        # The tenant is mandatory. A caller may never look an entry up by its
+        # global primary key and then adopt that row's tenant: that turns any
+        # guessed id into a cross-tenant mutation. The active tenant is the only
+        # fallback, and background callers must pass one explicitly.
         tid = tenant_id if tenant_id is not None else active_tenant_id()
         if tid is None:
-            from services.gl_helpers import resolve_tenant_id
-
             try:
-                tid = resolve_tenant_id(strict=True)
-            except (ValueError, RuntimeError):
-                # Internal/background callers have no request tenant. Resolve
-                # the entry by its global primary key and re-scope by *its own*
-                # tenant: there is no caller tenant to leak across here, and
-                # every subsequent lookup stays tenant-scoped. HTTP routes
-                # always carry an active tenant or pass one explicitly.
-                found = gl_entry_query().filter_by(id=entry_id).first()
-                if found is None:
-                    raise NotFound()
-                tid = found.tenant_id
+                tid = tenanting.require_active_tenant_id()
+            except Forbidden:
+                raise NotFound() from None
+        if tid is None or int(tid) < 0:
+            raise NotFound()
         entry = gl_entry_query(tenant_id=tid).filter_by(id=entry_id).first()
         if not entry:
             raise NotFound()
@@ -121,7 +150,7 @@ class AdvancedJournalEntryManager:
             entry.validation_errors = None
 
         AdvancedJournalEntryManager._log_audit(
-            entry.id,
+            entry,
             "validate",
             None,
             entry.to_dict(),
@@ -135,9 +164,12 @@ class AdvancedJournalEntryManager:
     # ── Create ───────────────────────────────────────────────────────────
 
     @staticmethod
-    def create_entry_with_validation(description, lines, entry_date=None, notes=None, created_by=None, **kwargs):
+    def create_entry_with_validation(
+        description, lines, entry_date=None, notes=None, created_by=None, tenant_id=None, **kwargs
+    ):
         """إنشاء قيد — defaults to 'draft' so it must be validated before posting."""
         from services.gl_service import GLService
+        from utils.gl_tenant import assert_caller_tenant
 
         # Inline balance check (fast-fail before DB round-trip)
         total_debit = sum((Decimal(str(line.get("debit", 0))) for line in lines), Decimal("0"))
@@ -153,27 +185,36 @@ class AdvancedJournalEntryManager:
 
                 account = get_gl_account_by_code(
                     account_code,
-                    tenant_id=kwargs.get("tenant_id") or active_tenant_id(),
+                    tenant_id=tenant_id or active_tenant_id(),
                 )
                 if account and account.is_header:
                     raise ValueError(gettext(f"لا يمكن القيد على الحساب الرئيسي: {account.full_name}"))
 
+        # ``branch_id`` is consumed here rather than left in **kwargs: the
+        # reversal path passes it explicitly and forwarding it twice raises a
+        # TypeError before the entry is even created.
+        branch_id = kwargs.pop("branch_id", None)
         entry = GLService.create_manual_entry(
             description=description,
             lines=lines,
-            entry_date=entry_date,
+            entry_date=_as_datetime(entry_date),
             notes=notes,
             created_by=created_by,
-            branch_id=kwargs.get("branch_id"),
+            tenant_id=tenant_id,
+            branch_id=branch_id,
             **kwargs,
         )
+
+        # A caller-supplied tenant may never differ from the tenant the entry
+        # was actually derived from (record/user/branch/active context).
+        assert_caller_tenant(entry.tenant_id)
 
         # Set initial status to 'draft' (new entries must be validated)
         entry.status = "draft"
         entry.is_posted = False
 
         AdvancedJournalEntryManager._log_audit(
-            entry.id,
+            entry,
             "create",
             None,
             entry.to_dict(),
@@ -185,7 +226,7 @@ class AdvancedJournalEntryManager:
     # ── Update (draft only) ──────────────────────────────────────────────
 
     @staticmethod
-    def update_entry(entry_id, updates, updated_by, reason=None, commit=True):
+    def update_entry(entry_id, updates, updated_by, reason=None, commit=True, tenant_id=None):
         """تحديث قيد محاسبي — only draft entries.
 
         Args:
@@ -194,8 +235,9 @@ class AdvancedJournalEntryManager:
             updated_by: User ID performing the update.
             reason: Optional reason for the update (audit log).
             commit: If False, changes stay in the session without committing.
+            tenant_id: Active tenant supplied by the caller (routes always pass it).
         """
-        entry = AdvancedJournalEntryManager._entry_or_404(entry_id)
+        entry = AdvancedJournalEntryManager._entry_or_404(entry_id, tenant_id)
         if entry.status not in ("draft", "error"):
             raise ValueError(gettext(f"لا يمكن تعديل قيد بحالة: {entry.status}"))
 
@@ -213,7 +255,7 @@ class AdvancedJournalEntryManager:
 
         entry.updated_at = datetime.now(UTC)
         AdvancedJournalEntryManager._log_audit(
-            entry_id,
+            entry,
             "update",
             old_values,
             entry.to_dict(),
@@ -251,11 +293,15 @@ class AdvancedJournalEntryManager:
             raise ValueError(
                 f"Entry must be validated before posting (current status: {entry.status}). Run validate_entry() first."
             )
+        # The old-value snapshot must be taken BEFORE the state transition;
+        # taking it after made the audit show identical old/new states and hid
+        # exactly the change the log exists to record.
+        old_values = entry.to_dict()
         AdvancedJournalEntryManager._transition(entry, "posted", user_id=posted_by)
         AdvancedJournalEntryManager._log_audit(
-            entry_id,
+            entry,
             "post",
-            entry.to_dict(),
+            old_values,
             entry.to_dict(),
             f"Posting: {post_notes or ''}",
             posted_by,
@@ -267,9 +313,9 @@ class AdvancedJournalEntryManager:
     # ── Reverse (posted only) ────────────────────────────────────────────
 
     @staticmethod
-    def reverse_entry_advanced(entry_id, reversed_by, reason, create_reversal_entry=True):
+    def reverse_entry_advanced(entry_id, reversed_by, reason, create_reversal_entry=True, tenant_id=None):
         """عكس قيد محاسبي — creates a reversing entry."""
-        entry = AdvancedJournalEntryManager._entry_or_404(entry_id)
+        entry = AdvancedJournalEntryManager._entry_or_404(entry_id, tenant_id)
         if entry.is_reversed:
             raise ValueError(gettext("القيد معكوس مسبقاً"))
         if entry.status != "posted":
@@ -286,14 +332,27 @@ class AdvancedJournalEntryManager:
                         "debit": line.credit,
                         "credit": line.debit,
                         "description": gettext(f"عكس: {line.description or ''}"),
+                        # A reversal must keep the original analytical
+                        # dimensions. Dropping them silently moved the whole
+                        # reversed amount to the actor's branch/warehouse and
+                        # corrupted branch, warehouse and partner reports.
+                        "branch_id": getattr(line, "branch_id", None),
+                        "warehouse_id": getattr(line, "warehouse_id", None),
+                        "cost_center_id": getattr(line, "cost_center_id", None),
+                        "profit_center_id": getattr(line, "profit_center_id", None),
+                        "partner_id": getattr(line, "partner_id", None),
                     }
                 )
             reversal_entry = AdvancedJournalEntryManager.create_entry_with_validation(
                 description=gettext(f"عكس القيد {entry.entry_number}"),
                 lines=reversal_lines,
-                entry_date=datetime.now().date(),
+                entry_date=_as_datetime(datetime.now(UTC)),
                 notes=gettext(f"سبب العكس: {reason}"),
                 created_by=reversed_by,
+                # The reversal belongs to the original entry's tenant/branch,
+                # never to a branch inferred from the actor or request.
+                tenant_id=entry.tenant_id,
+                branch_id=entry.branch_id,
             )
             # entry_type is set here rather than passed in.
             # create_entry_with_validation forwards **kwargs straight to
@@ -308,8 +367,18 @@ class AdvancedJournalEntryManager:
             # returned object is equivalent and cannot reach that signature.
             reversal_entry.entry_type = "reversing"
             # Auto-validate and post the reversal atomically (no intermediate commits)
-            AdvancedJournalEntryManager.validate_entry(reversal_entry.id, validated_by=reversed_by, commit=False)
-            AdvancedJournalEntryManager.post_entry(reversal_entry.id, posted_by=reversed_by, commit=False)
+            AdvancedJournalEntryManager.validate_entry(
+                reversal_entry.id,
+                validated_by=reversed_by,
+                tenant_id=entry.tenant_id,
+                commit=False,
+            )
+            AdvancedJournalEntryManager.post_entry(
+                reversal_entry.id,
+                posted_by=reversed_by,
+                tenant_id=entry.tenant_id,
+                commit=False,
+            )
 
             # The original entry keeps status="posted" and is flagged via
             # is_reversed, exactly as GLJournalEntry.reverse_entry()
@@ -340,7 +409,7 @@ class AdvancedJournalEntryManager:
             reversal_entry.reversed_entry_id = entry.id
 
         AdvancedJournalEntryManager._log_audit(
-            entry_id,
+            entry,
             "reverse",
             old_values,
             entry.to_dict(),
@@ -349,7 +418,7 @@ class AdvancedJournalEntryManager:
         )
         if reversal_entry:
             AdvancedJournalEntryManager._log_audit(
-                reversal_entry.id,
+                reversal_entry,
                 "create",
                 None,
                 reversal_entry.to_dict(),
@@ -362,7 +431,7 @@ class AdvancedJournalEntryManager:
     # ── Soft-delete (cancel) — NEVER physical delete ─────────────────────
 
     @staticmethod
-    def delete_entry(entry_id, deleted_by, reason):
+    def delete_entry(entry_id, deleted_by, reason, tenant_id=None):
         """Soft-delete: sets status='cancelled'. Preserves audit trail.
 
         Financial documents are immutable. Physical deletes are forbidden
@@ -372,8 +441,9 @@ class AdvancedJournalEntryManager:
             entry_id: ID of the journal entry to cancel.
             deleted_by: User ID performing the cancellation.
             reason: Reason for the cancellation (audit log).
+            tenant_id: Active tenant supplied by the caller (routes always pass it).
         """
-        entry = AdvancedJournalEntryManager._entry_or_404(entry_id)
+        entry = AdvancedJournalEntryManager._entry_or_404(entry_id, tenant_id)
         if entry.status in ("posted", "reversed"):
             raise ValueError(
                 f'Cannot delete entry in status "{entry.status}". Use reverse_entry_advanced() for posted entries.'
@@ -384,7 +454,7 @@ class AdvancedJournalEntryManager:
         old_values = entry.to_dict()
         AdvancedJournalEntryManager._transition(entry, "cancelled", user_id=deleted_by, reason=reason)
         AdvancedJournalEntryManager._log_audit(
-            entry_id,
+            entry,
             "cancel",
             old_values,
             entry.to_dict(),
@@ -397,7 +467,7 @@ class AdvancedJournalEntryManager:
     # ── Approve (legacy alias → validate) ────────────────────────────────
 
     @staticmethod
-    def approve_entry(entry_id, approved_by, approval_notes=None):
+    def approve_entry(entry_id, approved_by, approval_notes=None, tenant_id=None):
         """Approve a journal entry — routes through validate_entry for state-machine compliance.
 
         Args:
@@ -408,6 +478,7 @@ class AdvancedJournalEntryManager:
         validated = AdvancedJournalEntryManager.validate_entry(
             entry_id,
             validated_by=approved_by,
+            tenant_id=tenant_id,
         )
         # The UI says "approved and posted". Make that true: validation alone
         # leaves the entry invisible to every GL balance and statement.
@@ -416,6 +487,7 @@ class AdvancedJournalEntryManager:
                 entry_id,
                 posted_by=approved_by,
                 post_notes=approval_notes,
+                tenant_id=tenant_id,
                 commit=False,
             )
         return validated
@@ -444,29 +516,82 @@ class AdvancedJournalEntryManager:
         )
 
     @staticmethod
-    def _log_audit(entry_id, action, old_values, new_values, reason, user_id):
+    def _system_actor_id(entry=None):
+        """The actor recorded for an automated (no principal) posting.
+
+        ``JournalEntryAudit.performed_by`` has a user FK, so an arbitrary
+        sentinel would break the insert. Prefer a seeded system user, then the
+        owner, then the entry's own recorded creator, then the anchor user id.
+        """
+        from models import User
+
+        try:
+            system = User.query.filter_by(username="system").first()
+            if system is not None:
+                return int(system.id)
+            owner = User.query.filter_by(is_owner=True).first()
+            if owner is not None:
+                return int(owner.id)
+        except Exception:
+            logger.warning("Could not resolve a seeded system actor for journal audit", exc_info=True)
+        created_by = getattr(entry, "created_by", None) if entry is not None else None
+        if created_by:
+            try:
+                return int(created_by)
+            except (TypeError, ValueError):
+                pass
+        return 1
+
+    @staticmethod
+    def _audit_actor(entry=None):
+        """Authenticated principal, never the caller's untrusted ``user_id``."""
+        from flask import has_request_context
+        from flask_login import current_user
+
+        if has_request_context():
+            try:
+                if current_user is not None and current_user.is_authenticated and current_user.id:
+                    return int(current_user.id)
+            except Exception:
+                logger.warning("Could not resolve the authenticated journal audit actor", exc_info=True)
+        return AdvancedJournalEntryManager._system_actor_id(entry)
+
+    @staticmethod
+    def _log_audit(entry_or_id, action, old_values, new_values, reason, user_id=None):
         """تسجيل تدقيق — internal helper.
 
-        Args:
-            entry_id: Journal entry ID.
-            action: Audit action type (create, update, post, reverse, cancel, validate).
-            old_values: Previous state (dict or None).
-            new_values: New state (dict or None).
-            reason: Human-readable reason for the action.
-            user_id: User ID who performed the action.
+        ``user_id`` is retained for signature compatibility only: attribution
+        always comes from the authenticated principal (or a system actor for
+        automated posts). The tenant comes from the already-scoped entry, and
+        an automated action is audited exactly like a user action.
         """
-        if user_id is None:
-            return
-        entry = GLJournalEntry.query.get(entry_id)
-        tenant_id = entry.tenant_id if entry else None
+        from utils.gl_tenant import active_tenant_id
+
+        entry = entry_or_id if not isinstance(entry_or_id, int) else GLJournalEntry.query.get(entry_or_id)
+        if isinstance(entry_or_id, int) and entry is not None:
+            # A legacy integer call site must not be able to audit a row that
+            # belongs to a different tenant than the active one.
+            tid = active_tenant_id()
+            if tid is not None and getattr(entry, "tenant_id", None) is not None and int(entry.tenant_id) != int(tid):
+                from utils.logger import log_security
+
+                log_security(
+                    "Cross-tenant journal audit blocked",
+                    event="cross_tenant_attempt",
+                    tenant_id=int(tid),
+                    record_tenant_id=int(entry.tenant_id),
+                )
+                return
+        journal_entry_id = getattr(entry, "id", None) if entry is not None else entry_or_id
+        tenant_id = getattr(entry, "tenant_id", None) if entry is not None else None
         audit = JournalEntryAudit(
-            journal_entry_id=entry_id,
+            journal_entry_id=journal_entry_id,
             tenant_id=tenant_id,
             action=action,
             old_values=str(old_values) if old_values else None,
             new_values=str(new_values) if new_values else None,
             reason=reason,
-            performed_by=user_id,
+            performed_by=AdvancedJournalEntryManager._audit_actor(entry),
             performed_at=datetime.now(UTC),
         )
         db.session.add(audit)
@@ -485,8 +610,8 @@ def add_helper_methods():
             "description": self.description,
             "entry_type": self.entry_type,
             "status": getattr(self, "status", "posted"),
-            "total_debit": float(self.total_debit),
-            "total_credit": float(self.total_credit),
+            "total_debit": _audit_value(self.total_debit),
+            "total_credit": _audit_value(self.total_credit),
             "is_posted": self.is_posted,
             "is_reversed": self.is_reversed,
             "validation_errors": getattr(self, "validation_errors", None),
@@ -496,8 +621,8 @@ def add_helper_methods():
                 {
                     "account_code": line.account.code,
                     "account_name": line.account.full_name,
-                    "debit": float(line.debit),
-                    "credit": float(line.credit),
+                    "debit": _audit_value(line.debit),
+                    "credit": _audit_value(line.credit),
                     "description": line.description,
                 }
                 for line in self.lines

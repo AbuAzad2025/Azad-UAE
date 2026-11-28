@@ -32,6 +32,48 @@ from .shared import _audit_owner_db_action, _invalidate_owner_changes
 
 logger = logging.getLogger(__name__)
 
+_VALID_DURATIONS = frozenset({"monthly", "annual", "trial", "lifetime"})
+_DURATION_ALIASES = {"year": "annual", "yearly": "annual", "month": "monthly", "perpetual": "lifetime"}
+
+
+def _validated_duration(value, default=None):
+    """Return a normalised allow-listed duration, or ``default`` when invalid."""
+    if value is None or value == "":
+        return default
+    duration = str(value).strip().lower()
+    duration = _DURATION_ALIASES.get(duration, duration)
+    return duration if duration in _VALID_DURATIONS else None
+
+
+def _validated_plan_slug(value):
+    """A plan is only real when an active Package with that slug exists."""
+    if not value:
+        return None
+    from models.package import Package
+
+    slug = str(value).strip().lower()
+    package = Package.query.filter_by(slug=slug, is_active=True).first()
+    return package.slug if isinstance(package, Package) else None
+
+
+def _plan_is_inactive(value):
+    """True when the slug names a package that has been retired."""
+    if not value:
+        return False
+    from models.package import Package
+
+    retired = Package.query.filter_by(slug=str(value).strip().lower(), is_active=False).first()
+    return isinstance(retired, Package)
+
+
+def _coerce_trial(raw):
+    """Explicit checkbox/JSON tri-state; ``None`` means 'do not change'."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in {"1", "true", "on", "yes"}
+
 
 @owner_bp.route("/tenant-stores")
 @owner_required
@@ -75,6 +117,14 @@ def tenant_ai_toggle(tenant_id):
         flash(gettext("التينانت غير موجود."), "warning")
         return redirect(url_for("owner.tenant_ai"))
 
+    # The owner panel posts three independent forms (toggle / level / privacy).
+    # Only the named field is written. Requests without an explicit save_field
+    # keep the historical full-save behaviour, which existing clients rely on.
+    save_field = (request.form.get("save_field") or "").strip()
+    change_toggle = save_field in ("", "toggle")
+    change_level = save_field in ("", "level")
+    change_privacy = save_field in ("", "privacy")
+
     enabled = request.form.get("enable_ai") == "1"
     ai_access_level = (
         (request.form.get("ai_access_level") or get_tenant_ai_level(int(tenant.id), default="execute")).strip().lower()
@@ -89,26 +139,41 @@ def tenant_ai_toggle(tenant_id):
         new_ext_sharing = ext_sharing_values[-1] == "1"
     try:
         with atomic_transaction("tenant_ai_toggle"):
-            tenant.enable_ai = enabled
-            if new_ext_sharing is not None:
+            if change_toggle:
+                tenant.enable_ai = enabled
+            if change_privacy and new_ext_sharing is not None:
                 tenant.ai_external_sharing_enabled = new_ext_sharing
-            ai_access_level = set_tenant_ai_level(int(tenant.id), ai_access_level)
+            stored_level = (
+                set_tenant_ai_level(int(tenant.id), ai_access_level)
+                if change_level
+                else get_tenant_ai_level(int(tenant.id), default="execute")
+            )
+        if save_field == "level":
+            audit_action = "platform_tenant_ai_level"
+            success_message = gettext(f"تم تحديث مستوى وصول المساعد الذكي للتينانت: {tenant.name_ar or tenant.name}")
+        elif save_field == "privacy":
+            audit_action = "platform_tenant_ai_privacy"
+            success_message = gettext(
+                f"تم تحديث إعداد مشاركة المساعد الذكي خارجياً للتينانت: {tenant.name_ar or tenant.name}"
+            )
+        else:
+            audit_action = "platform_tenant_ai_enable" if enabled else "platform_tenant_ai_disable"
+            success_message = gettext(
+                f"تم {'تفعيل' if enabled else 'إيقاف'} المساعد الذكي للتينانت: {tenant.name_ar or tenant.name}"
+            )
         LoggingCore.log_audit(
-            "platform_tenant_ai_enable" if enabled else "platform_tenant_ai_disable",
+            audit_action,
             "tenants",
             tenant.id,
             {
                 "tenant_name": tenant.name,
                 "enabled": enabled,
-                "ai_access_level": ai_access_level,
+                "ai_access_level": stored_level,
                 "ai_external_sharing_enabled": tenant.ai_external_sharing_enabled,
             },
         )
         _invalidate_owner_changes()
-        flash(
-            gettext(f"تم {'تفعيل' if enabled else 'إيقاف'} المساعد الذكي للتينانت: {tenant.name_ar or tenant.name}"),
-            "success",
-        )
+        flash(success_message, "success")
     except Exception as exc:
         flash(gettext(f"تعذر تحديث إعداد AI: {safe_error(exc, context=__name__)}"), "danger")
     return redirect(url_for("owner.tenant_ai"))
@@ -232,7 +297,7 @@ def tenant_create():
                 return raw or default
 
             tenant = Tenant(
-                name=name_ar,
+                name=name_en or name_ar,
                 name_ar=name_ar,
                 name_en=name_en,
                 slug=slug,
@@ -254,7 +319,6 @@ def tenant_create():
                 prices_include_vat=(request.form.get("prices_include_vat") == "on"),
                 vat_number=vat_number,
                 tax_number=tax_number,
-                logo_url=(request.form.get("logo_url") or "").strip() or None,
                 bank_name=_inv_text("bank_name"),
                 bank_account_number=_inv_text("bank_account_number"),
                 iban=_inv_text("iban"),
@@ -299,6 +363,32 @@ def tenant_create():
                 is_active=True,
                 is_suspended=False,
             )
+            # One derivation rule for name, one canonical writer for the logo.
+            tenant.set_legal_name(name_ar, name_en)
+            if logo_raw := (request.form.get("logo_url") or "").strip():
+                tenant.set_logo(logo_raw)
+            # A package-less tenant starts with the package-granted modules off;
+            # the plan chosen below turns them on from its own template.
+            from models.package import TENANT_FLAG_COLUMNS as _PACKAGE_FLAG_COLUMNS
+
+            package_pk = request.form.get("package_id", type=int)
+            if not package_pk:
+                for _flag in _PACKAGE_FLAG_COLUMNS:
+                    if hasattr(tenant, _flag):
+                        setattr(tenant, _flag, request.form.get(_flag) == "on")
+            else:
+                from models.package import Package
+
+                chosen_package = db.session.get(Package, package_pk)
+                if chosen_package is None or not chosen_package.is_active:
+                    flash(gettext("الباقة المختارة غير متاحة."), "danger")
+                    return redirect(url_for("owner.tenant_create"))
+            duration = _validated_duration(
+                request.form.get("subscription_plan_duration"), "monthly" if package_pk else None
+            )
+            if package_pk and duration is None:
+                flash(gettext("مدة الاشتراك غير صالحة."), "danger")
+                return redirect(url_for("owner.tenant_create"))
             with atomic_transaction("tenant_create"):
                 db.session.add(tenant)
                 db.session.flush()
@@ -418,27 +508,31 @@ def tenant_create():
                     db.session.add(user)
                     db.session.flush()
 
-            # Optional subscription scenario: activate a purchased package
-            # (applies the plan label, duration window, and the package's
-            # limits/flags template on top of the form values).
-            package_pk = request.form.get("package_id", type=int)
+            # Optional subscription scenario: activation is part of the same
+            # creation boundary, so a failure here rolls back the tenant row
+            # and every provisioning step instead of leaving a half-onboarded
+            # tenant behind. The service flushes only when asked to (commit=False).
             if package_pk:
-                duration = request.form.get("subscription_plan_duration", "monthly").strip() or "monthly"
-                if duration not in ("monthly", "annual", "trial", "lifetime"):
-                    duration = "monthly"
-                SaaSProvisioningService.activate_purchased_package(
-                    tenant_id=tenant.id,
-                    package_id=package_pk,
-                    duration_type=duration,
-                )
-                explicit_end = (request.form.get("subscription_end") or "").strip()
-                if explicit_end:
-                    with atomic_transaction("tenant_create_subscription_end"):
+                with atomic_transaction("tenant_create_activation"):
+                    SaaSProvisioningService.activate_purchased_package(
+                        tenant_id=tenant.id,
+                        package_id=package_pk,
+                        duration_type=duration,
+                        commit=False,
+                    )
+                    explicit_end = (request.form.get("subscription_end") or "").strip()
+                    if explicit_end:
                         tenant.set_subscription_end(explicit_end)
-                        db.session.flush()
+                    db.session.flush()
 
             _invalidate_owner_changes()
             _audit_owner_db_action("tenant_create", {"tenant_id": tenant.id, "slug": slug})
+            LoggingCore.log_audit(
+                "platform_tenant_created",
+                "tenants",
+                tenant.id,
+                {"tenant_id": tenant.id, "slug": slug, "package_id": package_pk},
+            )
             flash(gettext(f'تم إنشاء التينانت "{tenant.name_ar}" بنجاح.'), "success")
             return redirect(url_for("owner.tenants_list"))
         except Exception as e:
@@ -463,13 +557,19 @@ def tenant_suspend(tenant_id):
         with atomic_transaction("tenant_suspend"):
             tenant.is_active = False
             tenant.is_suspended = True
-            tenant.suspension_reason = reason or "Suspended by owner"
+            tenant.suspension_reason = reason or tenant.suspension_reason or "Suspended by owner"
             tenant.updated_at = datetime.now(UTC)
     except Exception as e:
         flash(gettext(f"خطأ في تعليق التينانت: {safe_error(e, context=__name__)}"), "danger")
         return redirect(url_for("owner.tenants_list"))
     _invalidate_owner_changes()
     _audit_owner_db_action("tenant_suspend", {"tenant_id": tenant_id, "reason": reason})
+    LoggingCore.log_audit(
+        "platform_tenant_suspended",
+        "tenants",
+        tenant_id,
+        {"tenant_id": tenant_id, "reason": reason},
+    )
     flash(
         gettext(f'تم تعليق التينانت "{tenant.name_ar or tenant.name}" بنجاح.'),
         "success",
@@ -494,6 +594,7 @@ def tenant_activate(tenant_id):
         return redirect(url_for("owner.tenants_list"))
     _invalidate_owner_changes()
     _audit_owner_db_action("tenant_activate", {"tenant_id": tenant_id})
+    LoggingCore.log_audit("platform_tenant_activated", "tenants", tenant_id, {"tenant_id": tenant_id})
     flash(
         gettext(f'تم تفعيل التينانت "{tenant.name_ar or tenant.name}" بنجاح.'),
         "success",
@@ -543,9 +644,7 @@ def tenant_edit(tenant_id):
                 return raw.strip() or current
 
             with atomic_transaction("tenant_edit"):
-                tenant.name = _text("name_ar", tenant.name)
-                tenant.name_ar = _text("name_ar", tenant.name_ar)
-                tenant.name_en = _text("name_en", tenant.name_en)
+                tenant.set_legal_name(_text("name_ar", tenant.name_ar), _text("name_en", tenant.name_en))
                 tenant.slug = _text("slug", tenant.slug)
                 tenant.business_type = _text("business_type", tenant.business_type)
                 tenant.phone_1 = (request.form.get("phone_1") or tenant.phone_1 or "").strip() or None
@@ -579,7 +678,7 @@ def tenant_edit(tenant_id):
                 if "profile_tax_fields" in request.form or "enable_tax" in request.form:
                     tenant.enable_tax = request.form.get("enable_tax") == "on"
                 if "logo_url" in request.form:
-                    tenant.logo_url = (request.form.get("logo_url") or "").strip() or None
+                    tenant.set_logo((request.form.get("logo_url") or "").strip())
                 # A missing field is not a request to erase it. An explicitly
                 # submitted empty value still allows the operator to clear it.
                 for _field in (
@@ -646,6 +745,19 @@ def tenant_edit(tenant_id):
                 ):
                     if "profile_feature_fields" in request.form or _field in request.form:
                         setattr(tenant, _field, request.form.get(_field) == "on")
+                # Package-granted module flags are editable on the same profile
+                # form. For a tenant with no active package the unchecked box
+                # means off (the template defaults them off); an active package
+                # keeps its own template and only the explicit owner override
+                # fields are taken from the form.
+                from models.package import TENANT_FLAG_COLUMNS as _PACKAGE_FLAG_COLUMNS
+
+                if "profile_feature_fields" in request.form:
+                    for _flag in _PACKAGE_FLAG_COLUMNS:
+                        if _flag == "allow_custom_integrations":
+                            continue  # per-tenant override, never package-driven
+                        if hasattr(tenant, _flag) and _flag in request.form:
+                            setattr(tenant, _flag, request.form.get(_flag) == "on")
                 if "profile_tax_fields" in request.form or "prices_include_vat" in request.form:
                     tenant.prices_include_vat = request.form.get("prices_include_vat") == "on"
                 tenant.enable_pos_promotions = _tristate("enable_pos_promotions", tenant.enable_pos_promotions)
@@ -691,13 +803,14 @@ def tenant_delete(tenant_id):
         with atomic_transaction("tenant_delete"):
             tenant.is_active = False
             tenant.is_suspended = True
-            tenant.suspension_reason = "Deleted by owner"
+            tenant.suspension_reason = tenant.suspension_reason or "Deleted by owner"
             tenant.updated_at = datetime.now(UTC)
     except Exception as e:
         flash(gettext(f"خطأ في حذف التينانت: {safe_error(e, context=__name__)}"), "danger")
         return redirect(url_for("owner.tenants_list"))
     _invalidate_owner_changes()
     _audit_owner_db_action("tenant_soft_delete", {"tenant_id": tenant_id})
+    LoggingCore.log_audit("platform_tenant_soft_deleted", "tenants", tenant_id, {"tenant_id": tenant_id})
     flash(gettext(f'تم حذف التينانت "{tenant.name_ar or tenant.name}" بنجاح.'), "success")
     return redirect(url_for("owner.tenants_list"))
 
@@ -716,7 +829,9 @@ def api_tenant_toggle_status(tenant_id):
             tenant.is_active = not tenant.is_active
             tenant.is_suspended = not tenant.is_active
             if not tenant.is_active:
-                tenant.suspension_reason = "Disabled via API"
+                # A toggle is not a new suspension decision: keep the reason
+                # the owner originally recorded instead of erasing provenance.
+                tenant.suspension_reason = tenant.suspension_reason or "Disabled via API"
             else:
                 tenant.suspension_reason = None
             tenant.updated_at = datetime.now(UTC)
@@ -724,6 +839,12 @@ def api_tenant_toggle_status(tenant_id):
         _audit_owner_db_action(
             "api_tenant_toggle_status",
             {"tenant_id": tenant_id, "is_active": tenant.is_active},
+        )
+        LoggingCore.log_audit(
+            "platform_tenant_status_toggled",
+            "tenants",
+            tenant_id,
+            {"tenant_id": tenant_id, "is_active": bool(tenant.is_active)},
         )
         status_label = gettext("مفعل") if tenant.is_active else gettext("معطل")
         return success_response(
@@ -790,10 +911,16 @@ def tenant_extend_subscription(tenant_id):
         return redirect(url_for("owner.tenant_edit", tenant_id=tenant_id))
 
     explicit_end = (request.form.get("subscription_end") or "").strip() or None
-    plan = (request.form.get("subscription_plan") or "").strip() or None
-    duration = (request.form.get("subscription_plan_duration") or "").strip() or None
-    is_trial_raw = request.form.get("is_trial")
-    is_trial = None if is_trial_raw in (None, "") else (is_trial_raw == "1" or is_trial_raw == "on")
+    plan_raw = (request.form.get("subscription_plan") or "").strip().lower() or None
+    duration_raw = (request.form.get("subscription_plan_duration") or "").strip() or None
+    duration = _validated_duration(duration_raw)
+    is_trial = _coerce_trial(request.form.get("is_trial"))
+    if (duration_raw and duration is None) or (plan_raw and _plan_is_inactive(plan_raw)):
+        flash(gettext("الباقة أو مدة الاشتراك غير صالحة."), "danger")
+        return redirect(url_for("owner.tenant_edit", tenant_id=tenant_id))
+    # An active Package slug is resolved server-side; a legacy bare label is
+    # kept as a label only (no template is applied to an unknown plan).
+    plan = _validated_plan_slug(plan_raw) or plan_raw
 
     try:
         with atomic_transaction("tenant_extend_subscription"):
@@ -815,6 +942,12 @@ def tenant_extend_subscription(tenant_id):
                 "is_trial": is_trial,
             },
         )
+        LoggingCore.log_audit(
+            "platform_subscription_changed",
+            "tenants",
+            tenant_id,
+            {"tenant_id": tenant_id, "plan": plan, "duration": duration, "is_trial": is_trial},
+        )
         flash(
             gettext(f'تم تحديث اشتراك التينانت "{tenant.name_ar or tenant.name}" بنجاح.'),
             "success",
@@ -835,6 +968,12 @@ def tenant_sync_package(tenant_id):
         _audit_owner_db_action(
             "tenant_sync_package",
             {"tenant_id": tenant_id, "changed": changed},
+        )
+        LoggingCore.log_audit(
+            "platform_package_flags_synced",
+            "tenants",
+            tenant_id,
+            {"tenant_id": tenant_id, "changed": sorted(changed)},
         )
         flash(
             gettext(f'تمت مزامنة باقة "{tenant.name_ar or tenant.name}" — تغيّرت {len(changed)} ميزة.'),
@@ -863,9 +1002,13 @@ def api_tenant_extend_subscription(tenant_id):
         return error_response(message="Invalid days value", status_code=400)
 
     explicit_end = data.get("subscription_end") or None
-    plan = data.get("subscription_plan") or None
-    duration = data.get("subscription_plan_duration") or None
-    is_trial = data.get("is_trial")
+    plan_raw = str(data.get("subscription_plan") or "").strip().lower() or None
+    duration_raw = data.get("subscription_plan_duration")
+    duration = _validated_duration(duration_raw)
+    is_trial = _coerce_trial(data.get("is_trial"))
+    if (duration_raw and duration is None) or (plan_raw and _plan_is_inactive(plan_raw)):
+        return error_response(message="Invalid plan or duration", status_code=400)
+    plan = _validated_plan_slug(plan_raw) or plan_raw
 
     try:
         with atomic_transaction("api_tenant_extend_subscription"):
@@ -886,6 +1029,12 @@ def api_tenant_extend_subscription(tenant_id):
                 "duration": duration,
                 "is_trial": is_trial,
             },
+        )
+        LoggingCore.log_audit(
+            "platform_subscription_changed_api",
+            "tenants",
+            tenant_id,
+            {"tenant_id": tenant_id, "plan": plan, "duration": duration, "is_trial": is_trial},
         )
         return success_response(
             message=gettext(f"تم تحديث اشتراك التينانت '{tenant.name_ar or tenant.name}'"),

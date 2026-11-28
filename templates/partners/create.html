@@ -17,12 +17,12 @@
       <div class="card-body">
         <div class="row g-3">
           <div class="col-md-6">
-            <label class="form-label fw-semibold">{{ _('الاسم') }} <span class="text-danger">*</span></label>
-            <input type="text" name="name" class="form-control" required aria-label="name" minlength="2" maxlength="100">
+            <label class="form-label fw-semibold" for="input_name">{{ _('الاسم') }} <span class="text-danger">*</span></label>
+            <input type="text" name="name" class="form-control" id="input_name" required minlength="2" maxlength="100">
           </div>
           <div class="col-md-6">
             <label class="form-label fw-semibold" for="input_name_en">{{ _('الاسم الإنجليزي') }}</label>
-            <input type="text" name="name_en" class="form-control" id="input_name_en" aria-label="name en" minlength="2" maxlength="100">
+            <input type="text" name="name_en" class="form-control" id="input_name_en" minlength="2" maxlength="100">
           </div>
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_code">{{ _('الكود') }}</label>
@@ -30,11 +30,19 @@
           </div>
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_id_number">{{ _('رقم الهوية') }}</label>
-            <input type="text" name="id_number" class="form-control" id="input_id_number" aria-label="id number">
+            <input type="text" name="id_number" class="form-control" id="input_id_number">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="input_start_date">{{ _('تاريخ بداية الشراكة') }}</label>
+            <input type="date" name="start_date" class="form-control" id="input_start_date">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="input_end_date">{{ _('تاريخ نهاية الشراكة') }}</label>
+            <input type="date" name="end_date" class="form-control" id="input_end_date">
           </div>
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="f_partner_type">{{ _('النوع') }}</label>
-            <select name="partner_type" class="form-select" aria-label="partner type" id="f_partner_type">
+            <select name="partner_type" class="form-select" id="f_partner_type">
               <option value="investor">{{ _('شريك استثماري') }}</option>
               <option value="working_partner">{{ _('شريك عامل') }}</option>
               <option value="silent_partner">{{ _('شريك صامت') }}</option>
@@ -45,7 +53,7 @@
 
           <div class="col-md-6">
             <label class="form-label fw-semibold" for="scope_type">{{ _('مستوى الشراكة') }}</label>
-            <select name="scope_type" id="scope_type" class="form-select" data-action="update-scope-options" aria-label="scope type">
+            <select name="scope_type" id="scope_type" class="form-select" data-action="update-scope-options">
               <option value="company">{{ _('مستوى الشركة') }}</option>
               <option value="branch">{{ _('فرع محدد') }}</option>
               <option value="warehouse">{{ _('مستودع محدد') }}</option>
@@ -53,52 +61,52 @@
           </div>
           <div class="col-md-6 d-none" id="scope_id_container">
             <label class="form-label fw-semibold" id="scope_id_label" for="scope_id">—</label>
-            <select name="scope_id" id="scope_id" class="form-select" aria-label="scope id">
+            <select name="scope_id" id="scope_id" class="form-select">
               <option value="">— {{ _('اختر') }} —</option>
             </select>
           </div>
 
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_investment_amount">{{ _('رأس المال') }}</label>
-            <input type="number" name="investment_amount" class="form-control" value="0" step="0.01" id="input_investment_amount" aria-label="investment amount" min="0">
+            <input type="number" name="investment_amount" class="form-control" value="0" step="0.01" id="input_investment_amount" min="0">
           </div>
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_share_percentage">{{ _('نسبة الربح') }} %</label>
-            <input type="number" name="share_percentage" class="form-control" value="0" step="0.01" max="100" id="input_share_percentage" aria-label="share percentage" min="0">
+            <input type="number" name="share_percentage" class="form-control" value="0" step="0.01" max="100" id="input_share_percentage" min="0">
           </div>
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_fixed_monthly_amount">{{ _('مبلغ شهري ثابت') }}</label>
-            <input type="number" name="fixed_monthly_amount" class="form-control" value="0" step="0.01" id="input_fixed_monthly_amount" aria-label="fixed monthly amount" min="0">
+            <input type="number" name="fixed_monthly_amount" class="form-control" value="0" step="0.01" id="input_fixed_monthly_amount" min="0">
           </div>
 
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_expense_share_percentage">{{ _('نسبة المصاريف (معلوماتية؛ المصاريف مخصومة من صافي الربح)') }} %</label>
-            <input type="number" name="expense_share_percentage" class="form-control" value="0" step="0.01" max="100" id="input_expense_share_percentage" aria-label="expense share percentage" min="0">
+            <input type="number" name="expense_share_percentage" class="form-control" value="0" step="0.01" max="100" id="input_expense_share_percentage" min="0">
           </div>
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_loss_share_percentage">{{ _('نسبة الخسارة') }} %</label>
-            <input type="number" name="loss_share_percentage" class="form-control" value="0" step="0.01" max="100" id="input_loss_share_percentage" aria-label="loss share percentage" min="0">
+            <input type="number" name="loss_share_percentage" class="form-control" value="0" step="0.01" max="100" id="input_loss_share_percentage" min="0">
           </div>
           <div class="col-md-4">
             <label class="form-label fw-semibold" for="input_min_profit_threshold">{{ _('حد أدنى للربح') }}</label>
-            <input type="number" name="min_profit_threshold" class="form-control" value="0" step="0.01" id="input_min_profit_threshold" aria-label="min profit threshold">
+            <input type="number" name="min_profit_threshold" class="form-control" value="0" step="0.01" min="0" id="input_min_profit_threshold">
           </div>
 
           <div class="col-md-6">
             <label class="form-label fw-semibold" for="input_phone">{{ _('الهاتف') }}</label>
-            <input type="text" name="phone" class="form-control" id="input_phone" aria-label="phone" pattern="^\+?[0-9\s\-]{8,20}$">
+            <input type="text" name="phone" class="form-control" id="input_phone" pattern="^\+?[0-9\s\-]{8,20}$">
           </div>
           <div class="col-md-6">
             <label class="form-label fw-semibold" for="input_email">{{ _('البريد الإلكتروني') }}</label>
-            <input type="email" name="email" class="form-control" id="input_email" aria-label="email">
+            <input type="email" name="email" class="form-control" id="input_email">
           </div>
           <div class="col-12">
             <label class="form-label fw-semibold" for="f_address">{{ _('العنوان') }}</label>
-            <textarea name="address" class="form-control" rows="2" aria-label="address" maxlength="255" id="f_address"></textarea>
+            <textarea name="address" class="form-control" rows="2" maxlength="255" id="f_address"></textarea>
           </div>
           <div class="col-12">
             <label class="form-label fw-semibold" for="f_notes">{{ _('ملاحظات') }}</label>
-            <textarea name="notes" class="form-control" rows="2" aria-label="notes" maxlength="500" id="f_notes"></textarea>
+            <textarea name="notes" class="form-control" rows="2" maxlength="500" id="f_notes"></textarea>
           </div>
         </div>
       </div>
@@ -135,8 +143,10 @@ function updateScopeOptions() {
   if (scope === 'company') {
     container.style.display = 'none';
     select.value = '';
+    select.required = false;
   } else {
     container.style.display = 'block';
+    select.required = true;
     if (scope === 'branch') {
       label.textContent = '{{ _('الفرع') }}';
       branchNames.forEach((name, i) => {

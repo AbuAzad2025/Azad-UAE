@@ -14,8 +14,48 @@ logger = logging.getLogger(__name__)
 class NotificationService:
     """خدمة الإشعارات"""
 
-    # مخزن الإشعارات في الذاكرة (يمكن استخدام Redis للإنتاج)
+    # There is no notifications table yet, so the in-memory list is only a
+    # live-view cache. Every notification is also persisted as an audit row
+    # (a real DB write) and can be marked read/purged from the owner panel.
     _notifications: list[dict] = []
+
+    @staticmethod
+    def _channels() -> tuple[str, ...]:
+        """Enabled delivery channels. Empty configuration fails closed."""
+        try:
+            from flask import current_app
+
+            configured = current_app.config.get("NOTIFICATION_CHANNELS", ("audit",))
+        except RuntimeError:
+            configured = ("audit",)
+        if isinstance(configured, str):
+            configured = tuple(part.strip() for part in configured.split(",") if part.strip())
+        channels = tuple(str(channel).strip().lower() for channel in (configured or ()) if str(channel).strip())
+        # Unknown channels are ignored rather than silently treated as audit.
+        known = tuple(channel for channel in channels if channel in ("audit", "memory"))
+        if not known:
+            raise RuntimeError("No supported notification channel configured (audit/memory)")
+        return known
+
+    @staticmethod
+    def _audit_notification(notification: dict, action: str = "notification") -> None:
+        from services.logging_core import LoggingCore
+
+        severity = {"danger": "high", "warning": "medium"}.get(str(notification.get("type") or "info"), "low")
+        LoggingCore.log_audit(
+            action=action,
+            table_name="notifications",
+            record_id=int(notification["id"]),
+            changes={
+                "title": notification.get("title"),
+                "message": notification.get("message"),
+                "type": notification.get("type"),
+                "data": notification.get("data") or {},
+                "channels": list(NotificationService._channels()),
+                "timestamp": notification.get("timestamp"),
+            },
+            severity=severity,
+        )
 
     @staticmethod
     def send_notification(title, message, notification_type="info", data=None):
@@ -38,8 +78,13 @@ class NotificationService:
             "read": False,
         }
 
-        NotificationService._notifications.append(notification)
-        logger.info(f"📨 Notification sent: {title} - {message}")
+        channels = NotificationService._channels()
+        if "memory" in channels:
+            NotificationService._notifications.append(notification)
+        # The audit channel is the durable delivery path. A failure is not
+        # swallowed: no channel may silently drop a security notification.
+        NotificationService._audit_notification(notification)
+        logger.info("Notification delivered via %s: %s - %s", ",".join(channels), title, message)
 
         return notification
 
@@ -49,12 +94,29 @@ class NotificationService:
         return NotificationService._notifications[-limit:]
 
     @staticmethod
-    def mark_as_read(notification_id):
+    def mark_as_read(notification_id, *, actor_id: int | None = None):
         """تعليم الإشعار كمقروء"""
         for notif in NotificationService._notifications:
             if notif["id"] == notification_id:
                 notif["read"] = True
+                NotificationService._audit_notification(notif, action="notification_read")
                 break
+
+    @staticmethod
+    def purge(*, actor_id: int | None = None) -> int:
+        """Clear the in-memory cache and leave a durable purge audit record."""
+        from services.logging_core import LoggingCore
+
+        cleared = len(NotificationService._notifications)
+        NotificationService._notifications.clear()
+        LoggingCore.log_audit(
+            action="notification_purge",
+            table_name="notifications",
+            record_id=None,
+            changes={"cleared": cleared, "actor_id": actor_id},
+            severity="medium",
+        )
+        return cleared
 
     @staticmethod
     def notify_payment_received(amount, customer_name, payment_method):

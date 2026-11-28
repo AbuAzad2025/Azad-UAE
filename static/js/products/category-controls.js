@@ -1,4 +1,30 @@
 (($) => {
+	const t = (key, ar) => {
+		if (typeof window.t === "function") {
+			const translated = window.t(key);
+			if (translated && translated !== key) return translated;
+		}
+		const lang = (window.I18N_LANG || document.documentElement.lang || "ar").split("-")[0];
+		return lang === "en" ? key : ar || key;
+	};
+
+	function announce(message, isError) {
+		// Keep the long-standing visible error alert alongside the new polite
+		// live region: a failed save must never be silent for assistive-tech or
+		// sighted users alike.
+		if (isError && typeof window.alert === "function") window.alert(message);
+		let region = document.getElementById("categoryControlsStatus");
+		if (!region) {
+			region = document.createElement("div");
+			region.id = "categoryControlsStatus";
+			region.className = "sr-only";
+			document.body.appendChild(region);
+		}
+		region.setAttribute("role", isError ? "alert" : "status");
+		region.setAttribute("aria-live", isError ? "assertive" : "polite");
+		region.textContent = message || "";
+	}
+
 	function optionLabel(cat) {
 		return (cat.name_ar || cat.name || "").trim() || cat.name;
 	}
@@ -31,8 +57,8 @@
 
 	function resetModal($modal) {
 		$modal.removeData("edit-id");
-		$modal.find(".js-category-modal-title").text("إضافة فئة منتجات");
-		$modal.find(".js-category-save-label").text("حفظ الفئة");
+		$modal.find(".js-category-modal-title").text(t("Add_Product_Category", "إضافة فئة منتجات"));
+		$modal.find(".js-category-save-label").text(t("Save_Category", "حفظ الفئة"));
 		$modal.find("#category_name, #category_name_ar, #category_description").val("");
 	}
 
@@ -73,8 +99,8 @@
 			if (!$opt.length) return;
 			resetModal($modal);
 			$modal.data("edit-id", selectedId());
-			$modal.find(".js-category-modal-title").text("تعديل فئة المنتجات");
-			$modal.find(".js-category-save-label").text("حفظ التعديلات");
+			$modal.find(".js-category-modal-title").text(t("Edit_Category", "تعديل فئة المنتجات"));
+			$modal.find(".js-category-save-label").text(t("Save Changes", "حفظ التعديلات"));
 			fillModalFromOption($modal, $opt);
 			$modal.modal("show");
 		});
@@ -83,7 +109,7 @@
 			const id = selectedId();
 			if (!id || id === "0") return;
 			const label = selectedOption().text();
-			if (!confirm(`حذف الفئة «${label}»؟\nلن يُسمح إذا كانت مرتبطة بمنتجات.`)) return;
+			if (!window.confirm(`${t("Delete_Category", "حذف الفئة")} «${label}»؟\n${t("Cannot delete a category that still has products", "لن يُسمح إذا كانت مرتبطة بمنتجات.")}`)) return;
 
 			$.ajax({
 				url: opts.deleteUrl(id),
@@ -91,15 +117,16 @@
 				headers: { "X-CSRFToken": csrf },
 				success: (res) => {
 					if (!res.success) {
-						alert(res.error || "فشل الحذف");
+						announce(res.error || t("Failed_To_Save", "فشل الحذف"), true);
 						return;
 					}
+					announce(t("Delete_Category", "تم الحذف"));
 					$select.find(`option[value="${id}"]`).remove();
 					$select.val("0").trigger("change");
 					$(".pc-empty-categories").toggle($select.find('option[value!="0"]').length === 0);
 				},
 				error: (xhr) => {
-					alert(xhr.responseJSON?.error || "خطأ في الحذف");
+					announce(xhr.responseJSON?.error || t("Failed_To_Save", "خطأ في الحذف"), true);
 				},
 			});
 		});
@@ -107,7 +134,7 @@
 		$modal.on("click", ".js-category-save", function () {
 			const name = $("#category_name").val().trim();
 			if (!name) {
-				alert("أدخل اسم الفئة");
+				announce(t("Required", "أدخل اسم الفئة"), true);
 				return;
 			}
 			const editId = $modal.data("edit-id");
@@ -126,7 +153,7 @@
 				success: (res) => {
 					$btn.prop("disabled", false);
 					if (!res.success) {
-						alert(res.error || "فشل الحفظ");
+						announce(res.error || t("Failed_To_Save", "فشل الحفظ"), true);
 						return;
 					}
 					updateOption($select, res.category);
@@ -137,7 +164,7 @@
 				},
 				error: (xhr) => {
 					$btn.prop("disabled", false);
-					alert(xhr.responseJSON?.error || "خطأ في الحفظ");
+					announce(xhr.responseJSON?.error || t("Failed_To_Save", "خطأ في الحفظ"), true);
 				},
 			});
 		});
@@ -155,8 +182,8 @@
 			const $btn = $(this);
 			resetModal($modal);
 			$modal.data("edit-id", $btn.data("id"));
-			$modal.find(".js-category-modal-title").text("تعديل فئة المنتجات");
-			$modal.find(".js-category-save-label").text("حفظ التعديلات");
+			$modal.find(".js-category-modal-title").text(t("Edit_Category", "تعديل فئة المنتجات"));
+			$modal.find(".js-category-save-label").text(t("Save Changes", "حفظ التعديلات"));
 			$modal.find("#category_name").val($btn.data("name") || "");
 			$modal.find("#category_name_ar").val($btn.data("name-ar") || "");
 			$modal.find("#category_description").val($btn.data("description") || "");
@@ -167,14 +194,14 @@
 			const $btn = $(this);
 			const id = $btn.data("id");
 			const label = $btn.data("label") || "";
-			if (!confirm(`حذف الفئة «${label}»؟`)) return;
+			if (!window.confirm(`${t("Delete_Category", "حذف الفئة")} «${label}»؟`)) return;
 			$.ajax({
 				url: opts.deleteUrl(id),
 				method: "POST",
 				headers: { "X-CSRFToken": csrf },
 				success: (res) => {
 					if (!res.success) {
-						alert(res.error || "فشل الحذف");
+						announce(res.error || t("Failed_To_Save", "فشل الحذف"), true);
 						return;
 					}
 					$btn.closest("tr").fadeOut(200, function () {
@@ -182,7 +209,7 @@
 					});
 				},
 				error: (xhr) => {
-					alert(xhr.responseJSON?.error || "خطأ في الحذف");
+					announce(xhr.responseJSON?.error || t("Failed_To_Save", "خطأ في الحذف"), true);
 				},
 			});
 		});
@@ -190,7 +217,7 @@
 		$modal.on("click", ".js-category-save", function () {
 			const name = $("#category_name").val().trim();
 			if (!name) {
-				alert("أدخل اسم الفئة");
+				announce(t("Required", "أدخل اسم الفئة"), true);
 				return;
 			}
 			const editId = $modal.data("edit-id");
@@ -212,7 +239,7 @@
 				},
 				error: (xhr) => {
 					$btn.prop("disabled", false);
-					alert(xhr.responseJSON?.error || "خطأ في الحفظ");
+					announce(xhr.responseJSON?.error || t("Failed_To_Save", "خطأ في الحفظ"), true);
 				},
 			});
 		});

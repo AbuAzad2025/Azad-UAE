@@ -275,10 +275,15 @@ def chat():
         elif not action_blocked and not prefer_stream:
             action_result = _process_user_action(message, current_user)
     elif (
-        _user_can_ai_execute_actions(current_user)
+        can_execute_mutations
+        and _user_can_ai_execute_actions(current_user)
         and not interrogative_blocks_write(message, "create_sale")
         and wants_structured_action
     ):
+        # P1: the legacy JSON wizard is a mutation path too. The SSE/dispatcher
+        # branch above already requires the AI execute capability; this branch
+        # must apply the same gate or a downgraded tenant user reaches the
+        # mutating wizard simply by omitting the SSE Accept header.
         action_result = _process_user_action(message, current_user)
 
     if action_result:

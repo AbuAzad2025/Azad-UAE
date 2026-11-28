@@ -151,7 +151,6 @@ describe('shop-cart.js', () => {
   it('should refresh drawer with cart contents', async () => {
     global.fetch = vi.fn()
       .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve({ count: 0 }) })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve({ success: true }) })
       .mockResolvedValueOnce({ ok: true, status: 200, text: () => Promise.resolve(`
           <div class="ps-cart-item-row" data-product-id="5">
             <div class="ps-cart-item-name">Item</div>
@@ -178,7 +177,6 @@ describe('shop-cart.js', () => {
   it('should render empty drawer when no items', async () => {
     global.fetch = vi.fn()
       .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve({ count: 0 }) })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve({ success: true }) })
       .mockResolvedValueOnce({ ok: true, status: 200, text: () => Promise.resolve('<div>empty cart</div>') })
       .mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({ success: true }) });
     document.body.innerHTML = `

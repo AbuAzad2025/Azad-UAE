@@ -7,14 +7,14 @@
     <div class="card-body">
       <form method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="form-group"><label for="campaign_name">{{ t('Name') }}</label><input name="name" id="campaign_name" class="form-control" required></div>
+        <div class="form-group"><label for="campaign_name">{{ t('Name') }}</label><input name="name" id="campaign_name" class="form-control" value="{{ (form_data or request.form).get('name', '') }}" required></div>
         <div class="row">
           <div class="col-md-6">
             <div class="form-group"><label for="campaign_list_id">{{ t('Email_List') }}</label>
               <select name="list_id" id="campaign_list_id" class="form-control" aria-label="{{ t('Email_List') }}">
                 <option value="">{{ t('Select') }}</option>
                 {% for l in lists %}
-                <option value="{{ l.id }}">{{ l.name }}</option>
+                <option value="{{ l.id }}" {% if (form_data or request.form).get('list_id')|string == l.id|string %}selected{% endif %}>{{ l.name }}</option>
                 {% endfor %}
               </select></div>
           </div>
@@ -23,7 +23,7 @@
               <select name="template_id" id="campaign_template_id" class="form-control" aria-label="{{ t('Template') }}">
                 <option value="">{{ t('Select') }}</option>
                 {% for tpl in templates %}
-                <option value="{{ tpl.id }}">{{ tpl.name }}</option>
+                <option value="{{ tpl.id }}" {% if (form_data or request.form).get('template_id')|string == tpl.id|string %}selected{% endif %}>{{ tpl.name }}</option>
                 {% endfor %}
               </select></div>
           </div>

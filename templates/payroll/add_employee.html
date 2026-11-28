@@ -1,25 +1,26 @@
 {% extends 'base.html' %}
-{% block title %}{{ _('إضافة موظف') }}{% endblock %}
+{% block title %}{% if employee %}{{ _('تعديل موظف') }}{% else %}{{ _('إضافة موظف') }}{% endif %}{% endblock %}
 {% block content %}
 <div class="container-fluid">
   <div class="card">
     <div class="card-header bg-gradient-purple text-white">
-      <h3><i class="fas fa-user-plus" aria-hidden="true"></i> {{ _('إضافة موظف جديد') }}</h3>
+      <h3><i class="fas fa-user-plus" aria-hidden="true"></i> {% if employee %}{{ _('تعديل الموظف') }}: {{ employee.name }}{% else %}{{ _('إضافة موظف جديد') }}{% endif %}</h3>
     </div>
     <div class="card-body">
       <form class="needs-validation" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+        {% if employee %}<input type="hidden" name="employee_id" value="{{ employee.id }}">{% endif %}
         <div class="row">
             <div class="col-md-6">
                 <div class="form-group">
                     <label for="input_name">{{ _('الاسم الكامل (إنجليزي)') }}</label>
-                    <input type="text" name="name" class="form-control" required id="input_name" aria-label="name" minlength="2" maxlength="100">
+                    <input type="text" name="name" class="form-control" required id="input_name" aria-label="name" minlength="2" maxlength="100" value="{{ (form_data or request.form).get('name') or (employee.name if employee else '') }}">
                 </div>
             </div>
             <div class="col-md-6">
                 <div class="form-group">
                     <label for="input_name_ar">{{ _('الاسم بالعربية') }}</label>
-                    <input type="text" name="name_ar" class="form-control" id="input_name_ar" aria-label="name ar" minlength="2" maxlength="100">
+                    <input type="text" name="name_ar" class="form-control" id="input_name_ar" aria-label="name ar" minlength="2" maxlength="100" value="{{ (form_data or request.form).get('name_ar') or (employee.name_ar or '' if employee else '') }}">
                 </div>
             </div>
         </div>
@@ -28,16 +29,16 @@
             <div class="col-md-4">
                 <div class="form-group">
                     <label for="input_phone">{{ _('الهاتف') }}</label>
-                    <input type="text" name="phone" class="form-control" id="input_phone" aria-label="phone" pattern="^\+?[0-9\s\-]{8,20}$">
+                    <input type="text" name="phone" class="form-control" id="input_phone" aria-label="phone" pattern="^\+?[0-9\s\-]{8,20}$" value="{{ (form_data or request.form).get('phone') or (employee.phone or '' if employee else '') }}">
                 </div>
             </div>
             <div class="col-md-4">
                 <div class="form-group">
-                    <label>{{ _('الفرع') }} <span class="text-danger">*</span></label>
-                    <select name="branch_id" class="form-control" required aria-label="{{ _('اختر الفرع') }}">
+                    <label for="input_branch_id">{{ _('الفرع') }} <span class="text-danger">*</span></label>
+                    <select name="branch_id" id="input_branch_id" class="form-control" required aria-label="{{ _('اختر الفرع') }}">
                         <option value="">-- {{ _('اختر الفرع') }} --</option>
                         {% for branch in branches %}
-                        <option value="{{ branch.id }}">{{ branch.name }}</option>
+                        <option value="{{ branch.id }}" {% if ((form_data or request.form).get('branch_id') or (employee.branch_id if employee else ''))|string == branch.id|string %}selected{% endif %}>{{ branch.name }}</option>
                         {% endfor %}
                     </select>
                     <small class="text-muted">{{ _('مطلوب لكل موظف.') }}</small>
@@ -46,7 +47,7 @@
             <div class="col-md-4">
                 <div class="form-group">
                     <label for="input_joined_date">{{ _('تاريخ الانضمام') }}</label>
-                    <input type="date" name="joined_date" class="form-control" value="{{ now().strftime('%Y-%m-%d') }}" id="input_joined_date" aria-label="joined date">
+                    <input type="date" name="joined_date" class="form-control" value="{{ (form_data or request.form).get('joined_date') or (employee.joined_date.strftime('%Y-%m-%d') if employee and employee.joined_date else now().strftime('%Y-%m-%d')) }}" id="input_joined_date" aria-label="joined date">
                 </div>
             </div>
         </div>
@@ -58,27 +59,30 @@
                 <div class="form-group">
                     <label for="f_employment_type">{{ _('نظام الدفع') }}</label>
                     <select name="employment_type" class="form-control" aria-label="employment type" id="f_employment_type">
-                        <option value="salary">{{ _('راتب شهري') }}</option>
-                        <option value="daily">{{ _('مياومة') }}</option>
+                        <option value="salary" {% if ((form_data or request.form).get('employment_type') or (employee.employment_type if employee else 'salary')) == 'salary' %}selected{% endif %}>{{ _('راتب شهري') }}</option>
+                        <option value="daily" {% if ((form_data or request.form).get('employment_type') or (employee.employment_type if employee else 'salary')) == 'daily' %}selected{% endif %}>{{ _('مياومة') }}</option>
                     </select>
                 </div>
             </div>
             <div class="col-md-4">
                 <div class="form-group">
                     <label for="input_basic_salary">{{ _('القيمة الأساسية') }}</label>
-                    <input type="number" step="0.01" name="basic_salary" class="form-control" placeholder="{{ _('الراتب الشهري أو الأجرة اليومية') }}" required id="input_basic_salary" min="0">
+                    <input type="number" step="0.01" name="basic_salary" class="form-control" placeholder="{{ _('الراتب الشهري أو الأجرة اليومية') }}" required id="input_basic_salary" min="0" value="{{ (form_data or request.form).get('basic_salary') or (employee.basic_salary if employee else '') }}">
                 </div>
             </div>
             <div class="col-md-4">
                 <div class="form-group form-check mt-4">
-                    <input type="checkbox" name="is_national" class="form-check-input" id="input_is_national" value="1">
+                    <input type="hidden" name="is_national_submitted" value="1" aria-label="nationality field submitted">
+                    {% set submitted_form = form_data or request.form %}
+                    {% set national_checked = submitted_form.get('is_national') if submitted_form.get('is_national_submitted') else (employee.is_national if employee else national_flag_default) %}
+                    <input type="checkbox" name="is_national" class="form-check-input" id="input_is_national" value="1" {% if national_checked %}checked{% endif %}>
                     <label for="input_is_national" class="form-check-label">{{ _('مواطن (لأهلية التأمينات/التقاعد)') }}</label>
-                    <small class="text-muted d-block">{{ _('مطلوب للموظفين السعوديين والإماراتيين — GOSI/GPSSA تنطبق على المواطنين فقط.') }}</small>
+                    <small class="text-muted d-block">{{ _('الافتراضي من إعدادات الدولة؛ GOSI/GPSSA تنطبق على المواطنين فقط.') }}</small>
                 </div>
             </div>
         </div>
         
-        <button type="submit" class="btn btn-success"><i class="fas fa-save" aria-hidden="true"></i> {{ _('حفظ') }}</button>
+        <button type="submit" class="btn btn-success"><i class="fas fa-save" aria-hidden="true"></i> {% if employee %}{{ _('تعديل') }}{% else %}{{ _('حفظ') }}{% endif %}</button>
         <a href="{{ url_for('payroll.employees_list') }}" class="btn btn-secondary">{{ _('إلغاء') }}</a>
       </form>
     </div>

@@ -1,4 +1,4 @@
-from models.enums import RoleEnum
+from models.enums import RETIRED_PERMISSION_CODES, RoleEnum
 
 CUSTOMER_TYPES = [
     ("regular", {"ar": "عادي", "en": "Regular"}),
@@ -165,6 +165,7 @@ PERMISSION_CODES = [
     "purchase_req:create",
     "purchase_req:approve",
     "hr:leave_manage",
+    "view_maintenance",
     "manage_maintenance",
     "maintenance_receive",
     "maintenance_work",
@@ -172,6 +173,10 @@ PERMISSION_CODES = [
     "maintenance_discount",
     "maintenance_override_discount",
 ]
+
+# Retired codes are still seeded (old audit rows and historical roles resolve
+# by code), but the owner role form never offers them to new roles.
+ACTIVE_PERMISSION_CODES = [code for code in PERMISSION_CODES if code not in RETIRED_PERMISSION_CODES]
 
 # --- Unified Enums (canonical values only) ---
 SALE_PAYMENT_STATUSES = ("paid", "partial", "unpaid")
@@ -202,15 +207,91 @@ DIRECTION_VALUES = ("incoming", "outgoing")
 
 
 ROLE_LEVELS = {
+    RoleEnum.VIEWER.value: 5,
+    RoleEnum.CASHIER.value: 8,
+    RoleEnum.KITCHEN.value: 8,
+    RoleEnum.MAINTENANCE_CASHIER.value: 8,
     RoleEnum.SELLER.value: 10,
+    RoleEnum.INVENTORY.value: 10,
+    RoleEnum.MAINTENANCE_RECEPTION.value: 10,
+    RoleEnum.MAINTENANCE_ENGINEER.value: 12,
     RoleEnum.ACCOUNTANT.value: 15,
+    RoleEnum.MAINTENANCE_CLOSER.value: 15,
+    RoleEnum.MAINTENANCE_DISCOUNT.value: 15,
     RoleEnum.BRANCH_MANAGER.value: 20,
+    RoleEnum.MAINTENANCE_SETTINGS.value: 20,
     RoleEnum.MANAGER.value: 25,
     RoleEnum.SUPER_ADMIN.value: 90,
     RoleEnum.DEVELOPER.value: 95,
     RoleEnum.OWNER.value: 100,
-    RoleEnum.CASHIER.value: 8,
 }
+
+# Complete category metadata for every seeded permission code. A code missing
+# here used to land in the generic "admin" bucket on the owner role page, which
+# made POS, maintenance and reporting permissions indistinguishable.
+PERMISSION_CATEGORIES: dict[str, str] = {
+    "manage_sales": "sales",
+    "manage_purchases": "purchases",
+    "view_purchases": "purchases",
+    "grn:manage": "purchases",
+    "purchase_req:create": "purchases",
+    "purchase_req:approve": "purchases",
+    "manage_products": "products",
+    "view_products": "products",
+    "manage_customers": "customers",
+    "view_customers": "customers",
+    "manage_suppliers": "suppliers",
+    "manage_payments": "finance",
+    "manage_expenses": "finance",
+    "budget:create": "budget",
+    "budget:approve": "budget",
+    "view_reports": "reports",
+    "view_costs": "reports",
+    "view_ledger": "ledger",
+    "manage_ledger": "ledger",
+    "manage_warehouse": "warehouse",
+    "manage_store": "store",
+    "admin": "admin",
+    "manage_users": "admin",
+    "manage_backups": "admin",
+    "manage_settings": "admin",
+    "manage_approvals": "admin",
+    "manage_payroll": "admin",
+    "crm.view": "crm",
+    "crm.manage": "crm",
+    "support.view": "support",
+    "support.manage": "support",
+    "project.view": "projects",
+    "project.manage": "projects",
+    "hr.view": "hr",
+    "hr.manage": "hr",
+    "hr:leave_manage": "hr",
+    "marketing.manage": "marketing",
+    "printing.print": "printing",
+    "printing.settings": "printing",
+    "view_kds": "pos",
+    "override_sale_price": "pos",
+    "pos_void_line": "pos",
+    "pos_discount_override": "pos",
+    "pos_no_sale_drawer": "pos",
+    "pos_pay_in_out": "pos",
+    "pos_authorize_override": "pos",
+    "pos_view_expected": "pos",
+    "pos_return": "pos",
+    "assets:view": "assets",
+    "assets:manage": "assets",
+    "assets:depreciate": "assets",
+    "view_maintenance": "maintenance",
+    "manage_maintenance": "maintenance",
+    "maintenance_receive": "maintenance",
+    "maintenance_work": "maintenance",
+    "maintenance_close": "maintenance",
+    "maintenance_discount": "maintenance",
+    "maintenance_override_discount": "maintenance",
+}
+
+# Backwards-compatible alias used by the seeder and the owner role form.
+CATEGORY_MAP = PERMISSION_CATEGORIES
 
 # Mapping from permission code to the tenant feature flag that gates it.
 # A permission with no entry (or None) is always available; a permission
@@ -243,6 +324,7 @@ PERMISSION_FEATURE_MAP: dict[str, str | None] = {
     # CRM, support, projects and marketing have no feature flag of their own
     # yet, so their permissions are always available. When a flag is added
     # for one of them, list it here so the roles follow.
+    "view_maintenance": "enable_maintenance",
     "manage_maintenance": "enable_maintenance",
     "maintenance_receive": "enable_maintenance",
     "maintenance_work": "enable_maintenance",
@@ -317,6 +399,7 @@ PERMISSIONS = {
     "purchase_req:create": {"ar": "إنشاء طلبات الشراء", "en": "Create Purchase Requisitions"},
     "purchase_req:approve": {"ar": "اعتماد طلبات الشراء", "en": "Approve Purchase Requisitions"},
     "hr:leave_manage": {"ar": "إدارة سجل الإجازات", "en": "Manage Leave Ledger"},
+    "view_maintenance": {"ar": "عرض الصيانة", "en": "View Maintenance"},
     "manage_maintenance": {"ar": "إدارة الصيانة", "en": "Manage Maintenance"},
     "maintenance_receive": {"ar": "استلام أجهزة الصيانة", "en": "Receive Maintenance Devices"},
     "maintenance_work": {"ar": "تنفيذ أعمال الصيانة", "en": "Perform Maintenance Work"},

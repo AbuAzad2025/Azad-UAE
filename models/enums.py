@@ -18,6 +18,28 @@ class RoleEnum(StrEnum):
     ACCOUNTANT = "accountant"
     SELLER = "seller"
     CASHIER = "cashier"
+    # The remaining seeded slugs. They are ordinary tenant roles (no platform
+    # authority), but they must live here so level checks and the owner role
+    # form cannot drift from the 17 roles the seeder actually installs.
+    KITCHEN = "kitchen"
+    INVENTORY = "inventory"
+    VIEWER = "viewer"
+    MAINTENANCE_RECEPTION = "maintenance_reception"
+    MAINTENANCE_ENGINEER = "maintenance_engineer"
+    MAINTENANCE_CASHIER = "maintenance_cashier"
+    MAINTENANCE_CLOSER = "maintenance_closer"
+    MAINTENANCE_DISCOUNT = "maintenance_discount"
+    MAINTENANCE_SETTINGS = "maintenance_settings"
+
+    @classmethod
+    def all_slugs(cls):
+        """Every seeded role slug (platform + tenant)."""
+        return frozenset(member.value for member in cls)
+
+    @classmethod
+    def tenant_slugs(cls):
+        """Slugs that never carry platform authority."""
+        return cls.all_slugs() - cls.global_scope()
 
     @classmethod
     def global_scope(cls):
@@ -68,6 +90,20 @@ class RoleEnum(StrEnum):
         return tuple(r.value for r in cls.restricted_pricing())
 
 
+# Five codes that no route or service ever checks. They stay in the catalogue
+# so historical audit rows still resolve, but the owner role form hides them
+# and the seeder no longer rewrites them onto roles.
+RETIRED_PERMISSION_CODES = frozenset(
+    {
+        "manage_settings",
+        "manage_approvals",
+        "printing.print",
+        "printing.settings",
+        "view_purchases",
+    }
+)
+
+
 class PermissionEnum(StrEnum):
     MANAGE_SALES = "manage_sales"
     MANAGE_PURCHASES = "manage_purchases"
@@ -107,6 +143,49 @@ class PermissionEnum(StrEnum):
     POS_VIEW_EXPECTED = "pos_view_expected"
     # Phase 4 — smart returns (RMA) at the register
     POS_RETURN = "pos_return"
+    # Parity with utils.constants.PERMISSION_CODES. A code that is absent from
+    # this enum can be checked by a route but can never be reasoned about by
+    # the role form, the seeder audit, or an assurance test.
+    VIEW_COSTS = "view_costs"
+    BUDGET_CREATE = "budget:create"
+    BUDGET_APPROVE = "budget:approve"
+    MANAGE_SETTINGS = "manage_settings"
+    MANAGE_APPROVALS = "manage_approvals"
+    VIEW_PRODUCTS = "view_products"
+    VIEW_CUSTOMERS = "view_customers"
+    VIEW_PURCHASES = "view_purchases"
+    ASSETS_VIEW = "assets:view"
+    ASSETS_MANAGE = "assets:manage"
+    ASSETS_DEPRECIATE = "assets:depreciate"
+    GRN_MANAGE = "grn:manage"
+    PURCHASE_REQ_CREATE = "purchase_req:create"
+    PURCHASE_REQ_APPROVE = "purchase_req:approve"
+    HR_LEAVE_MANAGE = "hr:leave_manage"
+    VIEW_MAINTENANCE = "view_maintenance"
+    MANAGE_MAINTENANCE = "manage_maintenance"
+    MAINTENANCE_RECEIVE = "maintenance_receive"
+    MAINTENANCE_WORK = "maintenance_work"
+    MAINTENANCE_CLOSE = "maintenance_close"
+    MAINTENANCE_DISCOUNT = "maintenance_discount"
+    MAINTENANCE_OVERRIDE_DISCOUNT = "maintenance_override_discount"
+
+    @classmethod
+    def all_codes(cls):
+        """Every canonical permission code, including retired ones."""
+        return frozenset(member.value for member in cls)
+
+    @classmethod
+    def retired_codes(cls):
+        """Codes kept for historical audit rows but granted to no new role."""
+        return frozenset(RETIRED_PERMISSION_CODES)
+
+    @classmethod
+    def active_codes(cls):
+        return cls.all_codes() - cls.retired_codes()
+
+    @classmethod
+    def is_retired(cls, code: str) -> bool:
+        return code in RETIRED_PERMISSION_CODES
 
     @classmethod
     def from_code(cls, code: str):

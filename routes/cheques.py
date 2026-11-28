@@ -46,6 +46,15 @@ cheques_bp = Blueprint("cheques", __name__, url_prefix="/cheques")
 install_feature_gate(cheques_bp, "cheques")
 
 
+def _stored_party_id(value):
+    """Normalize a stored party id for the posted-cheque comparison.
+
+    Only real integer ids are meaningful here; blank/test placeholders are
+    treated as unset so they cannot look like a repointing attempt.
+    """
+    return value if isinstance(value, int) else None
+
+
 def _scoped_cheques_query():
     from services.cheque_service import ChequeService
 
@@ -431,15 +440,40 @@ def edit(**kwargs):
 
     if request.method == "POST":
         try:
-            with atomic_transaction("cheque_update"):
-                cheque.cheque_bank_number = request.form.get("cheque_bank_number")
-                cheque.bank_name = request.form.get("bank_name")
-                cheque.bank_branch = request.form.get("bank_branch")
-                cheque.account_number = request.form.get("account_number")
+            # An omitted selector means "keep the current type"; only a
+            # supplied, invalid value is a spoof and must be refused.
+            cheque_type = request.form.get("cheque_type") or cheque.cheque_type
+            if cheque_type not in ("incoming", "outgoing"):
+                raise BusinessRuleError(
+                    gettext("نوع الشيك غير صالح. اختر شيك وارد أو شيك صادر."),
+                    category=ErrorCategory.VALIDATION,
+                    field="cheque_type",
+                )
 
-                # Once receive/issue has posted a GL entry, changing the amount
-                # would leave the control account at the old value. Only the
-                # memo fields may change; reverse-and-repost is a separate flow.
+            # A branch-scoped operator must not repoint a cheque at a party
+            # outside their scope — create() already refuses that, edit()
+            # used to accept it straight from the form.
+            customer_id = request.form.get("customer_id", type=int) or None
+            supplier_id = request.form.get("supplier_id", type=int) or None
+            if customer_id and not _scoped_customers_query().filter(Customer.id == customer_id).first():
+                raise BusinessRuleError(
+                    gettext("⚠️ العميل المحدد خارج نطاق الفرع الحالي."),
+                    category=ErrorCategory.VALIDATION,
+                    field="customer_id",
+                )
+            if supplier_id and not _scoped_suppliers_query().filter(Supplier.id == supplier_id).first():
+                raise BusinessRuleError(
+                    gettext("⚠️ المورد المحدد خارج نطاق الفرع الحالي."),
+                    category=ErrorCategory.VALIDATION,
+                    field="supplier_id",
+                )
+
+            with atomic_transaction("cheque_update"):
+                # Once receive/issue has posted a GL entry, the amount, the
+                # currency and the parties the control account was posted
+                # against are frozen. Only memo fields may change; reverse-
+                # and-repost is a separate flow. Check before assigning any
+                # of them so a refused edit cannot leave a half-updated row.
                 from models import GLJournalEntry
                 from utils.gl_reference_types import GLRef
 
@@ -449,11 +483,27 @@ def edit(**kwargs):
                     GLJournalEntry.is_reversed.is_(False),
                 ).first()
                 if posted and (
-                    Decimal(str(request.form.get("amount") or "0")) != cheque.amount
+                    cheque_type != cheque.cheque_type
+                    or customer_id != _stored_party_id(cheque.customer_id)
+                    or supplier_id != _stored_party_id(cheque.supplier_id)
+                    or Decimal(str(request.form.get("amount") or "0")) != cheque.amount
                     or (request.form.get("currency") or cheque.currency) != cheque.currency
                     or request.form.get("exchange_rate", type=float) not in (None, float(cheque.exchange_rate or 1))
                 ):
-                    raise ValueError(gettext("لا يمكن تغيير مبلغ أو عملة شيك تم ترحيله."))
+                    raise BusinessRuleError(
+                        gettext("لا يمكن تغيير نوع الشيك أو الطرف أو مبلغ أو عملة شيك تم ترحيله."),
+                        category=ErrorCategory.STATE,
+                        field="amount",
+                    )
+
+                # The edit form exposes a type selector; without this assignment
+                # changing it was a no-op and the party fields stayed on the
+                # stale side of the ledger.
+                cheque.cheque_type = cheque_type
+                cheque.cheque_bank_number = request.form.get("cheque_bank_number")
+                cheque.bank_name = request.form.get("bank_name")
+                cheque.bank_branch = request.form.get("bank_branch")
+                cheque.account_number = request.form.get("account_number")
 
                 cheque.amount = Decimal(str(request.form.get("amount") or "0"))
                 try:
@@ -482,9 +532,32 @@ def edit(**kwargs):
                 cheque.issue_date = datetime.strptime(request.form.get("issue_date") or "", "%Y-%m-%d").date()
                 cheque.due_date = datetime.strptime(request.form.get("due_date") or "", "%Y-%m-%d").date()
 
-                cheque.drawer_name = request.form.get("drawer_name")
-                cheque.drawer_id_number = request.form.get("drawer_id_number")
-                cheque.payee_name = request.form.get("payee_name")
+                drawer_name = (request.form.get("drawer_name") or "").strip()
+                payee_name = (request.form.get("payee_name") or "").strip()
+                if cheque_type == "incoming":
+                    if not drawer_name and not customer_id:
+                        raise BusinessRuleError(
+                            gettext("الشيك الوارد يحتاج اسم الساحب أو عميلاً محدداً."),
+                            category=ErrorCategory.VALIDATION,
+                            field="drawer_name",
+                        )
+                    cheque.drawer_name = drawer_name or None
+                    cheque.drawer_id_number = request.form.get("drawer_id_number")
+                    cheque.customer_id = customer_id
+                    cheque.payee_name = None
+                    cheque.supplier_id = None
+                else:
+                    if not payee_name and not supplier_id:
+                        raise BusinessRuleError(
+                            gettext("الشيك الصادر يحتاج اسم المستفيد أو مورداً محدداً."),
+                            category=ErrorCategory.VALIDATION,
+                            field="payee_name",
+                        )
+                    cheque.payee_name = payee_name or None
+                    cheque.supplier_id = supplier_id
+                    cheque.drawer_name = None
+                    cheque.drawer_id_number = None
+                    cheque.customer_id = None
                 cheque.notes = request.form.get("notes")
 
                 calculate_amount_aed(cheque)

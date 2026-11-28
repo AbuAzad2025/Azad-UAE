@@ -50,6 +50,9 @@
   0%, 100% { background: rgba(220, 53, 69, 0.05); }
   50% { background: rgba(220, 53, 69, 0.1); }
 }
+@media (prefers-reduced-motion: reduce) {
+  .alert-critical, .out-of-stock-row, .ic-out-badge { animation: none !important; }
+}
 .warehouse-product-img {
   width: 45px;
   height: 45px;
@@ -91,6 +94,12 @@
     </h3>
   </div>
   <div class="card-body">
+    {% if not products %}
+    <div class="text-center text-muted py-5" role="status">
+      <i class="fas fa-check-circle fa-3x mb-3 d-block text-success" aria-hidden="true"></i>
+      {{ t('no_products_found') }}
+    </div>
+    {% else %}
     <div class="table-responsive">
       <table id="outOfStockTable" class="table table-hover">
         <thead class="ic-out-primary-bg">
@@ -128,9 +137,9 @@
             <td><code class="bg-light px-2 py-1 rounded">{{ product.sku | e }}</code></td>
             <td>
               <span class="badge badge-danger px-3 py-2 ic-out-badge">
-                <i class="fas fa-times mr-1" aria-hidden="true"></i>{{ product.current_stock }}
+                <i class="fas fa-times mr-1" aria-hidden="true"></i>{{ product.visible_stock if product.visible_stock is defined else product.current_stock }}
               </span>
-              <br><small class="text-muted">{{ product.unit or 'بلا' }}</small>
+              <br><small class="text-muted">{{ product.unit or t('none') }}</small>
             </td>
             <td>
               <span class="badge badge-secondary">{{ product.min_stock_alert }}</span>
@@ -166,6 +175,7 @@
         </tbody>
       </table>
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

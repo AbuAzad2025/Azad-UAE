@@ -24,7 +24,7 @@
     }
 
     /* ── Strict Bidi / RTL number mechanics ── */
-    .number, .amount, .currency, .date, .code, .phone, .invoice-number, .document-number {
+    .number, .amount, .currency, .date, .code, .phone, .invoice-number, .document-number, .ltr-value {
       direction: ltr !important;
       unicode-bidi: embed !important;
       display: inline-block;
@@ -38,11 +38,8 @@
       white-space: nowrap;
     }
 
-    /* ─@page rules ── */
-    @page {
-      size: A4 portrait;
-      margin: 12mm 10mm 12mm 10mm;
-    }
+    /* @page is owned solely by partials/print_styles.html (included above),
+       so tenant paper_size/orientation/margins actually take effect. */
 
     @media print {
       .no-print { display: none !important; }
@@ -215,7 +212,6 @@
     .print-financial-summary .summary-row .value {
       font-weight: 800;
       color: #111827;
-    }
     }
 
     .print-financial-summary .summary-row.total {

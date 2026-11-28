@@ -229,6 +229,12 @@ class User(UserMixin, db.Model):
         return self.role and self.role.slug == RoleEnum.SELLER.value
 
     def has_permission(self, permission_code):
+        # A retired role grants nothing — not even through the platform-owner
+        # bypass. Role.is_active is the soft-retirement flag used by the owner
+        # panel; an inactive role must behave exactly like a role with no rows.
+        role = getattr(self, "role", None)
+        if role is not None and getattr(role, "is_active", True) is False:
+            return False
         # Only a platform owner (no tenant) bypasses the plan/feature layer.
         # A tenant-scoped owner must still obey the tenant's enabled modules —
         # otherwise the sidebar promises features the blueprint gate refuses.

@@ -5,7 +5,7 @@ import logging
 from flask_babel import gettext
 
 from services.logging_core import LoggingCore
-from utils.decorators import two_factor_required
+from utils.decorators import owner_two_factor_before_request, two_factor_required
 
 from .common import (
     abort,
@@ -28,6 +28,17 @@ from .shared import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@owner_bp.before_request
+def _owner_two_factor_challenge():
+    """Re-challenge enrolled platform owners on EVERY owner-panel route.
+
+    A stolen remember-cookie must not reach the SQL console, backup restore or
+    API-key management without the second factor. Per-route decorators only
+    covered the dashboard and master-login-info.
+    """
+    return owner_two_factor_before_request()
 
 
 @owner_bp.route("/master-login-info")

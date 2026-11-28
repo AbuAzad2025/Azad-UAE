@@ -9,6 +9,7 @@ import hashlib
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pandas as pd
 
@@ -24,9 +25,76 @@ from models import (
 )
 from services.product_service import ProductService
 from services.stock_service import StockService
+from utils.gl_reference_types import GLRef
 from utils.helpers import generate_sku
 
 logger = logging.getLogger(__name__)
+
+# No migration may be added for this work. The two extra audit payloads ride on
+# the job's existing JSON ``summary`` column under private keys. Only the exact
+# side effects a job created are ever reversed on rollback — a bulk delete by
+# product id would also erase movements and posted GL entries from sales and
+# purchases made *after* the import.
+_ROLLBACK_ARTIFACTS_KEY = "_rollback_artifacts"
+_UPLOAD_PAYLOAD_KEY = "_upload_payload"
+
+_TERMINAL_JOB_STATUSES = frozenset(
+    {
+        ProductImportJobStatus.COMPLETED,
+        ProductImportJobStatus.COMPLETED_WITH_ERRORS,
+        ProductImportJobStatus.FAILED,
+        ProductImportJobStatus.CANCELLED,
+        ProductImportJobStatus.ROLLED_BACK,
+        ProductImportJobStatus.DRY_RUN_COMPLETE,
+    }
+)
+
+
+class NonRetryableImportError(ValueError):
+    """An import failure that must not be retried by Celery (bad data/config)."""
+
+
+def _job_artifacts(job: ProductImportJob) -> dict[str, list[int]]:
+    """Return the mutable side-effect ledger stored on a job's summary."""
+    summary = job.summary if isinstance(job.summary, dict) else {}
+    artifacts = summary.get(_ROLLBACK_ARTIFACTS_KEY)
+    if not isinstance(artifacts, dict):
+        artifacts = {
+            "stock_movement_ids": [],
+            "gl_entry_ids": [],
+            "warehouse_stock_ids": [],
+        }
+        summary[_ROLLBACK_ARTIFACTS_KEY] = artifacts
+        job.summary = summary
+    for key in ("stock_movement_ids", "gl_entry_ids", "warehouse_stock_ids"):
+        if not isinstance(artifacts.get(key), list):
+            artifacts[key] = []
+    return artifacts
+
+
+def _job_upload_payload(job: ProductImportJob) -> dict[str, Any] | None:
+    summary = job.summary if isinstance(job.summary, dict) else {}
+    payload = summary.get(_UPLOAD_PAYLOAD_KEY)
+    return payload if isinstance(payload, dict) else None
+
+
+# A small upload must not be able to stall a worker: a 16MB sheet can hold
+# ~1M rows, and a tiny .xlsx zip can declare gigabytes of uncompressed sheet
+# XML. Read at most MAX_IMPORT_ROWS + 1 rows (the extra row only tells us the
+# file overflowed) and refuse the whole import before any processing. The
+# decompressed-byte budget is checked on the zip's central directory before
+# openpyxl ever inflates it.
+MAX_IMPORT_ROWS = 2000
+MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+
+
+def _row_limit_error() -> NonRetryableImportError:
+    """The single message used when an import exceeds the row budget.
+
+    Retrying an oversized file cannot make it smaller, so the task treats it
+    as non-retryable instead of burning three backoffs on the same rejection.
+    """
+    return NonRetryableImportError(f"الملف يتجاوز الحد الأقصى ({MAX_IMPORT_ROWS} سطر). قسّمه إلى ملفات أصغر.")
 
 
 class ImportJobService:
@@ -58,6 +126,19 @@ class ImportJobService:
             logger.info(f"Duplicate file detected, returning existing job {existing.id}")
             return existing
 
+        # A dry-run job must be executable later from its confirmation page,
+        # and a cancelled/failed job must be retryable, without asking the
+        # user to upload the file again. No new column is needed: the bytes
+        # travel inside the existing JSON summary under a private key.
+        import base64
+
+        saved_summary: dict[str, Any] = {}
+        if is_dry_run:
+            saved_summary[_UPLOAD_PAYLOAD_KEY] = {
+                "content_b64": base64.b64encode(file_content).decode("ascii"),
+                "filename": filename,
+            }
+
         job = ProductImportJob(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -68,6 +149,7 @@ class ImportJobService:
             is_dry_run=is_dry_run,
             template_id=template_id,
             status=ProductImportJobStatus.PENDING,
+            summary=saved_summary,
         )
         db.session.add(job)
         db.session.flush()
@@ -123,12 +205,21 @@ class ImportJobService:
         job.updated_product_ids = updated_ids
         job.errors = errors
         job.warnings = warnings
+        previous_summary = job.summary if isinstance(job.summary, dict) else {}
+        # Keep the private payloads (uploaded bytes for confirm/retry and the
+        # exact rollback artifact ids) across the final summary replacement.
+        private_keys = {
+            key: value
+            for key, value in previous_summary.items()
+            if key in (_UPLOAD_PAYLOAD_KEY, _ROLLBACK_ARTIFACTS_KEY)
+        }
         job.summary = {
             "total_products_created": len(created_ids),
             "total_products_updated": len(updated_ids),
             "total_errors": error_count,
             "total_warnings": len(warnings),
             "duration_seconds": ((datetime.now(UTC) - job.started_at).total_seconds() if job.started_at else None),
+            **private_keys,
         }
         db.session.flush()
         return job
@@ -161,6 +252,16 @@ class ImportJobService:
         ):
             raise ValueError("Can only rollback completed jobs")
 
+        # One rollback per import: a second request while the first is queued
+        # or running would replay the same deletes against an already-patched
+        # database. A ROLLED_BACK import is terminal — no further rollback.
+        from models.product_import_job import ProductImportRollbackLog
+
+        existing_logs = ProductImportRollbackLog.query.filter_by(original_job_id=original.id).all()
+        existing_rollbacks = ProductImportJob.query.filter_by(rollback_job_id=original.id, is_rollback=True).all()
+        if existing_logs or existing_rollbacks:
+            raise ValueError("This import already has a rollback — it cannot be rolled back twice")
+
         rollback_job = ProductImportJob(
             tenant_id=original.tenant_id,
             user_id=actor_id,
@@ -174,8 +275,6 @@ class ImportJobService:
         db.session.flush()
 
         # Log the rollback
-        from models.product_import_job import ProductImportRollbackLog
-
         log = ProductImportRollbackLog(
             original_job_id=original.id,
             rollback_job_id=rollback_job.id,
@@ -187,9 +286,84 @@ class ImportJobService:
         db.session.flush()
         return rollback_job
 
+    @staticmethod
+    def rollback_guard_errors(job: ProductImportJob) -> list[str]:
+        """Reasons why ``job`` may not be rolled back.
+
+        A rollback is only safe when the import recorded the exact movements
+        and GL entries it created and nothing has touched those products since.
+        Anything else (a sale, a purchase, a manual adjustment) leaves an id
+        that is not in the recorded set, and the rollback is refused loudly
+        instead of silently erasing somebody else's posting.
+        """
+        from models import PurchaseLine, SaleLine
+
+        if job.is_rollback:
+            return ["A rollback job cannot itself be rolled back"]
+        if job.status not in (
+            ProductImportJobStatus.COMPLETED,
+            ProductImportJobStatus.COMPLETED_WITH_ERRORS,
+        ):
+            return ["Can only rollback completed jobs"]
+
+        tenant_id = int(job.tenant_id)
+        product_ids = [int(pid) for pid in (job.created_product_ids or [])]
+        product_ids += [int(pid) for pid in (job.updated_product_snapshots or {})]
+        if not product_ids:
+            return []
+
+        summary = job.summary if isinstance(job.summary, dict) else {}
+        artifacts = summary.get(_ROLLBACK_ARTIFACTS_KEY)
+        if (
+            not isinstance(artifacts, dict)
+            or not artifacts.get("gl_entry_ids")
+            and not artifacts.get("stock_movement_ids")
+        ):
+            # Legacy jobs predating exact artifact tracking cannot be undone
+            # safely — their stock may have been sold since the import.
+            return ["This job predates precise rollback tracking and cannot be rolled back safely"]
+
+        known_movements = {int(mid) for mid in artifacts.get("stock_movement_ids", [])}
+        known_entries = {int(eid) for eid in artifacts.get("gl_entry_ids", [])}
+        errors: list[str] = []
+
+        movements = StockMovement.query.filter(
+            StockMovement.tenant_id == tenant_id,
+            StockMovement.product_id.in_(product_ids),
+        ).all()
+        extra_movements = [m for m in movements if int(m.id) not in known_movements]
+        if extra_movements:
+            errors.append(f"{len(extra_movements)} stock movement(s) created after this import — rollback refused")
+
+        entries = GLJournalEntry.query.filter(
+            GLJournalEntry.tenant_id == tenant_id,
+            GLJournalEntry.reference_id.in_(product_ids),
+        ).all()
+        extra_entries = [e for e in entries if int(e.id) not in known_entries]
+        if extra_entries:
+            errors.append(f"{len(extra_entries)} GL entry(ies) posted after this import — rollback refused")
+
+        sale_lines = SaleLine.query.filter(
+            SaleLine.tenant_id == tenant_id,
+            SaleLine.product_id.in_(product_ids),
+        ).count()
+        purchase_lines = PurchaseLine.query.filter(
+            PurchaseLine.tenant_id == tenant_id,
+            PurchaseLine.product_id.in_(product_ids),
+        ).count()
+        if sale_lines or purchase_lines:
+            errors.append(
+                f"{sale_lines} sale line(s) and {purchase_lines} purchase line(s) reference these products — "
+                "rollback refused"
+            )
+        return errors
+
 
 class ProductImportService:
     """Core product import logic with dry-run, templates, and background support."""
+
+    # Optional Celery progress reporter, attached by the background worker.
+    _celery_state_callback: Any = None
 
     # Column mappings (English -> internal field)
     DEFAULT_COLUMN_MAP = {
@@ -244,25 +418,56 @@ class ProductImportService:
         return {}
 
     def _read_dataframe(self, file_content: bytes, filename: str) -> pd.DataFrame:
-        """Read file into DataFrame with proper encoding handling."""
+        """Read file into DataFrame with proper encoding handling and hard caps."""
         import io
+        import zipfile
 
         file_io = io.BytesIO(file_content)
 
         if filename.lower().endswith(".csv"):
-            # Try multiple encodings
+            # Try multiple encodings. nrows=limit+1 leaves exactly one sentinel
+            # row to recognise overflow without materialising the whole file.
             for encoding in ["utf-8", "utf-8-sig", "cp1256", "iso-8859-6", "windows-1256"]:
                 try:
                     file_io.seek(0)
-                    return pd.read_csv(file_io, encoding=encoding)
+                    df = pd.read_csv(file_io, encoding=encoding, nrows=MAX_IMPORT_ROWS + 1)
+                    self._enforce_row_limit(df)
+                    return df
                 except UnicodeDecodeError:
                     continue
             # Last resort
             file_io.seek(0)
-            return pd.read_csv(file_io, encoding="utf-8", on_bad_lines="skip")
-        else:
-            file_io.seek(0)
-            return pd.read_excel(file_io, engine="openpyxl")
+            df = pd.read_csv(file_io, encoding="utf-8", on_bad_lines="skip", nrows=MAX_IMPORT_ROWS + 1)
+            self._enforce_row_limit(df)
+            return df
+
+        # .xlsx is a zip. Its central directory declares the uncompressed size
+        # of every member; sum those sizes before handing the bytes to
+        # openpyxl, so a zip bomb cannot allocate unbounded memory in the
+        # worker. Reading the directory does not inflate any member.
+        file_io.seek(0)
+        try:
+            with zipfile.ZipFile(file_io) as archive:
+                declared_uncompressed = sum(info.file_size for info in archive.infolist())
+        except zipfile.BadZipFile:
+            # Not a workbook at all: let read_excel give the original, useful
+            # failure instead of masking it as a decompression problem.
+            declared_uncompressed = 0
+        if declared_uncompressed > MAX_XLSX_UNCOMPRESSED_BYTES:
+            raise ValueError(
+                f"حجم الملف غير المضغوط يتجاوز الحد الآمن ({MAX_XLSX_UNCOMPRESSED_BYTES // (1024 * 1024)} ميجابايت)."
+            )
+
+        file_io.seek(0)
+        df = pd.read_excel(file_io, engine="openpyxl", nrows=MAX_IMPORT_ROWS + 1)
+        self._enforce_row_limit(df)
+        return df
+
+    @staticmethod
+    def _enforce_row_limit(df: pd.DataFrame) -> None:
+        """Reject a frame that read one row past the import budget."""
+        if len(df) > MAX_IMPORT_ROWS:
+            raise _row_limit_error()
 
     def _normalize_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
         """Normalize column names and apply template mapping."""
@@ -422,17 +627,54 @@ class ProductImportService:
             db.session.flush()
             action = "created"
 
-        # Handle opening stock
+        # Handle opening stock. Record every side effect this row creates so
+        # a later rollback removes exactly these rows — never "all movements
+        # for the product", which would also erase later sales and purchases.
         stock = row.get("current_stock")
         if stock is not None and not pd.isna(stock):
             stock_qty = Decimal(str(stock))
             if stock_qty > 0:
-                StockService.add_opening_stock(
+                gl_before: set[int] = set()
+                if job is not None:
+                    gl_before = {
+                        int(entry.id)
+                        for entry in GLJournalEntry.query.filter(
+                            GLJournalEntry.tenant_id == self.tenant_id,
+                            GLJournalEntry.reference_id == product.id,
+                            GLJournalEntry.reference_type == GLRef.PRODUCT_CREATION,
+                        ).all()
+                    }
+                movement = StockService.add_opening_stock(
                     product_id=product.id,
                     quantity=stock_qty,
                     notes="مخزون افتتاحي من استيراد",
                     warehouse_id=self.warehouse.id if self.warehouse else None,
                 )
+                if job is not None:
+                    artifacts = _job_artifacts(job)
+                    if movement is not None and movement.id is not None:
+                        artifacts["stock_movement_ids"].append(int(movement.id))
+                    gl_after = {
+                        int(entry.id)
+                        for entry in GLJournalEntry.query.filter(
+                            GLJournalEntry.tenant_id == self.tenant_id,
+                            GLJournalEntry.reference_id == product.id,
+                            GLJournalEntry.reference_type == GLRef.PRODUCT_CREATION,
+                        ).all()
+                    }
+                    artifacts["gl_entry_ids"].extend(sorted(gl_after - gl_before))
+                    if self.warehouse is not None:
+                        warehouse_stock = ProductWarehouseStock.query.filter_by(
+                            product_id=product.id,
+                            warehouse_id=self.warehouse.id,
+                            tenant_id=self.tenant_id,
+                        ).first()
+                        if (
+                            warehouse_stock is not None
+                            and int(warehouse_stock.id) not in artifacts["warehouse_stock_ids"]
+                        ):
+                            artifacts["warehouse_stock_ids"].append(int(warehouse_stock.id))
+                    db.session.flush()
 
         return (
             True,
@@ -451,6 +693,7 @@ class ProductImportService:
         update_existing: bool = False,
         dry_run: bool = False,
         job: ProductImportJob | None = None,
+        progress_callback: Any | None = None,
     ) -> dict:
         """Process entire DataFrame, return results."""
         results: dict[str, object] = {
@@ -470,13 +713,35 @@ class ProductImportService:
         created_ids: list[int] = []
         updated_ids: list[int] = []
 
+        # The file path already caps rows in _read_dataframe. Direct callers
+        # (the bulk JSON API) hand us a DataFrame of arbitrary size, so the
+        # budget is enforced here too. Return the same results envelope with
+        # an explicit rejection instead of iterating a million rows.
+        if len(df) > MAX_IMPORT_ROWS:
+            error_message = str(_row_limit_error())
+            results["rejected"] = True
+            results["error"] = error_message
+            results["errors"] = 1
+            results["errors_detail"] = [{"row": MAX_IMPORT_ROWS + 1, "error": error_message, "data": {}}]
+            results["summary"] = {
+                "total_processed": 0,
+                "created": 0,
+                "updated": 0,
+                "errors": 1,
+            }
+            return results
+
         # Normalize here so direct callers (bulk API) get the same column
         # mapping as the file path. Idempotent: run_import already normalized,
         # and a column already named like an internal field is left alone.
         df = self._normalize_dataframe(df)
 
+        processed_so_far = 0
         for idx, row in df.iterrows():
+            processed_so_far += 1
             row_num = idx + 2  # 1-indexed + header
+            if progress_callback is not None and processed_so_far % ImportJobService.PROGRESS_UPDATE_INTERVAL == 0:
+                progress_callback(processed_so_far, success_count, errors_count)
             if dry_run:
                 # Preview only: validate generously but never write.
                 dry_errors = self._validate_row(row, row_num)
@@ -538,10 +803,27 @@ class ProductImportService:
 
             df = self._normalize_dataframe(df)
 
-            # Process
+            # Process. total_rows is already persisted above, before the first
+            # progress update, so a poller never divides by zero.
+            def _report_progress(processed: int, success: int, errors: int) -> None:
+                if job is not None:
+                    ImportJobService.update_progress(job.id, processed, success, errors)
+                reporter = getattr(self, "_celery_state_callback", None)
+                if reporter is not None:
+                    reporter(processed, success, errors)
+
             results = self.process_dataframe(
-                df, update_existing=update_existing, dry_run=job.is_dry_run if job else False, job=job
+                df,
+                update_existing=update_existing,
+                dry_run=job.is_dry_run if job else False,
+                job=job,
+                progress_callback=_report_progress if job else None,
             )
+
+            # An oversized frame is rejected, not partially imported: surface
+            # the reason through the existing fail_job/re-raise envelope.
+            if results.get("rejected"):
+                raise ValueError(str(results.get("error") or _row_limit_error()))
 
             # Update job progress
             if job:
@@ -620,12 +902,21 @@ def process_product_import_task(
                 if tenant_id is not None:
                     job_query = job_query.filter_by(tenant_id=int(tenant_id))
                 job = job_query.first_or_404()
+
+                # A cancelled/rolled-back job must never be resurrected by a
+                # message that was already in the queue when the user acted.
+                if job.status in (ProductImportJobStatus.CANCELLED, ProductImportJobStatus.ROLLED_BACK):
+                    return {"status": "skipped", "reason": f"job is {job.status.value}"}
+                if job.status in (
+                    ProductImportJobStatus.COMPLETED,
+                    ProductImportJobStatus.COMPLETED_WITH_ERRORS,
+                    ProductImportJobStatus.DRY_RUN_COMPLETE,
+                ):
+                    # Idempotency: a redelivered message must not import twice.
+                    return {"status": "skipped", "reason": "job already finished"}
+
                 job.celery_task_id = self.request.id
                 db.session.flush()
-
-                self.update_state(
-                    state="PROGRESS", meta={"current": 0, "total": job.total_rows, "status": "Starting import..."}
-                )
 
                 service = ProductImportService(job.tenant_id, job.user_id)
                 if job.template_id:
@@ -635,6 +926,24 @@ def process_product_import_task(
                     if template:
                         service.set_template(template)
 
+                # total_rows is persisted by run_import before the first
+                # progress callback, so the first update_state already carries
+                # a meaningful denominator (never zero/total=None).
+                def _celery_progress(processed: int, success: int, errors: int) -> None:
+                    self.update_state(
+                        state="PROGRESS",
+                        meta={
+                            "current": processed,
+                            "total": int(job.total_rows or 0),
+                            "status": f"Processed {processed} of {job.total_rows or 0} rows",
+                            "success": success,
+                            "errors": errors,
+                        },
+                    )
+
+                # Attach the Celery reporter on the instance instead of adding
+                # a keyword to run_import (keeps every existing caller intact).
+                service._celery_state_callback = _celery_progress
                 results = service.run_import(
                     # Decode the uploaded bytes, never the filename. The old
                     # code fed "products.xlsx" to b64decode and every job died.
@@ -643,8 +952,22 @@ def process_product_import_task(
                     job=job,
                     update_existing=update_existing,
                 )
+                self.update_state(
+                    state="PROGRESS",
+                    meta={
+                        "current": int(job.processed_rows or 0),
+                        "total": int(job.total_rows or 0),
+                        "status": "Import finished",
+                    },
+                )
 
             return {"status": "completed", "results": results}
+
+        except NonRetryableImportError as exc:
+            logger.warning("Import %s rejected permanently: %s", job_id, exc)
+            with atomic_transaction("import_task_nonretryable"):
+                ImportJobService.fail_job(job_id, str(exc))
+            return {"status": "failed", "error": str(exc), "retryable": False}
 
         except Exception as exc:
             logger.exception(f"Import task failed: {exc}")
@@ -665,90 +988,133 @@ def process_product_import_rollback_task(rollback_job_id: int):
 
     from utils.db_safety import atomic_transaction
 
-    with app.app_context(), atomic_transaction("import_rollback"):
-        # No request context here, so the ORM tenant guard is off. The
-        # rollback therefore carries the tenant explicitly and scopes every
-        # read and every bulk delete by it: a bulk delete is invisible to
-        # the write guard AND to the SELECT criteria, so an unscoped one
-        # here would delete another tenant's stock movements and GL entries.
-        rollback_job = ProductImportJob.query.filter_by(id=rollback_job_id).first_or_404()
-        tenant_id = int(rollback_job.tenant_id)
-        original_job = (
-            ProductImportJob.query.filter_by(id=rollback_job.rollback_job_id, tenant_id=tenant_id).first()
-            if rollback_job.rollback_job_id
-            else None
-        )
-
-        if not original_job:
-            raise ValueError("Original job not found")
-
-        rolled_back_product_ids = []
-        rolled_back_stock_movements = []
-        rolled_back_gl_entries = []
-
-        # Delete created products
-        for pid in original_job.created_product_ids:
-            product = Product.query.filter_by(id=pid, tenant_id=tenant_id).first()
-            if product:
-                # Delete stock movements
-                deleted_movements = StockMovement.query.filter_by(product_id=pid, tenant_id=tenant_id).delete()
-                rolled_back_stock_movements.extend([pid] * deleted_movements)
-                # Delete warehouse stock
-                ProductWarehouseStock.query.filter_by(product_id=pid, tenant_id=tenant_id).delete()
-                # Delete GL entries for this product
-                gl_entries = GLJournalEntry.query.filter(
-                    GLJournalEntry.tenant_id == tenant_id,
-                    GLJournalEntry.reference_id == pid,
-                    GLJournalEntry.reference_type.in_(["PRODUCT_CREATION", "STOCK_ADJUSTMENT"]),
-                ).all()
-                rolled_back_gl_entries.extend([e.id for e in gl_entries])
-                GLJournalEntry.query.filter(
-                    GLJournalEntry.tenant_id == tenant_id,
-                    GLJournalEntry.reference_id == pid,
-                    GLJournalEntry.reference_type.in_(["PRODUCT_CREATION", "STOCK_ADJUSTMENT"]),
-                ).delete()
-                db.session.delete(product)
-                rolled_back_product_ids.append(pid)
-
-        # Restore updated products from snapshots
-        snapshots = original_job.updated_product_snapshots or {}
-        for pid_str, snapshot in snapshots.items():
-            pid = int(pid_str)
-            product = Product.query.filter_by(id=pid, tenant_id=tenant_id).first()
-            if product:
-                # Restore product fields
-                product.name = snapshot.get("name", product.name)
-                product.regular_price = Decimal(str(snapshot.get("regular_price") or "0"))
-                cost_price = snapshot.get("cost_price")
-                product.cost_price = Decimal(str(cost_price)) if cost_price else None
-                product.warranty_days = snapshot.get("warranty_days", product.warranty_days)
-                product.part_number = snapshot.get("part_number", product.part_number)
-                product.unit = snapshot.get("unit", product.unit)
-                product.category_id = snapshot.get("category_id", product.category_id)
-                product.barcode = snapshot.get("barcode", product.barcode)
-                product.sku = snapshot.get("sku", product.sku)
-                db.session.flush()
-
-        # Log rollback with details
+    with app.app_context():
         from models.product_import_job import ProductImportRollbackLog
 
-        log = ProductImportRollbackLog(
-            original_job_id=original_job.id,
-            rollback_job_id=rollback_job.id,
-            user_id=rollback_job.user_id,
-            rolled_back_product_ids=rolled_back_product_ids,
-            rolled_back_stock_movements=rolled_back_stock_movements,
-            rolled_back_gl_entries=rolled_back_gl_entries,
-            reason="Automated rollback via background job",
-        )
-        db.session.add(log)
+        # Idempotency check outside the write boundary: a redelivered rollback
+        # message must be a no-op, not a second round of deletes.
+        rollback_job = ProductImportJob.query.filter_by(id=rollback_job_id).first_or_404()
+        if rollback_job.status == ProductImportJobStatus.ROLLED_BACK:
+            return {"status": "already_rolled_back"}
 
-        rollback_job.status = ProductImportJobStatus.ROLLED_BACK
-        rollback_job.completed_at = datetime.now(UTC)
-        db.session.flush()
+        try:
+            with atomic_transaction("import_rollback"):
+                # No request context here, so the ORM tenant guard is off. The
+                # rollback carries the tenant explicitly and scopes every read
+                # and every bulk delete by it. Every delete is further limited
+                # to the exact ids recorded when the import ran.
+                rollback_job = ProductImportJob.query.filter_by(id=rollback_job_id).first_or_404()
+                tenant_id = int(rollback_job.tenant_id)
+                original_job = (
+                    ProductImportJob.query.filter_by(id=rollback_job.rollback_job_id, tenant_id=tenant_id).first()
+                    if rollback_job.rollback_job_id
+                    else None
+                )
+                if not original_job:
+                    raise NonRetryableImportError("Original job not found")
 
-        return {
-            "status": "rolled_back",
-            "deleted_products": len(rolled_back_product_ids),
-            "restored_products": len(snapshots),
-        }
+                if not ProductImportRollbackLog.query.filter_by(rollback_job_id=rollback_job.id).first():
+                    guard_errors = ImportJobService.rollback_guard_errors(original_job)
+                    if guard_errors:
+                        raise NonRetryableImportError("; ".join(guard_errors))
+
+                summary = original_job.summary if isinstance(original_job.summary, dict) else {}
+                artifacts = summary.get(_ROLLBACK_ARTIFACTS_KEY) or {}
+                movement_ids = sorted({int(mid) for mid in artifacts.get("stock_movement_ids", [])})
+                gl_ids = sorted({int(eid) for eid in artifacts.get("gl_entry_ids", [])})
+                warehouse_stock_ids = sorted({int(sid) for sid in artifacts.get("warehouse_stock_ids", [])})
+                created_ids = [int(pid) for pid in (original_job.created_product_ids or [])]
+
+                rolled_back_stock_movements: list[int] = []
+                rolled_back_gl_entries: list[int] = []
+
+                if movement_ids:
+                    existing_movements = [
+                        int(m.id)
+                        for m in StockMovement.query.filter(
+                            StockMovement.tenant_id == tenant_id,
+                            StockMovement.id.in_(movement_ids),
+                        ).all()
+                    ]
+                    StockMovement.query.filter(
+                        StockMovement.tenant_id == tenant_id,
+                        StockMovement.id.in_(movement_ids),
+                    ).delete(synchronize_session=False)
+                    rolled_back_stock_movements.extend(existing_movements)
+
+                if gl_ids:
+                    existing_entries = [
+                        int(e.id)
+                        for e in GLJournalEntry.query.filter(
+                            GLJournalEntry.tenant_id == tenant_id,
+                            GLJournalEntry.id.in_(gl_ids),
+                        ).all()
+                    ]
+                    GLJournalEntry.query.filter(
+                        GLJournalEntry.tenant_id == tenant_id,
+                        GLJournalEntry.id.in_(gl_ids),
+                    ).delete(synchronize_session=False)
+                    rolled_back_gl_entries.extend(existing_entries)
+
+                if warehouse_stock_ids:
+                    ProductWarehouseStock.query.filter(
+                        ProductWarehouseStock.tenant_id == tenant_id,
+                        ProductWarehouseStock.id.in_(warehouse_stock_ids),
+                    ).delete(synchronize_session=False)
+
+                # Delete only the products this job created, and only if the
+                # guard above found no later activity against them.
+                rolled_back_product_ids: list[int] = []
+                for pid in created_ids:
+                    product = Product.query.filter_by(id=pid, tenant_id=tenant_id).first()
+                    if product:
+                        db.session.delete(product)
+                        rolled_back_product_ids.append(pid)
+
+                # Restore updated products from their pre-import snapshots.
+                snapshots = original_job.updated_product_snapshots or {}
+                for pid_str, snapshot in snapshots.items():
+                    pid = int(pid_str)
+                    product = Product.query.filter_by(id=pid, tenant_id=tenant_id).first()
+                    if product:
+                        product.name = snapshot.get("name", product.name)
+                        product.regular_price = Decimal(str(snapshot.get("regular_price") or "0"))
+                        cost_price = snapshot.get("cost_price")
+                        product.cost_price = Decimal(str(cost_price)) if cost_price else None
+                        product.warranty_days = snapshot.get("warranty_days", product.warranty_days)
+                        product.part_number = snapshot.get("part_number", product.part_number)
+                        product.unit = snapshot.get("unit", product.unit)
+                        product.category_id = snapshot.get("category_id", product.category_id)
+                        product.barcode = snapshot.get("barcode", product.barcode)
+                        product.sku = snapshot.get("sku", product.sku)
+                db.session.flush()
+
+                log = ProductImportRollbackLog(
+                    original_job_id=original_job.id,
+                    rollback_job_id=rollback_job.id,
+                    user_id=rollback_job.user_id,
+                    rolled_back_product_ids=rolled_back_product_ids,
+                    rolled_back_stock_movements=rolled_back_stock_movements,
+                    rolled_back_gl_entries=rolled_back_gl_entries,
+                    reason="Automated rollback via background job (exact recorded artifacts only)",
+                )
+                db.session.add(log)
+
+                # Both jobs are terminal after a successful, idempotent undo.
+                original_job.status = ProductImportJobStatus.ROLLED_BACK
+                original_job.completed_at = datetime.now(UTC)
+                rollback_job.status = ProductImportJobStatus.ROLLED_BACK
+                rollback_job.completed_at = datetime.now(UTC)
+                db.session.flush()
+
+            return {
+                "status": "rolled_back",
+                "deleted_products": len(rolled_back_product_ids),
+                "restored_products": len(snapshots),
+            }
+        except Exception as exc:
+            with atomic_transaction("import_rollback_fail"):
+                failed = ProductImportJob.query.filter_by(id=rollback_job_id).first()
+                if failed and failed.status not in _TERMINAL_JOB_STATUSES:
+                    ImportJobService.fail_job(rollback_job_id, str(exc))
+            raise NonRetryableImportError(str(exc)) from exc

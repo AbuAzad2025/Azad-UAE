@@ -201,9 +201,16 @@ class PosCheckoutService:
                     tenant_id=tenant_id,
                     branch_id=branch_id or get_active_branch_id(user),
                 )
-            except Exception:
-                current_app.logger.exception("POS promotion evaluation failed")
-                promotion_evaluation = None
+            except Exception as exc:
+                # Silent fallback used to charge the customer full price while
+                # the tenant believed a promotion was configured. When the
+                # engine is enabled, a failed evaluation must stop the sale:
+                # there is no auditable "no discount" decision to fall back on.
+                current_app.logger.exception("POS promotion evaluation failed; refusing checkout")
+                raise PosCheckoutError(
+                    gettext("تعذر حساب العروض على السلة. لم يتم إتمام البيع؛ أعد المحاولة."),
+                    409,
+                ) from exc
 
         payment_method = (payload.get("payment_method") or "").strip()
         paid_amount = payload.get("paid_amount", 0) or 0

@@ -99,7 +99,7 @@
                 {% endfor %}
               </select>
               <div class="input-group-append">
-                <button type="button" class="btn btn-success" data-toggle="modal" data-target="#addExpenseCategoryModal" title="{{ t('Add') }} {{ t('فئة') }} {{ t('New_3') }}">
+                <button type="button" class="btn btn-success" data-toggle="modal" data-target="#addExpenseCategoryModal" title="{{ t('Add') }} {{ t('فئة') }} {{ t('New_3') }}" aria-label="{{ t('Add') }} {{ t('فئة') }} {{ t('New_3') }}">
                   <i class="fas fa-plus" aria-hidden="true"></i>
                 </button>
               </div>
@@ -121,6 +121,17 @@
       <div class="row">
         <div class="col-md-4">
           <div class="form-group">
+            <label for="expense_date">
+              <i class="fas fa-calendar text-info" aria-hidden="true"></i> {{ t('Date') }}
+            </label>
+            <input type="date" name="expense_date" id="expense_date" class="form-control" value="{{ today.isoformat() if today else '' }}" required aria-label="{{ t('Date') }}">
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-4">
+          <div class="form-group">
             <label for="expense_amount">
               <i class="fas fa-money-bill-wave text-success" aria-hidden="true"></i> {{ t('Amount') }}
               <span class="text-danger">*</span>
@@ -134,7 +145,7 @@
             <label for="currency">
               <i class="fas fa-dollar-sign text-warning" aria-hidden="true"></i> {{ t('Currency') }}
             </label>
-            {% set dc = company_default_currency or system_default_currency or 'AED' %}
+            {% set dc = tenant_default_currency or 'ILS' %}
             {% from 'macros/currency_options.html' import currency_select %}
             {{ currency_select(name='currency', id='currency', default_code=dc) }}
           </div>
@@ -145,7 +156,8 @@
             <label for="exchange_rate">
               <i class="fas fa-exchange-alt text-secondary" aria-hidden="true"></i> {{ t('Price_2') }} {{ t('Exchange') }}
             </label>
-            <input type="number" name="exchange_rate" id="exchange_rate" class="form-control" value="1.00" step="0.000001" readonly>
+            <input type="number" name="exchange_rate" id="exchange_rate" class="form-control" value="1.000000" step="0.000001" readonly>
+            <small class="text-muted">{{ _('يُجلب سعر الصرف تلقائياً من العملة الأساسية للمستأجر ولا يُعدَّل يدوياً.') }}</small>
           </div>
         </div>
       </div>
@@ -271,7 +283,10 @@
 {% block extra_js %}
 {% include 'partials/select2_assets.html' %}
 <script nonce="{{ csp_nonce() }}">
-const TENANT_BASE_CURRENCY = {{ tenant_default_currency|tojson }} || 'ILS';
+const TENANT_BASE_CURRENCY = {{ (tenant_default_currency or 'ILS')|tojson }};
+// The field is read-only: a failed lookup falls back to rate 1, it never asks
+// the accountant to type a rate by hand.
+const FX_FETCH_FAILED_MSG = {{ _('تعذر جلب سعر الصرف. سيتم استخدام السعر الافتراضي 1.000000.')|tojson }};
 
 $(() => {
   $('[data-toggle="tooltip"]').tooltip({
@@ -288,22 +303,22 @@ $(() => {
     }
     
     $.ajax({
-      url: {{ url_for("api.currency_rate", from_currency="__FROM__", to_currency="__TO__")|tojson }}.replace('__FROM__', currency).replace('__TO__', {{ (tenant_default_currency or 'AED')|tojson }}),
+      url: {{ url_for("api.currency_rate", from_currency="__FROM__", to_currency="__TO__")|tojson }}.replace('__FROM__', currency).replace('__TO__', {{ (tenant_default_currency or 'ILS')|tojson }}),
       method: 'GET',
       success: (data) => {
         if (data && data.rate) {
           $('#exchange_rate').val(parseFloat(data.rate).toFixed(6));
         } else if (window.toastr) {
-          toastr.warning({{ (t('تعذر') + ' ' + t('جلب') + ' ' + t('Price_2') + ' ' + t('Exchange_Comma') + ' ' + t('يرجى') + ' ' + t('إدخال') + ' ' + t('Value') + ' ' + t('Manually') + '.')|tojson }});
+          toastr.warning(FX_FETCH_FAILED_MSG);
         } else {
-          notify({{ (t('تعذر') + ' ' + t('جلب') + ' ' + t('Price_2') + ' ' + t('Exchange_Comma') + ' ' + t('يرجى') + ' ' + t('إدخال') + ' ' + t('Value') + ' ' + t('Manually') + '.')|tojson }});
+          notify(FX_FETCH_FAILED_MSG);
         }
       },
       error: () => {
         if (window.toastr) {
-          toastr.warning({{ (t('تعذر') + ' ' + t('جلب') + ' ' + t('Price_2') + ' ' + t('Exchange_Comma') + ' ' + t('يرجى') + ' ' + t('إدخال') + ' ' + t('Value') + ' ' + t('Manually') + '.')|tojson }});
+          toastr.warning(FX_FETCH_FAILED_MSG);
         } else {
-          notify({{ (t('تعذر') + ' ' + t('جلب') + ' ' + t('Price_2') + ' ' + t('Exchange_Comma') + ' ' + t('يرجى') + ' ' + t('إدخال') + ' ' + t('Value') + ' ' + t('Manually') + '.')|tojson }});
+          notify(FX_FETCH_FAILED_MSG);
         }
       }
     });

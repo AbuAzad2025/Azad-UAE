@@ -85,9 +85,10 @@ def index():
     _annotate_visible_stock(products)
 
     if stock_filter == "low":
-        products = [
-            product for product in products if 0 < (product.visible_stock or 0) <= (product.min_stock_alert or 0)
-        ]
+        # The low-stock service uses <= (a zero-stock product is also at or
+        # below its alert level). Keep the dashboard's count consistent with
+        # the low-stock page instead of excluding zero here.
+        products = [product for product in products if (product.visible_stock or 0) <= (product.min_stock_alert or 0)]
     elif stock_filter == "out":
         products = [product for product in products if (product.visible_stock or 0) <= 0]
 
@@ -95,9 +96,7 @@ def index():
     summary = {
         "total_products": total_count,
         "good_stock": sum(1 for product in products if (product.visible_stock or 0) > (product.min_stock_alert or 0)),
-        "low_stock": sum(
-            1 for product in products if 0 < (product.visible_stock or 0) <= (product.min_stock_alert or 0)
-        ),
+        "low_stock": sum(1 for product in products if (product.visible_stock or 0) <= (product.min_stock_alert or 0)),
         "out_of_stock": sum(1 for product in products if (product.visible_stock or 0) <= 0),
     }
 
@@ -195,7 +194,10 @@ def movements():
 @login_required
 @permission_required("manage_warehouse")
 def low_stock():
-    products = StockService.get_low_stock_products()
+    # Pass the actor so the service applies the same branch-scoped stock the
+    # dashboard uses; annotate visible_stock for the table rendering.
+    products = StockService.get_low_stock_products(user=current_user)
+    _annotate_visible_stock(products)
     return render_template("warehouse/low_stock.html", products=products)
 
 
@@ -203,7 +205,8 @@ def low_stock():
 @login_required
 @permission_required("manage_warehouse")
 def out_of_stock():
-    products = StockService.get_out_of_stock_products()
+    products = StockService.get_out_of_stock_products(user=current_user)
+    _annotate_visible_stock(products)
     return render_template("warehouse/out_of_stock.html", products=products)
 
 
@@ -633,7 +636,9 @@ def api_exchange():
     quantity = payload.get("quantity", 0)
     direction = (payload.get("direction") or "IN").upper()
     notes = (payload.get("notes") or "").strip()
-    payload.get("unit_cost")
+    # Optional stocktake valuation for a surplus. A shortage is never priced
+    # from the payload — the service reads the shelf's MWAC instead.
+    unit_cost = payload.get("unit_cost")
 
     if not warehouse_id or not product_id or not quantity:
         return error_response(
@@ -657,6 +662,7 @@ def api_exchange():
                 quantity=qty,
                 notes=notes or gettext(f"تسوية مخزون ({direction})"),
                 warehouse_id=warehouse_id,
+                unit_cost=unit_cost,
             )
             pws = StockService.get_pws_row(
                 tenant_id=movement.tenant_id,

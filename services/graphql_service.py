@@ -6,6 +6,26 @@ from models import Customer, Product, Sale
 from utils.auth_helpers import is_global_owner_user
 from utils.tenanting import assign_tenant_id, tenant_query
 
+_MIN_LIMIT = 1
+_MAX_LIMIT = 100
+
+
+def _clamp_limit(value) -> int:
+    """Keep list resolvers bounded regardless of caller-supplied arguments."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = 50
+    return max(_MIN_LIMIT, min(parsed, _MAX_LIMIT))
+
+
+def _clamp_offset(value) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = 0
+    return max(0, parsed)
+
 
 def _require_permission(permission_code):
     if not current_user.is_authenticated:
@@ -67,6 +87,8 @@ class Query(graphene.ObjectType):
     @staticmethod
     def resolve_all_sales(info, limit=50, offset=0):
         _require_permission("manage_sales")
+        limit = _clamp_limit(limit)
+        offset = _clamp_offset(offset)
         sales = tenant_query(Sale).limit(limit).offset(offset).all()
         return [Query._convert_sale_to_type(sale) for sale in sales]
 
@@ -79,7 +101,7 @@ class Query(graphene.ObjectType):
     @staticmethod
     def resolve_all_customers(info, limit=50):
         _require_permission("manage_customers")
-        customers = tenant_query(Customer).limit(limit).all()
+        customers = tenant_query(Customer).limit(_clamp_limit(limit)).all()
         return [Query._convert_customer_to_type(customer) for customer in customers]
 
     @staticmethod
@@ -91,7 +113,7 @@ class Query(graphene.ObjectType):
     @staticmethod
     def resolve_all_products(info, limit=50):
         _require_permission("manage_products")
-        products = tenant_query(Product).limit(limit).all()
+        products = tenant_query(Product).limit(_clamp_limit(limit)).all()
         return [Query._convert_product_to_type(product) for product in products]
 
     @staticmethod

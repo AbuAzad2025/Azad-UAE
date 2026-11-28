@@ -17,21 +17,52 @@ from utils.db_safety import atomic_transaction
 
 logger = logging.getLogger(__name__)
 
+# NOWPayments calls a settled payment "finished"; every internal record uses
+# the canonical "completed" value. The raw gateway status is preserved for the
+# audit trail and for the verified-payment guard.
+_SETTLED_GATEWAY_STATUSES = frozenset(
+    {"finished", "completed", "confirmed", "paid", "succeeded", "success", "approved", "captured"}
+)
+_FAILED_GATEWAY_STATUSES = frozenset({"failed", "expired", "refunded", "cancelled", "canceled"})
+
+
+def normalize_gateway_status(value) -> str:
+    """Normalise a signed gateway payload status into our own status vocabulary."""
+    status = str(value or "").strip().lower()
+    if status in _SETTLED_GATEWAY_STATUSES:
+        return "completed"
+    if status in _FAILED_GATEWAY_STATUSES:
+        return "failed"
+    return status
+
+
+def _stamp_purchase_gateway_status(purchase, raw_status, normalized) -> None:
+    """PackagePurchase has no gateway_status column; keep the signed status in its JSON."""
+    details = dict(getattr(purchase, "payment_details", None) or {})
+    details["gateway_status"] = normalized
+    details["gateway_raw_status"] = str(raw_status or "").strip()
+    purchase.payment_details = details
+
 
 class WebhookService:
     @staticmethod
     def verify_nowpayments_signature(payload, signature, ipn_secret):
-        if not ipn_secret:
+        # Accept the active secret and the previous one during a rotation
+        # overlap window. Passing a list keeps older single-secret callers
+        # working unchanged.
+        secrets = ipn_secret if isinstance(ipn_secret, (list, tuple, set)) else [ipn_secret]
+        secrets = [secret for secret in secrets if secret]
+        if not secrets:
             logger.warning("NOWPayments IPN secret not configured")
             return False
 
-        expected_signature = hmac.new(
-            ipn_secret.encode("utf-8"),
-            payload,
-            hashlib.sha512,
-        ).hexdigest()
-
-        return hmac.compare_digest(expected_signature, signature)
+        return any(
+            hmac.compare_digest(
+                hmac.new(secret.encode("utf-8"), payload, hashlib.sha512).hexdigest(),
+                signature,
+            )
+            for secret in secrets
+        )
 
     @staticmethod
     def process_nowpayments_webhook(data):
@@ -60,6 +91,7 @@ class WebhookService:
     def _process_purchase_webhook(data):
         payment_status = data.get("payment_status")
         payment_id = data.get("payment_id")
+        normalized_status = normalize_gateway_status(payment_status)
 
         purchase = PackagePurchase.query.filter_by(transaction_id=payment_id).first()
 
@@ -67,11 +99,16 @@ class WebhookService:
             logger.warning("Purchase not found for payment_id: %s", payment_id)
             return {"success": False, "error": "Purchase not found"}
 
+        # The payload is signature-verified by the route: its status is the
+        # only trustworthy evidence of settlement for this purchase.
+        _stamp_purchase_gateway_status(purchase, payment_status, normalized_status)
+
         if (
             payment_status == "finished"
             and purchase.payment_status == "completed"
             and purchase.activation_status == "activated"
         ):
+            logger.info("Purchase %s already activated and provisioned (idempotent)", purchase.id)
             return {
                 "success": True,
                 "message": "Purchase already activated (idempotent)",
@@ -80,7 +117,12 @@ class WebhookService:
         if payment_status == "finished":
             purchase.payment_status = "completed"
             purchase.activation_status = "activated"
-            purchase.activation_date = datetime.now(UTC)
+            if purchase.activation_date is None:
+                purchase.activation_date = datetime.now(UTC)
+
+            # Provisioning sets subscription_start/end and the package limits;
+            # flipping the purchase status alone never activated the tenant.
+            WebhookService._provision_purchase(purchase, source="webhook")
 
             NotificationService.notify_purchase_activated(
                 purchase.package.name_ar if purchase.package else "N/A",
@@ -89,7 +131,7 @@ class WebhookService:
 
             logger.info("Purchase %s completed and activated", purchase.id)
 
-        elif payment_status in ("failed", "expired"):
+        elif normalized_status == "failed":
             purchase.payment_status = "failed"
             logger.warning("Purchase %s failed", purchase.id)
 
@@ -99,9 +141,36 @@ class WebhookService:
         return {"success": True, "message": f"Purchase updated to {payment_status}"}
 
     @staticmethod
+    def _provision_purchase(purchase, *, source: str) -> bool:
+        """Bind a verified purchase to its tenant with an ownership check."""
+        from services.saas_provisioning_service import SaaSProvisioningService
+
+        tenant_id = getattr(purchase, "tenant_id", None)
+        package_id = getattr(purchase, "package_id", None)
+        if not tenant_id or not package_id:
+            logger.warning("Purchase %s has no tenant/package to provision", getattr(purchase, "id", None))
+            return False
+        details = getattr(purchase, "payment_details", None) or {}
+        duration_type = details.get("duration_type") or getattr(purchase, "duration_type", None) or "monthly"
+        try:
+            SaaSProvisioningService.activate_purchased_package(
+                tenant_id=int(tenant_id),
+                package_id=int(package_id),
+                duration_type=str(duration_type),
+                purchase_id=int(purchase.id),
+            )
+            return True
+        except Exception:
+            logger.exception("Purchase %s provisioning failed (%s)", purchase.id, source)
+            raise
+
+    @staticmethod
     def _process_donation_webhook(data):
+        from services.donation_gl_service import DonationGLService
+
         payment_status = data.get("payment_status")
         payment_id = data.get("payment_id")
+        normalized_status = normalize_gateway_status(payment_status)
 
         donation = Donation.query.filter(
             or_(
@@ -114,15 +183,19 @@ class WebhookService:
             logger.warning("Donation not found for payment_id: %s", payment_id)
             return {"success": False, "error": "Donation not found"}
 
-        if donation.status == "completed" and payment_status == "finished":
+        # Signed payload: stamp it before any status decision, including on a
+        # replay, so the stored gateway state can never be older than the IPN.
+        donation.gateway_status = normalized_status
+        db.session.flush()
+
+        if normalized_status == "completed" and donation.status == "completed":
             return {
                 "success": True,
                 "message": "Donation already completed (idempotent)",
             }
 
-        if payment_status == "finished":
-            donation.status = "completed"
-            donation.completed_at = datetime.now(UTC)
+        if normalized_status == "completed":
+            DonationGLService.complete_donation(donation, source="webhook")
 
             NotificationService.notify_payment_received(
                 float(donation.amount_usd),
@@ -132,12 +205,13 @@ class WebhookService:
 
             logger.info("Donation %s completed", donation.id)
 
-        elif payment_status in ("failed", "expired"):
+        elif normalized_status == "failed":
             donation.status = "failed"
             logger.warning("Donation %s failed", donation.id)
 
-        with atomic_transaction("webhook_process_donation"):
-            db.session.flush()
+        if normalized_status != "completed":
+            with atomic_transaction("webhook_process_donation"):
+                db.session.flush()
 
         return {"success": True, "message": f"Donation updated to {payment_status}"}
 
@@ -200,18 +274,21 @@ class WebhookService:
 
     @staticmethod
     def verify_stripe_signature(payload, signature, webhook_secret):
-        if not webhook_secret:
+        secrets = webhook_secret if isinstance(webhook_secret, (list, tuple, set)) else [webhook_secret]
+        secrets = [secret for secret in secrets if secret]
+        if not secrets:
             logger.warning("Stripe webhook secret not configured")
             return False
 
-        try:
-            import stripe
+        import stripe
 
-            stripe.Webhook.construct_event(payload, signature, webhook_secret)
-            return True
-        except Exception as e:
-            logger.error("Stripe signature verification failed: %s", e)
-            return False
+        for secret in secrets:
+            try:
+                stripe.Webhook.construct_event(payload, signature, secret)
+                return True
+            except Exception as e:
+                logger.error("Stripe signature verification failed: %s", e)
+        return False
 
     @staticmethod
     def process_stripe_webhook(data):

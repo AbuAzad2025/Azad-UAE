@@ -164,7 +164,8 @@ html[data-ui-mode="light"] {
 .erp-flash-container {
   position: fixed;
   top: 1rem;
-  right: 1rem;
+  inset-inline-end: 1rem;
+  direction: inherit;
   z-index: 1050;
   max-width: 420px;
   display: flex;
@@ -295,6 +296,19 @@ html[data-ui-mode="light"] {
 :focus-visible {
   outline: 3px solid var(--color-focus-ring, #3b82f6);
   outline-offset: 2px;
+}
+
+/* Respect the user's motion preference for the shell animations. */
+@media (prefers-reduced-motion: reduce) {
+  .az-enter,
+  .az-enter-d1,
+  .az-enter-d2,
+  .az-enter-d3,
+  .az-enter-d4,
+  .azad-loader-ring div,
+  .flash-timer {
+    animation: none !important;
+  }
 }
 
 /* Print base */

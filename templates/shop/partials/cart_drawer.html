@@ -6,7 +6,7 @@
      GET  /[slug]/cart/count    → [count]
 #}
 <div id="psCartOverlay" class="ps-cart-overlay"></div>
-<div id="psCartDrawer" class="ps-cart-drawer" role="dialog" aria-label="{{ t('cart') }}">
+<div id="psCartDrawer" class="ps-cart-drawer" role="dialog" aria-modal="true" aria-label="{{ t('cart') }}" aria-hidden="true" tabindex="-1">
   <div class="ps-cart-drawer-header">
     <h3><i class="fas fa-shopping-basket" aria-hidden="true"></i> {{ t('cart') }}</h3>
     <button type="button" class="ps-cart-drawer-close" data-cart-close aria-label="{{ t('close') }}">

@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ai_knowledge.action_dispatcher import ActionDispatcher, action_dispatcher
+from tests.ai_confirmation import ai_confirmation
 
 
 def _owner():
@@ -280,48 +281,52 @@ class TestPackTenantGuard:
 
 
 class TestPackExecution:
-    def test_create_cheque_success(self, mocker):
+    def test_create_cheque_success(self, app, mocker):
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
         mocker.patch("models.Cheque")
         fake_service = mocker.patch("services.cheque_service.ChequeService")
         fake_service.create_cheque.return_value = SimpleNamespace(id=7)
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "create_cheque",
-                {
-                    "cheque_number": "CHK-1",
-                    "cheque_type": "incoming",
-                    "amount": 500,
-                    "bank_name": "بنك",
-                    "due_date": "2026-06-01",
-                    "confirmed": True,
-                },
+                confirmed(
+                    "create_cheque",
+                    {
+                        "cheque_number": "CHK-1",
+                        "cheque_type": "incoming",
+                        "amount": 500,
+                        "bank_name": "بنك",
+                        "due_date": "2026-06-01",
+                    },
+                ),
             )
         assert result.success is True
         assert "CHK-1" in result.message
         fake_service.create_cheque.assert_called_once()
 
-    def test_create_cheque_duplicate_blocked(self, mocker):
+    def test_create_cheque_duplicate_blocked(self, app, mocker):
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
         cheque_cls = MagicMock()
         cheque_cls.query.filter_by.return_value.first.return_value = SimpleNamespace(id=9)
         mocker.patch("models.Cheque", cheque_cls)
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "create_cheque",
-                {
-                    "cheque_number": "CHK-9",
-                    "cheque_type": "incoming",
-                    "amount": 500,
-                    "bank_name": "بنك",
-                    "due_date": "2026-06-01",
-                    "confirmed": True,
-                },
+                confirmed(
+                    "create_cheque",
+                    {
+                        "cheque_number": "CHK-9",
+                        "cheque_type": "incoming",
+                        "amount": 500,
+                        "bank_name": "بنك",
+                        "due_date": "2026-06-01",
+                    },
+                ),
             )
         assert result.success is False
         assert "مسجل مسبقاً" in result.message
 
-    def test_create_sale_return_success(self, mocker):
+    def test_create_sale_return_success(self, app, mocker):
         import ai_knowledge.actions.returns as returns
 
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
@@ -332,44 +337,44 @@ class TestPackExecution:
         fake_service.create_return.return_value = SimpleNamespace(
             id=3, return_number="R-1", refund_amount=100, total_amount=100
         )
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "create_sale_return",
-                {"sale_number": "S-5", "product_name": "فلتر", "quantity": 1, "confirmed": True},
+                confirmed("create_sale_return", {"sale_number": "S-5", "product_name": "فلتر", "quantity": 1}),
             )
         assert result.success is True
         assert "R-1" in result.message
         fake_service.create_return.assert_called_once()
 
-    def test_advance_quotation_lifecycle(self, mocker):
+    def test_advance_quotation_lifecycle(self, app, mocker):
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
         quotation_cls = MagicMock()
         quotation_cls.query.filter_by.return_value.first.return_value = SimpleNamespace(id=4, quotation_number="QT-4")
         mocker.patch("models.Quotation", quotation_cls)
         fake_service = mocker.patch("services.quotation_service.QuotationService")
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "advance_quotation",
-                {"quotation_number": "QT-4", "target": "accepted", "confirmed": True},
+                confirmed("advance_quotation", {"quotation_number": "QT-4", "target": "accepted"}),
             )
         assert result.success is True
         fake_service.accept_quotation.assert_called_once()
 
-    def test_update_customer_whitelist(self, mocker):
+    def test_update_customer_whitelist(self, app, mocker):
         import ai_knowledge.actions.catalog as catalog
 
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
         customer = SimpleNamespace(id=6, name="أحمد", phone="", address="")
         mocker.patch.object(catalog, "resolve_customer", return_value=customer)
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "update_customer",
-                {"name": "أحمد", "phone": "0501234567", "confirmed": True},
+                confirmed("update_customer", {"name": "أحمد", "phone": "0501234567"}),
             )
         assert result.success is True
         assert customer.phone == "0501234567"
 
-    def test_adjust_stock_routes_through_service(self, mocker):
+    def test_adjust_stock_routes_through_service(self, app, mocker):
         import ai_knowledge.actions.catalog as catalog
 
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
@@ -377,10 +382,10 @@ class TestPackExecution:
         mocker.patch.object(catalog, "resolve_product", return_value=product)
         fake_stock = mocker.patch("services.stock_service.StockService")
         fake_stock.adjust_stock.return_value = SimpleNamespace(id=9)
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "adjust_stock",
-                {"product_name": "فلتر", "quantity_delta": -5, "reason": "جرد سنوي", "confirmed": True},
+                confirmed("adjust_stock", {"product_name": "فلتر", "quantity_delta": -5, "reason": "جرد سنوي"}),
             )
         assert result.success is True
         fake_stock.adjust_stock.assert_called_once()

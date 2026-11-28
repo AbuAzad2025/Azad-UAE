@@ -1,6 +1,6 @@
 import logging
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from flask import current_app
 from flask_babel import gettext
@@ -82,15 +82,30 @@ class ReturnService:
     def _line_tax_rate(sale_line, sale, tenant_id) -> Decimal:
         """Effective VAT rate for one returned line.
 
-        Zero/exempt categories carry no VAT; standard lines use the sale's
-        rate (the tenant's VAT posting switch still gates everything).
+        Zero/exempt categories carry no VAT. A standard line reverses VAT only
+        if the original sale actually carries frozen tax: the tenant's current
+        VAT posting switch may have changed since that sale was posted and is
+        not the source of truth for a credit note.
         """
         category = (getattr(sale_line, "tax_category", None) or "standard").strip().lower()
         if category in ("zero", "exempt"):
             return Decimal("0")
-        if not should_post_vat_gl(tenant_id):
+        frozen_tax = getattr(sale, "tax_amount", None)
+        try:
+            has_frozen_tax = Decimal(str(frozen_tax)) > Decimal("0")
+        except (TypeError, ValueError, InvalidOperation):
+            # No numeric tax recorded (legacy/incomplete sale object): the
+            # rate frozen on the sale is the only remaining VAT signal.
+            try:
+                has_frozen_tax = Decimal(str(getattr(sale, "tax_rate", 0) or 0)) > Decimal("0")
+            except (TypeError, ValueError, InvalidOperation):
+                has_frozen_tax = False
+        if not has_frozen_tax:
             return Decimal("0")
-        return Decimal(str(getattr(sale, "tax_rate", 0) or 0))
+        try:
+            return Decimal(str(getattr(sale, "tax_rate", 0) or 0))
+        except (TypeError, ValueError, InvalidOperation):
+            return Decimal("0")
 
     @staticmethod
     def _validate_sale_access(sale, user=None):
@@ -580,7 +595,16 @@ class ReturnService:
                     }
                 )
 
-            if tax_amount > 0 and should_post_vat_gl(tenant_id):
+            if tax_amount > Decimal("0"):
+                # The sale's frozen tax decided the VAT leg; the live flag is
+                # only diagnostic here and must never suppress its reversal.
+                if not should_post_vat_gl(tenant_id):
+                    logger.info(
+                        "VAT posting flag is off, but return %s reverses VAT %s frozen on sale %s",
+                        product_return.return_number,
+                        tax_amount,
+                        sale.sale_number,
+                    )
                 revenue_lines.append(
                     {
                         "account": GLService.get_account_code_for_concept(
@@ -658,7 +682,10 @@ class ReturnService:
                     tenant_id=tenant_id,
                 )
 
-            if total_commission_reversal > Decimal("0"):
+            # A zero refund is not a payout: there is no cash to fund a
+            # commission clawback, so posting it would fabricate a partner
+            # liability out of nothing.
+            if total_commission_reversal > Decimal("0") and final_refund_amount > Decimal("0"):
                 GLService.ensure_core_accounts(tenant_id=tenant_id)
                 post_or_fail(
                     lines=[
@@ -698,6 +725,18 @@ class ReturnService:
 
             if sale.customer:
                 sale.customer.apply_return(product_return.amount_aed)
+                # Mirrors SaleService.cancel_sale: apply_return only moves the
+                # balance, so the purchase statistic and its derived
+                # classification must be reversed here as well.
+                from decimal import Decimal as _D
+
+                returned_aed = _D(str(product_return.amount_aed or 0))
+                try:
+                    current_total = _D(str(sale.customer.total_purchases or 0))
+                except (TypeError, ValueError, InvalidOperation):
+                    current_total = _D("0")
+                sale.customer.total_purchases = max(current_total - returned_aed, _D("0"))
+                sale.customer.update_classification()
 
             if hasattr(sale, "recalculate_payment_status"):
                 db.session.expire(sale, ["returns"])
@@ -753,7 +792,21 @@ class ReturnService:
         from utils.helpers import format_currency
         from utils.tenanting import tenant_query
 
-        query = tenant_query(Sale, user=user).filter(Sale.status == "completed")
+        # A confirmed sale can already have stock/GL posted and is returnable;
+        # cancelled sales must never appear in the picker.
+        query = tenant_query(Sale, user=user).filter(Sale.status.in_(("confirmed", "completed")))
+
+        # Same visibility rule as get_scoped_returns_query: a seller only
+        # searches their own sales, and a branch-scoped user only searches
+        # sales in the branch they are scoped to.
+        is_seller = getattr(user, "is_seller", None)
+        if callable(is_seller) and is_seller():
+            query = query.filter(Sale.seller_id == user.id)
+
+        scoped_branch_id = branch_scope_id_for(user)
+        if scoped_branch_id is not None:
+            query = query.filter(Sale.branch_id == scoped_branch_id)
+
         query = query.filter(Sale.id == int(q)) if q.isdigit() else query.filter(Sale.sale_number.ilike(f"%{q}%"))
 
         pagination = query.order_by(Sale.sale_date.desc()).paginate(page=page, per_page=per_page, error_out=False)

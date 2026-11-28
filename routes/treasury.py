@@ -16,7 +16,7 @@ from utils.decorators import (
     report_branch_scope_id,
     require_subscription_feature,
 )
-from utils.feature_guards import install_feature_gate
+from utils.feature_guards import deny_if_locked, install_feature_gate
 from utils.tenanting import get_active_tenant_id
 
 treasury_bp = Blueprint("treasury", __name__, url_prefix="/reports")
@@ -66,6 +66,10 @@ def treasury():
 def treasury_export():
     from services.export_service import ExportService
     from services.treasury_service import TreasuryService
+
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
 
     fmt = (request.args.get("format") or "xlsx").strip().lower()
     branch_id = request.args.get("branch_id", type=int)
@@ -130,9 +134,19 @@ def vat_return():
 
     date_from = request.args.get("date_from", "")
     date_to = request.args.get("date_to", "")
+    branch_id = report_branch_scope_id()
+    if branch_id is None:
+        branch_id = request.args.get("branch_id", type=int)
+        if branch_id is not None and not user_can_access_branch(branch_id, current_user):
+            return render_template("errors/403.html"), 403
     tenant_id = get_active_tenant_id(current_user)
-    report = TaxService.get_vat_return(date_from, date_to, tenant_id)
-    return render_template("reports/vat_return.html", report=report)
+    report = TaxService.get_vat_return(date_from, date_to, tenant_id, branch_id=branch_id)
+    return render_template(
+        "reports/vat_return.html",
+        report=report,
+        branches=get_accessible_branches(current_user),
+        selected_branch=branch_id,
+    )
 
 
 @treasury_bp.route("/wps-export")
@@ -144,6 +158,10 @@ def wps_export():
     from flask import Response
 
     from utils.localization import get_strategy
+
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
 
     tenant_id = get_active_tenant_id(current_user)
     if not tenant_id:

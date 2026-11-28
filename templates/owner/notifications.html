@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block title %}{{ t('Notifications') }}{% endblock %}
+{% block content %}
+<div class="container-fluid">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="mb-0"><i class="fas fa-bell mr-2" aria-hidden="true"></i>{{ t('Notifications') }}</h1>
+    <a href="{{ url_for('owner.dashboard') }}" class="btn btn-secondary">{{ t('Back_To_Owner_Dashboard') }}</a>
+  </div>
+  <div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <span>Recent</span>
+      <form method="post" action="{{ url_for('owner.notification_purge') }}" class="form-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+        <label class="sr-only" for="purge_confirm">Confirmation</label>
+        <input type="text" id="purge_confirm" name="confirm_purge" class="form-control form-control-sm mr-2"
+               pattern="PURGE NOTIFICATIONS" placeholder="PURGE NOTIFICATIONS" required aria-label="confirmation">
+        <button type="submit" class="btn btn-danger btn-sm">{{ t('Clear') }}</button>
+      </form>
+    </div>
+    <div class="card-body p-0">
+      <table class="table table-striped mb-0">
+        <thead>
+          <tr>
+            <th scope="col">{{ t('Type') }}</th>
+            <th scope="col">Title</th>
+            <th scope="col">{{ t('Message') }}</th>
+            <th scope="col">{{ t('Time') }}</th>
+            <th scope="col">{{ t('Status') }}</th>
+            <th scope="col">{{ t('Actions') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for notif in notifications %}
+          <tr>
+            <td>{{ notif.type }}</td>
+            <td>{{ notif.title }}</td>
+            <td>{{ notif.message }}</td>
+            <td>{{ notif.timestamp }}</td>
+            <td>{{ 'Read' if notif.read else 'Unread' }}</td>
+            <td>
+              {% if not notif.read %}
+              <form method="post" action="{{ url_for('owner.notification_mark_read', notification_id=notif.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                <button type="submit" class="btn btn-sm btn-outline-primary">Mark as read</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="text-center text-muted py-4">{{ t('No_Records') }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

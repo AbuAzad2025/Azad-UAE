@@ -21,7 +21,7 @@
 {% for receipt in receipts %}
 <div class="mnt-print-receipt">
   <div class="mnt-print-receipt-header">
-    <h2><i class="fas fa-receipt" aria-hidden="true"></i> {{ t('Maintenance Receipt') }}</h2>
+    <h2><i class="fas fa-receipt" aria-hidden="true"></i> {% if receipt.is_refund %}{{ t('Refund') }}{% else %}{{ t('Maintenance Receipt') }}{% endif %}</h2>
     <div class="mnt-print-company">{{ settings.company_name_ar or tenant_name_ar or company_name_ar }}</div>
     <div class="mnt-print-meta">
       {{ settings.phone_1 or tenant_phone or '' }}
@@ -45,7 +45,7 @@
       <tr><td>{{ t('Reference Number') }}</td><td>{{ receipt.reference_number }}</td></tr>
       {% endif %}
       <tr><td>{{ t('Type') }}</td>
-          <td>{% if receipt.is_deposit %}{{ t('Deposit') }}{% else %}{{ t('Receipt') }}{% endif %}</td></tr>
+          <td>{% if receipt.is_refund %}{{ t('Refund') }}{% elif receipt.is_deposit %}{{ t('Deposit') }}{% else %}{{ t('Receipt') }}{% endif %}</td></tr>
       <tr><td>{{ t('Cashier') }}</td>
           <td>{{ receipt.cashier.full_name if receipt.cashier else '-' }}</td></tr>
     </tbody>
@@ -53,7 +53,7 @@
 
   <div class="mnt-print-receipt-total">
     <span>{{ t('Amount') }}</span>
-    <span>{{ '%.3f'|format(receipt.amount|float) }} {{ order.currency }}</span>
+    <span>{% if receipt.is_refund %}-{{ '%.3f'|format(receipt.amount|float) }}{% else %}{{ '%.3f'|format(receipt.amount|float) }}{% endif %} {{ order.currency }}</span>
   </div>
 
   <div class="mnt-print-receipt-footer">

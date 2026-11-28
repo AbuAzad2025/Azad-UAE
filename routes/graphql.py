@@ -1,7 +1,7 @@
 import os
 import re
 
-from flask import Blueprint, abort, current_app, request
+from flask import Blueprint, abort, current_app, render_template_string, request
 from flask_login import current_user, login_required
 
 from extensions import limiter
@@ -17,6 +17,24 @@ _MAX_QUERY_LENGTH = 8000
 _MAX_QUERY_DEPTH = 8
 
 _INTROSPECTION_RE = re.compile(r"__schema\b|__type\s*\(", re.IGNORECASE)
+
+# Validation errors otherwise advertise real schema field names to callers
+# who mistyped a field ("Did you mean ...?"), which is an enumeration aid.
+_SUGGESTION_RE = re.compile(r"\s*Did you mean\b[^.?!]*[.?!]?", re.IGNORECASE)
+
+
+def _public_error_text(error) -> str:
+    return _SUGGESTION_RE.sub("", str(error)).strip()
+
+
+def _log_graphql_errors(errors) -> None:
+    """Keep the full detail server-side; clients only get a generic message."""
+    for error in errors:
+        current_app.logger.error(
+            "GraphQL execution error user_id=%s: %s",
+            getattr(current_user, "id", None),
+            str(error),
+        )
 
 
 def _mutations_allowed():
@@ -111,7 +129,10 @@ def graphql_query():
         response["data"] = result.data
 
     if result.errors:
-        response["errors"] = [str(e) for e in result.errors]
+        _log_graphql_errors(result.errors)
+        response["errors"] = (
+            ["Internal error"] if _is_production_env() else [_public_error_text(e) for e in result.errors]
+        )
 
     return success_response(data=response)
 
@@ -127,7 +148,7 @@ def graphql_playground():
     if not getattr(current_user, "is_owner", False):
         abort(403)
 
-    return """
+    return render_template_string("""
 
     <!DOCTYPE html>
 
@@ -149,7 +170,7 @@ def graphql_playground():
 
         <script src="https://cdn.jsdelivr.net/npm/graphql-playground-react/build/static/js/middleware.js"></script>
 
-        <script>
+        <script nonce="{{ csp_nonce() }}">
 
             window.addEventListener('load', function (event) {
 
@@ -167,4 +188,4 @@ def graphql_playground():
 
     </html>
 
-    """
+    """)

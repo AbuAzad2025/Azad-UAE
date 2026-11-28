@@ -5,6 +5,27 @@ import secrets
 logger = logging.getLogger(__name__)
 
 
+def _write_private_file(path: str, content: str) -> None:
+    """Create/overwrite a secret file with owner-only (0600) permissions.
+
+    ``open(path, 'w')`` creates with the process umask, which is commonly 0644
+    on a shared host — a generated signing/encryption key would then be
+    readable by every local user. Create with an explicit mode and re-assert
+    it after the write (existing files keep their original mode on open).
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    flags |= no_follow
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(content)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        # Windows ignores POSIX mode bits; the write itself still succeeded.
+        logger.debug("Could not chmod secret file %s", path, exc_info=True)
+
+
 def ensure_secret_key(instance_dir: str, env_value: str | None = None) -> str:
     key = (env_value or "").strip() or None
     if key:
@@ -20,8 +41,7 @@ def ensure_secret_key(instance_dir: str, env_value: str | None = None) -> str:
         key = secrets.token_hex(32)
         try:
             os.makedirs(instance_dir, exist_ok=True)
-            with open(secret_file, "w", encoding="utf-8") as f:
-                f.write(key)
+            _write_private_file(secret_file, key)
         except Exception:
             logger.warning(
                 "Failed to persist generated SECRET_KEY to %s",
@@ -47,8 +67,7 @@ def ensure_card_encryption_key(instance_dir: str, env_value: str | None = None) 
         key = secrets.token_hex(32)
         try:
             os.makedirs(instance_dir, exist_ok=True)
-            with open(key_path, "w", encoding="utf-8") as f:
-                f.write(key)
+            _write_private_file(key_path, key)
         except Exception:
             logger.warning(
                 "Failed to persist generated card encryption key to %s",

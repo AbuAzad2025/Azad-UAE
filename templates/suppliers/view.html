@@ -52,7 +52,7 @@
 
     <button type="button" class="btn btn-danger" 
 
-            data-delete-item="{{supplier.id}}" data-item-type="suppliers" data-item-name="{{ supplier.name | e }}" data-redirect-url="{{url_for('suppliers.index')|tojson}}">
+            data-delete-item="{{supplier.id}}" data-item-type="suppliers" data-item-name="{{ supplier.name | e }}" data-redirect-url="{{ url_for('suppliers.index') | e }}" aria-label="{{ t('Delete') }} {{ supplier.name | e }}">
 
       <i class="fas fa-trash mr-1" aria-hidden="true"></i>{{ t('Delete') }}
 

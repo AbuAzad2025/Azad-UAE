@@ -2,13 +2,13 @@
 {% block title %}{{ t('Campaigns') }} — {{ t('Email_Marketing') }}{% endblock %}
 {% block content %}
 <div class="container-fluid">
-  <ul class="nav nav-tabs mb-3">
-    <li class="nav-item"><a class="nav-link {% if tab != 'lists' and tab != 'templates' %}active{% endif %}" href="#campaigns" data-toggle="tab">{{ t('Campaigns') }}</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'lists' %}active{% endif %}" href="#lists" data-toggle="tab">{{ t('Lists') }}</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'templates' %}active{% endif %}" href="#templates" data-toggle="tab">{{ t('Templates') }}</a></li>
+  <ul class="nav nav-tabs mb-3" id="marketingTabs" role="tablist" aria-label="{{ t('Email_Marketing') }}">
+    <li class="nav-item"><a class="nav-link {% if tab != 'lists' and tab != 'templates' %}active{% endif %}" id="campaigns-tab" href="{{ url_for('email_marketing.campaigns') }}" role="tab" aria-controls="campaigns" aria-selected="{{ 'true' if tab != 'lists' and tab != 'templates' else 'false' }}">{{ t('Campaigns') }}</a></li>
+    <li class="nav-item"><a class="nav-link {% if tab == 'lists' %}active{% endif %}" id="lists-tab" href="{{ url_for('email_marketing.lists') }}" role="tab" aria-controls="lists" aria-selected="{{ 'true' if tab == 'lists' else 'false' }}">{{ t('Lists') }}</a></li>
+    <li class="nav-item"><a class="nav-link {% if tab == 'templates' %}active{% endif %}" id="templates-tab" href="{{ url_for('email_marketing.templates') }}" role="tab" aria-controls="templates" aria-selected="{{ 'true' if tab == 'templates' else 'false' }}">{{ t('Templates') }}</a></li>
   </ul>
   <div class="tab-content">
-    <div class="tab-pane {% if tab != 'lists' and tab != 'templates' %}active{% endif %}" id="campaigns">
+    <div class="tab-pane {% if tab != 'lists' and tab != 'templates' %}active{% endif %}" id="campaigns" role="tabpanel" aria-labelledby="campaigns-tab">
       <div class="d-flex justify-content-between mb-3">
         <h5>{{ t('Campaigns') }}</h5>
         <a href="{{ url_for('email_marketing.create_campaign') }}" class="btn btn-success btn-sm"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('New_Campaign') }}</a>
@@ -34,7 +34,7 @@
         {% endif %}
       </div>
     </div>
-    <div class="tab-pane {% if tab == 'lists' %}active{% endif %}" id="lists">
+    <div class="tab-pane {% if tab == 'lists' %}active{% endif %}" id="lists" role="tabpanel" aria-labelledby="lists-tab">
       <button class="btn btn-success btn-sm mb-3" data-toggle="modal" data-target="#listModal"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('New_List') }}</button>
       <div class="table-responsive">
         <table class="table table-bordered">
@@ -54,7 +54,7 @@
         {% endif %}
       </div>
     </div>
-    <div class="tab-pane {% if tab == 'templates' %}active{% endif %}" id="templates">
+    <div class="tab-pane {% if tab == 'templates' %}active{% endif %}" id="templates" role="tabpanel" aria-labelledby="templates-tab">
       <button class="btn btn-success btn-sm mb-3" data-toggle="modal" data-target="#templateModal"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('New_Template') }}</button>
       <div class="table-responsive">
         <table class="table table-bordered">
@@ -82,8 +82,8 @@
     <form method="POST" action="{{ url_for('email_marketing.create_list') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="modal-body">
-      <div class="form-group"><label for="list_name">{{ t('Name') }}</label><input name="name" id="list_name" class="form-control" required></div>
-      <div class="form-group"><label for="list_description">{{ t('Description') }}</label><textarea name="description" id="list_description" class="form-control"></textarea></div>
+      <div class="form-group"><label for="list_name">{{ t('Name') }}</label><input name="name" id="list_name" class="form-control" value="{{ (form_data or request.form).get('name', '') }}" required></div>
+      <div class="form-group"><label for="list_description">{{ t('Description') }}</label><textarea name="description" id="list_description" class="form-control">{{ (form_data or request.form).get('description', '') }}</textarea></div>
     </div>
     <div class="modal-footer"><button type="submit" class="btn btn-success">{{ t('Save') }}</button></div>
     </form>
@@ -95,10 +95,10 @@
     <form method="POST" action="{{ url_for('email_marketing.create_template') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="modal-body">
-      <div class="form-group"><label for="tpl_name">{{ t('Name') }}</label><input name="name" id="tpl_name" class="form-control" required></div>
-      <div class="form-group"><label for="tpl_subject">{{ t('Subject') }}</label><input name="subject" id="tpl_subject" class="form-control" required></div>
-      <div class="form-group"><label for="tpl_from_email">{{ t('Sender_Email') }}</label><input name="from_email" id="tpl_from_email" class="form-control" placeholder="{{ t('Default_Sender_Email') }}"></div>
-      <div class="form-group"><label for="tpl_body_html">{{ t('HTML_Content') }}</label><textarea name="body_html" id="tpl_body_html" class="form-control" rows="8" required></textarea></div>
+      <div class="form-group"><label for="tpl_name">{{ t('Name') }}</label><input name="name" id="tpl_name" class="form-control" value="{{ (form_data or request.form).get('name', '') }}" required></div>
+      <div class="form-group"><label for="tpl_subject">{{ t('Subject') }}</label><input name="subject" id="tpl_subject" class="form-control" value="{{ (form_data or request.form).get('subject', '') }}" required></div>
+      <div class="form-group"><label for="tpl_from_email">{{ t('Sender_Email') }}</label><input name="from_email" id="tpl_from_email" class="form-control" placeholder="{{ t('Default_Sender_Email') }}" value="{{ (form_data or request.form).get('from_email', '') }}"></div>
+      <div class="form-group"><label for="tpl_body_html">{{ t('HTML_Content') }}</label><textarea name="body_html" id="tpl_body_html" class="form-control" rows="8" required>{{ (form_data or request.form).get('body_html', '') }}</textarea></div>
     </div>
     <div class="modal-footer"><button type="submit" class="btn btn-success">{{ t('Save') }}</button></div>
     </form>
@@ -107,5 +107,18 @@
 {% endblock %}
 {% block extra_js %}
 {% include 'partials/datatables_assets.html' %}
-<script nonce="{{ csp_nonce() }}">$(document).ready(()=> {if($.fn.DataTable&&!$.fn.DataTable.isDataTable('#campaignsTable')){$('#campaignsTable').DataTable({language:{url:"{{ url_for("static", filename=("datatables/Arabic.json" if is_rtl else "datatables/English.json")) }}"},pageLength:25})}});</script>
+<script nonce="{{ csp_nonce() }}">
+$(document).ready(()=> {
+  if($.fn.DataTable&&!$.fn.DataTable.isDataTable('#campaignsTable')){$('#campaignsTable').DataTable({language:{url:"{{ url_for("static", filename=("datatables/Arabic.json" if is_rtl else "datatables/English.json")) }}"},pageLength:25})}
+  const tabs = Array.from(document.querySelectorAll('#marketingTabs [role="tab"]'));
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('keydown', (event) => {
+      const direction = event.key === 'ArrowRight' ? 1 : (event.key === 'ArrowLeft' ? -1 : 0);
+      if (!direction) return;
+      event.preventDefault();
+      tabs[(index + direction + tabs.length) % tabs.length].click();
+    });
+  });
+});
+</script>
 {% endblock %}

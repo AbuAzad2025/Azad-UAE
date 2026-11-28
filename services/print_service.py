@@ -19,6 +19,18 @@ class PrintService:
     INVOICE_TEMPLATES = {"modern", "classic", "gulf", "minimal", "simple"}
     RECEIPT_TEMPLATES = {"modern", "classic", "gulf", "minimal", "simple", "payment_voucher"}
 
+    # Per-document metadata used to derive the deterministic QR fallback
+    # payload. The keys mirror the document objects passed by the routes, so
+    # the generic print handler can build the same payload as a dedicated one.
+    _RICH_DOC_META: dict[str, dict[str, str]] = {
+        "sale": {"qr_type": "invoice", "number": "sale_number", "date": "sale_date", "user": "seller"},
+        "receipt": {"qr_type": "receipt", "number": "receipt_number", "date": "receipt_date", "user": "user"},
+        "payment": {"qr_type": "payment", "number": "payment_number", "date": "payment_date", "user": "user"},
+        "purchase": {"qr_type": "purchase", "number": "purchase_number", "date": "purchase_date", "user": "user"},
+        "expense": {"qr_type": "expense", "number": "expense_number", "date": "expense_date", "user": "user"},
+        "cheque": {"qr_type": "cheque", "number": "cheque_number", "date": "cheque_date", "user": "user"},
+    }
+
     PRINTABLE_DOCUMENTS: dict[str, dict[str, Any]] = {
         "purchase": {
             "template": "purchases/print.html",
@@ -150,6 +162,179 @@ class PrintService:
         return getattr(models, model_name)
 
     @staticmethod
+    def resolve_rich_print_context(
+        tenant_id=None,
+        *,
+        document=None,
+        document_type=None,
+        doc_number=None,
+        amount=None,
+        currency=None,
+        document_date=None,
+        branch_id=None,
+        settings=None,
+        tenant=None,
+        company=None,
+        document_user_name=None,
+        requested_template=None,
+        extra_context=None,
+    ):
+        """Resolve the full, render-safe print context for any document.
+
+        Every printable document needs the same extra facts — the amount in
+        words, a verification QR, a UTC print timestamp, the print branch and
+        the template picker. The generic print route only knows the document
+        it was handed, so each fact is derived defensively and falls back to a
+        render-safe empty value when a source is missing.
+
+        Callers may pass already-resolved ``tenant``/``settings``/``company``
+        to avoid a second profile read. ``extra_context`` is inspected for a
+        known document key when ``document`` is omitted. Route-provided keys
+        are applied by the callers *after* this helper, so they always win.
+        """
+        from datetime import UTC, datetime
+
+        from utils.currency_utils import get_system_default_currency, resolve_default_currency
+        from utils.number_to_arabic import number_to_arabic_words
+        from utils.qr_generator import generate_qr_data_url
+
+        extra_context = extra_context or {}
+
+        # Reuse an already-resolved profile when possible; otherwise read it
+        # once. Never let a profile failure break a document render.
+        if settings is None or tenant is None or company is None:
+            try:
+                from services.invoice_profile_service import get_company_print_context
+
+                p_tenant, p_settings, p_company = get_company_print_context(tenant_id=tenant_id)
+                tenant = tenant if tenant is not None else p_tenant
+                settings = settings if settings is not None else p_settings
+                company = company if company is not None else p_company
+            except Exception:
+                logger.debug("Could not resolve print profile for rich context", exc_info=True)
+
+        # Discover the document from the extra context when not passed.
+        if document is None:
+            for key in PrintService._RICH_DOC_META:
+                candidate = extra_context.get(key)
+                if candidate is not None and not isinstance(candidate, bool):
+                    document = candidate
+                    document_type = document_type or key
+                    break
+
+        doc_type = (document_type or "").lower()
+        meta = PrintService._RICH_DOC_META.get(doc_type, {})
+        is_sale = doc_type == "sale"
+        template_set = PrintService.INVOICE_TEMPLATES if is_sale else PrintService.RECEIPT_TEMPLATES
+
+        # Template picker.
+        active_template = getattr(settings, "active_template", None) if settings else None
+        current_template = requested_template or active_template or "modern"
+
+        # Currency (used by both amount-in-words and the QR fallback payload).
+        try:
+            default_currency = resolve_default_currency(tenant)
+        except Exception:
+            default_currency = get_system_default_currency()
+        if currency is None and document is not None:
+            currency = getattr(document, "currency", None)
+
+        # Amount in words.
+        if amount is None and document is not None:
+            amount = getattr(document, "total_amount", None)
+            if amount is None:
+                amount = getattr(document, "amount", None)
+        try:
+            amount_in_words = number_to_arabic_words(float(amount or 0), currency or default_currency)
+        except Exception:
+            logger.debug("Amount-in-words generation failed (non-blocking)", exc_info=True)
+            amount_in_words = ""
+
+        # Print branch (tenant-scoped).
+        if branch_id is None and document is not None:
+            branch_id = getattr(document, "branch_id", None)
+        print_branch = None
+        if branch_id:
+            try:
+                from models import Branch
+
+                print_branch = Branch.query.filter_by(id=branch_id, tenant_id=tenant_id).first()
+            except Exception:
+                logger.debug("Print branch lookup failed (non-blocking)", exc_info=True)
+
+        # Document user (seller / receipt.user) — kept separate from the
+        # logged-in user used for the "printed by" audit line.
+        if document_user_name is None and document is not None:
+            user = getattr(document, meta.get("user", "user"), None) if meta else None
+            if user is None:
+                user = getattr(document, "seller", None) or getattr(document, "user", None)
+            if user is not None:
+                if hasattr(user, "get_display_name"):
+                    document_user_name = user.get_display_name("ar")
+                else:
+                    document_user_name = getattr(user, "full_name", None) or getattr(user, "username", None) or ""
+        document_user_name = document_user_name or ""
+
+        # Verification QR — same deterministic fallback payload as the
+        # dedicated sale/receipt routes when no verification row exists.
+        qr_data_url = ""
+        if settings is not None and getattr(settings, "enable_qr_code", False) and document is not None:
+            number_attr = meta.get("number", "")
+            date_attr = meta.get("date", "")
+            raw_date = getattr(document, date_attr, None) if date_attr else None
+            try:
+                date_str = (
+                    raw_date.strftime("%Y-%m-%d") if raw_date is not None and hasattr(raw_date, "strftime") else ""
+                )
+            except Exception:
+                date_str = ""
+
+            company_name_ar = getattr(settings, "company_name_ar", None) if settings else None
+            if not company_name_ar or company_name_ar == "None":
+                company_name_ar = (
+                    company.get("name_ar") if isinstance(company, dict) else getattr(company, "name_ar", None)
+                )
+            if not company_name_ar:
+                company_name_ar = getattr(tenant, "name_ar", None) or ""
+
+            doc_number = doc_number or (getattr(document, number_attr, None) if number_attr else None) or ""
+            fallback_payload = {
+                "t": meta.get("qr_type", doc_type or "invoice"),
+                "n": doc_number,
+                "a": float(amount or 0),
+                "c": currency or default_currency,
+                "d": date_str,
+                "co": company_name_ar,
+                "u": document_user_name,
+                "b": print_branch.name if print_branch else "",
+            }
+            try:
+                from services.document_verification_service import DocumentVerificationService
+
+                verification_type = "sale" if is_sale else doc_type
+                ver = DocumentVerificationService.get_or_create_verification(verification_type, document.id, tenant_id)
+                if ver is not None and getattr(ver, "public_token", None):
+                    from flask import url_for
+
+                    verify_url = url_for("public.verify_document", token=ver.public_token, _external=True)
+                    qr_data_url = generate_qr_data_url(verify_url)
+                else:
+                    qr_data_url = generate_qr_data_url(fallback_payload)
+            except Exception:
+                logger.debug("Verification QR generation failed (non-blocking)", exc_info=True)
+                qr_data_url = ""
+
+        return {
+            "amount_in_words": amount_in_words,
+            "qr_data_url": qr_data_url,
+            "printed_at": datetime.now(UTC),
+            "print_branch": print_branch,
+            "available_templates": sorted(template_set),
+            "current_template": current_template,
+            "document_user_name": document_user_name,
+        }
+
+    @staticmethod
     def _get_tenant_context(tenant_id):
         """Build unified print context for any tenant-scoped document."""
         from services.invoice_profile_service import get_company_print_context
@@ -159,13 +344,25 @@ class PrintService:
         tid = tenant_id or get_active_tenant_id(current_user)
         tenant, settings, company = get_company_print_context(tenant_id=tid)
         branding = get_print_header_context(tid, profile=settings)
-        return {
+        ctx = {
             "tenant": tenant,
             "settings": settings,
             "company": company,
             "print_branding": branding,
             "print_tenant_id": tid,
         }
+        # Enrich with the full print context. Without a document this yields
+        # render-safe defaults; render_print() merges the document-aware pass
+        # afterwards, and route-provided keys still override everything.
+        ctx.update(
+            PrintService.resolve_rich_print_context(
+                tenant_id=tid,
+                tenant=tenant,
+                settings=settings,
+                company=company,
+            )
+        )
+        return ctx
 
     @staticmethod
     def _user_context():
@@ -186,6 +383,18 @@ class PrintService:
 
         ctx = PrintService._get_tenant_context(tenant_id)
         ctx.update(PrintService._user_context())
+        # Re-resolve with the document from extra_context so QR/amount-in-words
+        # etc. reflect the actual document. Explicit route keys are applied
+        # last and therefore still win over these computed defaults.
+        ctx.update(
+            PrintService.resolve_rich_print_context(
+                tenant_id=ctx.get("print_tenant_id") or tenant_id,
+                tenant=ctx.get("tenant"),
+                settings=ctx.get("settings"),
+                company=ctx.get("company"),
+                extra_context=extra_context,
+            )
+        )
         if extra_context:
             ctx.update(extra_context)
         return render_template(template, **ctx)

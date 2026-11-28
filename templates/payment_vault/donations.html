@@ -59,6 +59,10 @@
 {% endblock %}
 
 {% block content %}
+<div id="donationFeedback" class="alert alert-dismissible d-none" role="status" aria-live="polite">
+    <button type="button" class="close" data-dismiss="alert" aria-label="{{ _('إغلاق') }}">&times;</button>
+    <span id="donationFeedbackText"></span>
+</div>
 <div class="donation-stats">
             <div class="stat-box primary">
                 <div class="stat-number text-primary">{{ total_donations }}</div>
@@ -241,6 +245,15 @@ function viewDonation(id) {
     window.location.href = `/payment-vault/donation/${id}`;
 }
 
+function showDonationFeedback(message, isError) {
+    const box = document.getElementById('donationFeedback');
+    const text = document.getElementById('donationFeedbackText');
+    if (!box || !text) return;
+    text.textContent = message;
+    box.classList.remove('d-none', 'alert-success', 'alert-danger');
+    box.classList.add(isError ? 'alert-danger' : 'alert-success');
+}
+
 function sendThankYou(donationId) {
     fetch(`/payment-vault/donation/${donationId}/send-thank-you`, {
         method: 'POST',
@@ -252,8 +265,14 @@ function sendThankYou(donationId) {
     .then(r => r.json())
     .then(d => {
         if (d.success) {
+            showDonationFeedback('{{ _('تم إرسال رسالة الشكر بنجاح') }}', false);
             location.reload();
+        } else {
+            showDonationFeedback(d.error || '{{ _('تعذّر إرسال رسالة الشكر') }}', true);
         }
+    })
+    .catch(() => {
+        showDonationFeedback('{{ _('تعذّر الاتصال بالخادم. حاول مرة أخرى.') }}', true);
     });
 }
 </script>

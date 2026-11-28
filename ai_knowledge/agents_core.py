@@ -168,6 +168,9 @@ def _get_llm_response(system_prompt: str, user_message: str) -> str | None:
                     "max_tokens": 1024,
                 },
                 timeout=15,
+                # P2: a 3xx would hand the Authorization bearer to a different
+                # host. Never follow provider redirects.
+                allow_redirects=False,
             )
             if resp.status_code == 200:
                 return resp.json()["choices"][0]["message"]["content"]
@@ -186,6 +189,8 @@ def _get_llm_response(system_prompt: str, user_message: str) -> str | None:
                 headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
                 json={"contents": [{"parts": [{"text": system_prompt + "\n\n" + user_message}]}]},
                 timeout=15,
+                # P2: x-goog-api-key must never be replayed at a redirect target.
+                allow_redirects=False,
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -240,11 +245,33 @@ def _build_system_prompt(question: str, user_role: str = "user") -> str:
     return "\n".join(context_parts)
 
 
-def ask_azad_enhanced(question: str, context: dict | None = None, user_id: int | None = None) -> dict:
+def ask_azad_enhanced(
+    question: str,
+    context: dict | None = None,
+    user_id: int | None = None,
+    external_sharing_allowed: bool | None = None,
+) -> dict:
     """
     Enhanced ask_azad with LLM chain-of-thought and system knowledge.
     Uses Groq/Gemini for complex questions, falls back to local MasterBrain.
+
+    ``external_sharing_allowed`` is supplied by the chat pipeline from the
+    tenant's privacy flag. When it is False the raw question is never handed
+    to a third-party provider; only the local knowledge/MasterBrain tiers run.
+    When omitted, the flag is resolved from the authenticated caller (fail
+    closed). Standalone callers with no authenticated user keep the legacy
+    behaviour because there is no tenant context to leak.
     """
+    if external_sharing_allowed is None:
+        try:
+            from flask_login import current_user as flask_current_user
+
+            if flask_current_user and flask_current_user.is_authenticated:
+                from services.ai_service import AIService
+
+                external_sharing_allowed = AIService._is_ai_external_sharing_enabled(flask_current_user)
+        except Exception:
+            external_sharing_allowed = False
     result: dict[str, Any] = {
         "answer": "",
         "source": "local",
@@ -291,8 +318,10 @@ def ask_azad_enhanced(question: str, context: dict | None = None, user_id: int |
     except Exception as exc:
         logger.debug("System knowledge lookup failed: %s", exc)
 
-    # Step 2: If no system knowledge answer, try LLM
-    if not result["answer"] and _check_llm_availability():
+    # Step 2: If no system knowledge answer, try LLM. The tenant privacy
+    # flag gates this tier — sending the raw question when external sharing is
+    # disabled would defeat the opt-out even though the RAG tier honours it.
+    if not result["answer"] and _check_llm_availability() and external_sharing_allowed is not False:
         try:
             system_prompt = _build_system_prompt(question, role)
             llm_response = _get_llm_response(system_prompt, question)

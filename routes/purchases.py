@@ -62,6 +62,9 @@ def index():
     page = request.args.get("page", 1, type=int)
     per_page = request.args.get("per_page", 20, type=int)
     search = request.args.get("search", "", type=str)
+    status_filter = request.args.get("status", "confirmed", type=str)
+    if status_filter not in {"all", "confirmed", "cancelled", "draft"}:
+        status_filter = "confirmed"
 
     query = tenant_query(Purchase)
     if search:
@@ -72,7 +75,8 @@ def index():
                 Purchase.supplier_name.ilike(search_filter),
             )
         )
-    query = query.filter_by(status="confirmed")
+    if status_filter != "all":
+        query = query.filter_by(status=status_filter)
     from utils.decorators import branch_scope_id
 
     branch_id = branch_scope_id()
@@ -85,6 +89,8 @@ def index():
         purchases=pagination.items,
         pagination=pagination,
         show_branch_columns=should_show_all_branch_columns(current_user),
+        status_filter=status_filter,
+        search=search,
     )
 
 
@@ -425,9 +431,52 @@ def purchase_return(**kwargs):
         return redirect(url_for("purchases.view", id=record_id))
 
     if request.method == "POST":
-        lines_data = (
-            (request.get_json(silent=True) or {}).get("lines", []) if request.is_json else request.form.getlist("lines")
-        )
+        if request.is_json:
+            lines_data = (request.get_json(silent=True) or {}).get("lines", [])
+        else:
+            # purchases/return.html posts ``line_ids`` and one
+            # ``return_qty_<line id>`` per checked row. Translate that into the
+            # line dict shape PurchaseService.create_purchase_return expects,
+            # sourcing product/cost from the original purchase lines.
+            source_lines = {line.id: line for line in purchase.lines}
+            lines_data = []
+            for raw_id in request.form.getlist("line_ids"):
+                try:
+                    line_id = int(raw_id)
+                except (TypeError, ValueError):
+                    continue
+                source_line = source_lines.get(line_id)
+                if source_line is None:
+                    continue
+                try:
+                    quantity = _dec(
+                        request.form.get(f"return_qty_{line_id}"),
+                        f"return_qty_{line_id}",
+                    )
+                except ValueError:
+                    quantity = Decimal("0")
+                lines_data.append(
+                    {
+                        "purchase_line_id": line_id,
+                        "product_id": source_line.product_id,
+                        "quantity": quantity,
+                        "unit_cost": source_line.unit_cost,
+                        "reason": request.form.get(f"return_reason_{line_id}", ""),
+                    }
+                )
+
+        def _positive_return_qty(entry):
+            try:
+                return Decimal(str((entry or {}).get("quantity") or 0)) > 0
+            except (InvalidOperation, TypeError, ValueError, AttributeError):
+                return False
+
+        # Keep accepting the old ``lines`` form field for clients that still
+        # post it; the service rejects anything that is not a line dict, so
+        # this cannot create a half-written return.
+        if not request.form.getlist("line_ids") and not request.is_json:
+            lines_data = request.form.getlist("lines")
+        lines_data = [entry for entry in lines_data if not isinstance(entry, dict) or _positive_return_qty(entry)]
         reason = request.form.get("reason", "")
         notes = request.form.get("notes", "")
 
@@ -627,6 +676,27 @@ def api_calculate_purchase_totals():
         return error_response(message=gettext("تعذر حساب الإجماليات حالياً"), status_code=500)
 
 
+def _branch_scope_denies(record):
+    """True when a branch-scoped actor may not move this requisition/GRN.
+
+    Procurement records have a nullable branch_id: a row with no branch is
+    tenant-wide and stays available to every branch. A row that names a
+    branch may only be submitted, approved, rejected or confirmed from inside
+    that branch — a manager/branch_manager must not reach another branch's
+    document by guessing its id.
+    """
+    from utils.decorators import branch_scope_id
+
+    scoped_branch_id = branch_scope_id()
+    record_branch_id = getattr(record, "branch_id", None)
+    if scoped_branch_id is None or record_branch_id is None:
+        return False
+    try:
+        return int(record_branch_id) != int(scoped_branch_id)
+    except (TypeError, ValueError):
+        return True
+
+
 # Purchase Requisitions
 @purchases_bp.route("/requisitions")
 @login_required
@@ -665,6 +735,8 @@ def submit_requisition(pr_id):
     from services.procurement_service import ProcurementService
 
     pr = tenant_get_or_404(PurchaseRequisition, pr_id)
+    if _branch_scope_denies(pr):
+        return render_template("errors/403.html"), 403
     try:
         with atomic_transaction("requisition_submit"):
             ProcurementService.submit_requisition(pr)
@@ -682,6 +754,8 @@ def approve_requisition(pr_id):
     from services.procurement_service import ProcurementService
 
     pr = tenant_get_or_404(PurchaseRequisition, pr_id)
+    if _branch_scope_denies(pr):
+        return render_template("errors/403.html"), 403
     try:
         with atomic_transaction("requisition_approve"):
             ProcurementService.approve_requisition(pr, current_user)
@@ -699,6 +773,8 @@ def reject_requisition(pr_id):
     from services.procurement_service import ProcurementService
 
     pr = tenant_get_or_404(PurchaseRequisition, pr_id)
+    if _branch_scope_denies(pr):
+        return render_template("errors/403.html"), 403
     reason = request.form.get("reason", "")
     try:
         with atomic_transaction("requisition_reject"):
@@ -737,7 +813,26 @@ def create_grn():
             refuse(e, context="goods receipt create", category=ErrorCategory.VALIDATION)
     tid = get_active_tenant_id(current_user)
     pos = PurchaseService.list_receivable_purchase_orders(tid)
-    return render_template("purchasing/grn.html", pos=pos, creating=True)
+    # The GRN form used to ask the operator for a raw internal line id. Give
+    # the template the product/ordered/received/remaining facts for every PO
+    # so it can render a named dropdown instead.
+    po_lines = {
+        po.id: [
+            {
+                "id": line.id,
+                "product": (line.product.name if line.product else f"#{line.product_id}"),
+                "ordered": float(line.quantity or 0),
+                "received": float(line.received_quantity or 0),
+                "remaining": max(
+                    float(line.quantity or 0) - float(line.received_quantity or 0),
+                    0.0,
+                ),
+            }
+            for line in po.lines
+        ]
+        for po in pos
+    }
+    return render_template("purchasing/grn.html", pos=pos, po_lines=po_lines, creating=True)
 
 
 @purchases_bp.route("/grn/<int:grn_id>/confirm", methods=["POST"])
@@ -748,6 +843,8 @@ def confirm_grn(grn_id):
     from services.procurement_service import ProcurementService
 
     grn = tenant_get_or_404(GoodsReceipt, grn_id)
+    if _branch_scope_denies(grn):
+        return render_template("errors/403.html"), 403
     try:
         with atomic_transaction("grn_confirm"):
             ProcurementService.confirm_grn(grn)
@@ -775,12 +872,13 @@ def match_view(po_id):
 
 def _parse_requisition_form(form):
     lines = []
-    idx = 0
-    while True:
+    # Rows are numbered by insertion order and are never renumbered when one
+    # is removed, so a gap must not truncate the rest of the form.
+    for idx in range(500):
         pid = form.get(f"line_{idx}_product_id")
+        if not pid:
+            continue
         qty = form.get(f"line_{idx}_quantity")
-        if pid is None or pid == "":
-            break
         lines.append(
             {
                 "product_id": pid,
@@ -789,7 +887,6 @@ def _parse_requisition_form(form):
                 "notes": form.get(f"line_{idx}_notes", ""),
             }
         )
-        idx += 1
     return {
         "department_id": form.get("department_id"),
         "branch_id": form.get("branch_id"),

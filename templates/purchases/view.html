@@ -8,7 +8,7 @@
 
   <div>
 
-    <h1 class="mb-0">{{ t('Invoice') }} {{ t('Purchase') }} {{ t('Number') }}: {{ purchase.purchase_number }}</h1>
+    <h1 class="mb-0">{{ t('Invoice') }} {{ t('Purchase') }} {{ t('Number') }}: <bdi dir="ltr">{{ purchase.purchase_number }}</bdi></h1>
 
   </div>
 
@@ -54,7 +54,7 @@
 
           <dt class="col-sm-4">{{ t('Invoice_Number') }}:</dt>
 
-          <dd class="col-sm-8"><strong>{{ purchase.purchase_number }}</strong></dd>
+          <dd class="col-sm-8"><strong><bdi dir="ltr">{{ purchase.purchase_number }}</bdi></strong></dd>
 
           
 
@@ -66,13 +66,13 @@
 
           <dt class="col-sm-4">{{ t('Phone') }}:</dt>
 
-          <dd class="col-sm-8">{{ purchase.supplier_phone or '-' }}</dd>
+          <dd class="col-sm-8"><bdi dir="ltr">{{ purchase.supplier_phone or '-' }}</bdi></dd>
 
           
 
           <dt class="col-sm-4">{{ t('Date') }}:</dt>
 
-          <dd class="col-sm-8">{{ format_date(purchase.purchase_date) }}</dd>
+          <dd class="col-sm-8"><bdi dir="ltr">{{ format_date(purchase.purchase_date) }}</bdi></dd>
 
         </dl>
 
@@ -112,13 +112,13 @@
 
               <td>{{ line.product.name if line.product else '-' }}</td>
 
-              <td>{{ line.quantity }}</td>
+              <td><bdi dir="ltr">{{ line.quantity }}</bdi></td>
 
-              <td>{{ format_currency(line.unit_cost) }}</td>
+              <td><bdi dir="ltr">{{ format_currency(line.unit_cost) }}</bdi></td>
 
-              <td>{{ line.discount_percent }}%</td>
+              <td><bdi dir="ltr">{{ line.discount_percent }}%</bdi></td>
 
-              <td>{{ format_currency(line.line_total) }}</td>
+              <td><bdi dir="ltr">{{ format_currency(line.line_total) }}</bdi></td>
 
             </tr>
 
@@ -152,25 +152,25 @@
 
           <dt class="col-6">{{ t('Total_Before_Discount') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}">{{ format_currency((purchase.subtotal or 0) + (purchase.discount_amount or 0)) }}</dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency((purchase.subtotal or 0) + (purchase.discount_amount or 0)) }}</bdi></dd>
 
           
 
           <dt class="col-6">{{ t('Discount') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }} text-danger">{{ format_currency(purchase.discount_amount or 0) }}</dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }} text-danger"><bdi dir="ltr">{{ format_currency(purchase.discount_amount or 0) }}</bdi></dd>
 
           
 
           <dt class="col-6">{{ t('Total_After_Discount') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}">{{ format_currency(purchase.subtotal) }}</dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency(purchase.subtotal) }}</bdi></dd>
 
           
 
           <dt class="col-6">{{ t('Tax') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}">{{ format_currency(purchase.tax_amount) }}</dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency(purchase.tax_amount) }}</bdi></dd>
 
         </dl>
 
@@ -180,7 +180,7 @@
 
           <dt class="col-6"><h5>{{ t('Total_3') }}:</h5></dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><h5>{{ format_currency(purchase.total_amount, purchase.currency) }}</h5></dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><h5><bdi dir="ltr">{{ format_currency(purchase.total_amount, purchase.currency) }}</bdi></h5></dd>
 
         </dl>
 
@@ -248,7 +248,7 @@
 
           <button type="button" class="btn btn-danger" 
 
-                  data-delete-item="{{purchase.id}}" data-item-type="purchases" data-item-name="{{purchase.purchase_number|tojson}}">
+                  data-delete-item="{{ purchase.id }}" data-item-type="purchases" data-item-name="{{ purchase.purchase_number }}">
 
             <i class="fas fa-trash-alt {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i>{{ t('Delete') }} {{ t('Invoice_2') }}
 
@@ -266,16 +266,17 @@
 
 </div>
 
+{% endblock %}
+
 {% block extra_js %}
 <script nonce="{{ csp_nonce() }}">
 $(document).on('click', '[data-action="cancel-purchase"]', confirmCancel);
 
 function confirmCancel() {
-  if (confirm('{{ t("Confirm_Cancel_Purchase_Warning") }}')) {
+  if (confirm({{ t("Confirm_Cancel_Purchase_Warning") | tojson }})) {
     document.getElementById('cancelForm').submit();
   }
 }
 </script>
-{% endblock %}
 {% endblock %}
 

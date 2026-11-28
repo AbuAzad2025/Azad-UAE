@@ -15,6 +15,19 @@
 				.replace(/"/g, "&quot;")
 				.replace(/'/g, "&#39;"),
 
+		// The <html dir> is rendered from is_rtl by base.html; derive Select2's
+		// direction from it instead of forcing RTL for every tenant/language.
+		dir: () => (document.documentElement.getAttribute("dir") === "rtl" ? "rtl" : "ltr"),
+
+		// Select2 infinite scroll needs the next page number (or false).
+		hasMore: (payload, currentPage) => {
+			const meta = payload && payload.meta && payload.meta.pagination;
+			if (!meta) return false;
+			return meta.has_next || (meta.page && meta.pages && meta.page < meta.pages)
+				? (meta.page || currentPage || 1) + 1
+				: false;
+		},
+
 		// =====================================
 		// CUSTOMER SEARCH
 		// =====================================
@@ -37,7 +50,7 @@
 							q: params.term || "",
 							page: params.page || 1,
 						}),
-						processResults: (data) => {
+						processResults: (data, params) => {
 							const items = Array.isArray(data) ? data : data?.data || data.results || [];
 							return {
 								results: items.map((item) => ({
@@ -49,7 +62,7 @@
 									phone: SmartSearch.esc(item.phone || ""),
 									balance: item.balance || 0,
 								})),
-								pagination: { more: false },
+								pagination: { more: SmartSearch.hasMore(data, params && params.page) },
 							};
 						},
 						cache: true,
@@ -57,7 +70,7 @@
 					placeholder: window.t("search_customers"),
 					allowClear: true,
 					minimumInputLength: 0,
-					dir: "rtl",
+					dir: SmartSearch.dir(),
 					width: "100%",
 					templateResult: SmartSearch.formatCustomerResult,
 					templateSelection: SmartSearch.formatCustomerSelection,
@@ -107,7 +120,7 @@
 					placeholder: window.t("search_suppliers"),
 					allowClear: true,
 					minimumInputLength: 0,
-					dir: "rtl",
+					dir: SmartSearch.dir(),
 					width: "100%",
 					templateResult: SmartSearch.formatSupplierResult,
 					templateSelection: SmartSearch.formatSupplierSelection,
@@ -159,7 +172,7 @@
 					placeholder: window.t("search_products"),
 					allowClear: true,
 					minimumInputLength: 0,
-					dir: "rtl",
+					dir: SmartSearch.dir(),
 					width: "100%",
 					templateResult: SmartSearch.formatProductResult,
 					templateSelection: SmartSearch.formatProductSelection,

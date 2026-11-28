@@ -92,9 +92,26 @@ for ($i = 0; $i -lt 20; $i++) {
 if (-not (Test-Path $TmpDir)) { New-Item -ItemType Directory -Path $TmpDir | Out-Null }
 foreach ($f in @($Log, $PidFile)) { if (Test-Path $f) { Remove-Item -Path $f -Force } }
 
+# The wrapper below embeds DATABASE_URL, SECRET_KEY and OWNER_PASSWORD in clear
+# text. Keep it in a per-user directory with inherited ACLs removed, so other
+# local accounts on this machine cannot read those credentials.
+$CurrentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$UserTmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("azad_finance_" + [Environment]::UserName)
+if (-not (Test-Path -LiteralPath $UserTmpDir)) {
+    New-Item -ItemType Directory -Path $UserTmpDir | Out-Null
+}
+$wrapperAcl = Get-Acl -LiteralPath $UserTmpDir
+$wrapperAcl.SetAccessRuleProtection($true, $false)
+$wrapperRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+    $CurrentUser, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow"
+)
+$wrapperAcl.SetAccessRule($wrapperRule)
+Set-Acl -LiteralPath $UserTmpDir -AclObject $wrapperAcl
+
 # Build a wrapper .ps1 that sets env then runs alembic upgrade + app.py.
 # Running alembic on every launch keeps the schema in sync with HEAD revision.
-$envScript = Join-Path $TmpDir "azad_env.ps1"
+$envScript = Join-Path $UserTmpDir "azad_env.ps1"
+if (Test-Path -LiteralPath $envScript) { Remove-Item -LiteralPath $envScript -Force }
 @"
 `$env:DATABASE_URL              = '$DbUrl'
 `$env:SQLALCHEMY_DATABASE_URI   = '$DbUrl'
@@ -117,6 +134,7 @@ Set-Location -LiteralPath '$ProjectRoot'
 & '$Py' -u app.py
 "@ | Out-File -FilePath $envScript -Encoding UTF8
 
+try {
 # Launch detached. Redirect both stdout and stderr to the log file via cmd.
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = "powershell"
@@ -130,6 +148,8 @@ $psi.StandardErrorEncoding  = [System.Text.Encoding]::UTF8
 $psi.WindowStyle = "Hidden"
 
 $proc = [System.Diagnostics.Process]::Start($psi)
+# Give the detached shell a moment to read the wrapper before it is deleted.
+Start-Sleep -Seconds 1
 $proc.Id | Out-File -FilePath $PidFile -Encoding ascii
 
 # PowerShell-event-driven stream readers.
@@ -172,4 +192,11 @@ if ($ok) {
     Write-Host "[!] Server did not become ready in 60s."
     Write-Host "--- last 30 lines of $Log ---"
     Get-Content -Path $Log -Tail 30 -ErrorAction SilentlyContinue
+}
+} finally {
+    # The wrapper holds the credentials in plain text; delete it once the
+    # detached process has read it and the launcher is done with it.
+    if (Test-Path -LiteralPath $envScript) {
+        Remove-Item -LiteralPath $envScript -Force -ErrorAction SilentlyContinue
+    }
 }

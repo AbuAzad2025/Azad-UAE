@@ -260,6 +260,42 @@ class Tenant(db.Model):
     def __repr__(self):
         return f"<Tenant {self.name}>"
 
+    def set_legal_name(self, name_ar=None, name_en=None) -> str:
+        """Set the legal names and derive ``name`` from them.
+
+        Three rules, shared by every write surface (company info, invoice
+        profile, owner tenant edit): ``name`` is always derived, never assigned
+        directly; the English legal name wins and Arabic is the fallback; and a
+        blank submission keeps the current value so the non-null unique column
+        is never erased by an emptied <input>.
+        """
+        if name_ar is not None:
+            ar = str(name_ar).strip()
+            if ar:
+                self.name_ar = ar
+        if name_en is not None:
+            en = str(name_en).strip()
+            if en:
+                self.name_en = en
+        self.name = (self.name_en or "").strip() or (self.name_ar or "").strip() or (self.name or "").strip()
+        return self.name
+
+    def set_logo(self, value) -> str | None:
+        """Write the one canonical logo value and mirror it onto both columns.
+
+        ``logo_url`` is the source of truth. ``logo_path`` used to keep an old
+        asset while ``logo_url`` was updated elsewhere, and the print resolver
+        prefers ``logo_path`` — so a document showed the stale logo. Both are
+        written together here. http(s) URLs and already-validated relative
+        upload paths are accepted; every other scheme is rejected.
+        """
+        from utils.invoice_profile import canonical_logo_value
+
+        canonical = canonical_logo_value(value)
+        self.logo_url = canonical
+        self.logo_path = canonical
+        return canonical
+
     @staticmethod
     def get_current(user=None):
         """Current tenant for branding/settings — never leaks another company to logged-in users.

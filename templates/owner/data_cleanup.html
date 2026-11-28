@@ -86,8 +86,14 @@
 
           <div class="form-group">
             <label for="input_days">{{ t('Records_Older_Than_Days') }}</label>
-            <input type="number" name="days" class="form-control" value="90" min="30" max="365" id="input_days" aria-label="days">
+            <input type="number" name="days" class="form-control" value="90" min="1" max="3650" id="input_days" aria-label="days">
             <small class="form-text text-muted">{{ t('Cleanup_Days_Help') }}</small>
+          </div>
+
+          <div class="form-group">
+            <label for="confirm_cleanup_input">Type <code>DELETE OLD DATA</code> to confirm</label>
+            <input type="text" name="confirm_cleanup" id="confirm_cleanup_input" class="form-control"
+                   pattern="DELETE OLD DATA" required autocomplete="off" aria-label="confirmation">
           </div>
 
           <button type="submit"

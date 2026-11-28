@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from flask import (
@@ -192,6 +192,14 @@ def create():
                 raise ValueError(gettext("المبلغ مطلوب."))
             amount = Decimal(str(amount_str))
 
+            expense_date_str = request.form.get("expense_date")
+            expense_date_obj = None
+            if expense_date_str:
+                try:
+                    expense_date_obj = datetime.strptime(expense_date_str, "%Y-%m-%d").date()
+                except ValueError:
+                    raise ValueError(gettext("تاريخ المصروف غير صالح.")) from None
+
             cheque_date_str = request.form.get("cheque_date")
             cheque_date_obj = None
             if cheque_date_str:
@@ -219,6 +227,7 @@ def create():
                 expense = Expense(
                     tenant_id=tenant_id,
                     expense_number=expense_number,
+                    expense_date=expense_date_obj or datetime.now(UTC).date(),
                     category_id=request.form.get("category_id", type=int),
                     description=request.form.get("description"),
                     description_ar=request.form.get("description_ar"),
@@ -349,6 +358,7 @@ def create():
         categories=expense_categories,
         exchange_rates=exchange_rates,
         warehouses=expense_warehouses,
+        today=date.today(),
     )
 
 
@@ -395,7 +405,15 @@ def edit(**kwargs):
         try:
             from services.gl_helpers import assert_period_open
 
-            assert_period_open(expense.expense_date, expense.tenant_id)
+            new_expense_date_str = request.form.get("expense_date")
+            new_expense_date = None
+            if new_expense_date_str:
+                try:
+                    new_expense_date = datetime.strptime(new_expense_date_str, "%Y-%m-%d").date()
+                except ValueError:
+                    raise ValueError(gettext("تاريخ المصروف غير صالح.")) from None
+
+            assert_period_open(new_expense_date or expense.expense_date, expense.tenant_id)
 
             try:
                 default_currency = resolve_default_currency()
@@ -424,6 +442,7 @@ def edit(**kwargs):
                 expense.category_id = new_category_id
                 expense.description = new_description
                 expense.description_ar = request.form.get("description_ar")
+                expense.expense_date = new_expense_date or expense.expense_date
                 expense.amount = new_amount
                 expense.currency = new_currency
                 expense.supplier_name = new_supplier_name

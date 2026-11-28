@@ -38,6 +38,8 @@
 <form class="needs-validation sale-create-form" method="POST" action="{{ url_for('sales.create') }}" id="saleForm">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
   <input type="hidden" name="line_count" id="line_count" value="0" aria-label="line count">
+  {# Preview must use the same VAT basis as the posted invoice. #}
+  <input type="hidden" name="prices_include_vat" id="prices_include_vat" value="{{ 'true' if (current_user.tenant and current_user.tenant.prices_include_vat) else 'false' }}">
   
   <div class="row">
     <div class="col-md-8">
@@ -167,7 +169,7 @@
                      data-calc-totals
                      placeholder="0.00">
               <div class="input-group-append">
-                <span class="input-group-text">{{ tenant_default_currency or 'AED' }}</span>
+                <span class="input-group-text" id="discount_currency">{{ tenant_default_currency or 'AED' }}</span>
               </div>
             </div>
             <small class="form-text text-muted">{{ t('discount_on_subtotal') }}</small>
@@ -183,7 +185,7 @@
                      data-calc-totals
                      placeholder="0.00">
               <div class="input-group-append">
-                <span class="input-group-text">{{ tenant_default_currency or 'AED' }}</span>
+                <span class="input-group-text" id="shipping_currency">{{ tenant_default_currency or 'AED' }}</span>
               </div>
             </div>
             <small class="form-text text-muted">{{ t('added_before_tax') }}</small>
@@ -215,10 +217,16 @@
               <strong>{{ t('note') }}:</strong> {{ t('all_prices_in_currency') }} ({{ tenant_default_currency or 'AED' }})
             </div>
             <h6 class="mb-2">{{ t('subtotal') }}</h6>
-            <h3 id="subtotal" class="mb-3">0.00</h3>
+            <h3 id="subtotal" class="mb-3" aria-live="polite">0.00</h3>
+            <div id="totalsBreakdown" class="small text-muted mb-3" aria-live="polite">
+              <div>{{ t('discount') }}: <span id="preview_discount">0.00</span> <span>{{ tenant_default_currency or 'AED' }}</span></div>
+              <div>{{ t('promotion_discount') }}: <span id="preview_promotion">0.00</span> <span>{{ tenant_default_currency or 'AED' }}</span></div>
+              <div>{{ t('shipping_cost') }}: <span id="preview_shipping">0.00</span> <span id="shipping_currency_inline">{{ tenant_default_currency or 'AED' }}</span></div>
+              <div>{{ t('tax') }}: <span id="preview_tax">0.00</span> <span>{{ tenant_default_currency or 'AED' }}</span></div>
+            </div>
             <hr class="ic-2">
             <h5 class="mb-2">{{ t('final_total') }}</h5>
-            <h2 id="total" class="mb-0 ic-3">0.00</h2>
+            <h2 id="total" class="mb-0 ic-3" aria-live="polite">0.00</h2>
             <small class="ic-4">
               <i class="fas fa-coins" aria-hidden="true"></i> <span id="total_currency_label">{{ tenant_currency_name_ar or 'درهم إماراتي' }} ({{ tenant_default_currency or 'AED' }})</span>
             </small>
@@ -346,7 +354,9 @@
 {% block extra_js %}
 {% include 'partials/select2_assets.html' %}
 <script nonce="{{ csp_nonce() }}">
-  window._API_SEARCH_URL = {% if current_user.has_permission('view_reports') %}'{{ url_for('api.api_search') }}'{% else %}null{% endif %};
+  {# The line pickers only need manage_sales, so point them at the sales/quotation
+     scoped alias rather than /api/search (which requires view_reports). #}
+  window._API_SEARCH_URL = '{{ url_for('quotations.api_search_alias') }}';
   window._PRESELECTED_CUSTOMER = {{ preselected_customer | tojson if preselected_customer else 'null' }};
   window._COMPANY_INFO = {{ company_info | tojson if company_info else '{}' }};
   window._COMPANY_PHONE = {{ (current_user.phone or '') | e | tojson }};
@@ -355,7 +365,30 @@
 <script src="{{ dist_url('js/draft-autosave.js') }}"></script>
 <script nonce="{{ csp_nonce() }}">
   document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('saleForm');
     window.DraftAutosave?.init('sales_create', '#saleForm');
+    // A rejected POST re-renders this page with empty controls. The enhanced
+    // form snapshots the submitted values just before the native POST, so put
+    // them back when the response carries a danger flash.
+    const rejected = !!document.querySelector('.flash-message.alert-danger');
+    if (rejected && window.DraftAutosave?.hasDraft('sales_create_pending')) {
+      let pending = null;
+      try { pending = JSON.parse(localStorage.getItem('azad_draft_sales_create_pending')); } catch (_) {}
+      const data = pending?.data || {};
+      Object.keys(data)
+        .filter((name) => /^lines\[\d+\]\[quantity\]$/.test(name))
+        .forEach((name) => {
+          const index = Number(name.match(/\d+/)[0]);
+          if (index > 0 && !form.querySelector(`[name="lines[${index}][product_id]"]`) && typeof window.addLine === 'function') {
+            window.addLine();
+          }
+        });
+      window.DraftAutosave.load('sales_create_pending', form);
+      window.DraftAutosave.clear('sales_create_pending');
+    } else if (window.DraftAutosave?.hasDraft('sales_create_pending')) {
+      // A successful POST redirected away; the one-shot snapshot is stale.
+      window.DraftAutosave.clear('sales_create_pending');
+    }
   });
 </script>
 

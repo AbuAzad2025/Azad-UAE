@@ -1,14 +1,15 @@
 """Dynamic GL account resolver for Phase 1J.
 
-The resolver is intentionally isolated from posting flows.  While
-ENABLE_DYNAMIC_GL_MAPPING is disabled, ``resolve_gl_account`` returns ``None``
-without querying mappings so existing legacy posting paths can remain active.
-When the flag is enabled, it resolves a GL concept to a tenant-owned, active,
-postable GLAccount or raises GLMappingError.
+The resolver is fail-closed: ENABLE_DYNAMIC_GL_MAPPING defaults to enabled, and
+an explicit opt-out is logged loudly at the boundary. ``resolve_gl_account``
+resolves a GL concept to a tenant-owned, active, postable GLAccount or raises
+GLMappingError. Posting callers must refuse a ``None`` result instead of
+falling back to a hardcoded account code.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import cast
 
@@ -17,6 +18,8 @@ from flask import current_app, has_app_context
 from config import Config
 from models._constants import VALID_GL_CONCEPT_CODES
 from models.gl import GLAccount, GLAccountMapping
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -43,16 +46,22 @@ class GLMappingError(RuntimeError):
 
 
 def is_dynamic_gl_mapping_enabled(config: object | None = None) -> bool:
-    """Return the effective dynamic GL mapping feature flag value."""
+    """Return the effective dynamic GL mapping feature flag value.
+
+    The default is ``True``: a missing/typo'd flag must fail closed to the
+    mapping rail (a refusal), never reopen the legacy account-code fallback.
+    Only an explicit ``False`` disables it, and that is logged loudly at the
+    resolver boundary below.
+    """
     if config is not None:
         if hasattr(config, "get"):
-            return bool(config.get("ENABLE_DYNAMIC_GL_MAPPING", False))
-        return bool(getattr(config, "ENABLE_DYNAMIC_GL_MAPPING", False))
+            return bool(config.get("ENABLE_DYNAMIC_GL_MAPPING", True))
+        return bool(getattr(config, "ENABLE_DYNAMIC_GL_MAPPING", True))
 
     if has_app_context():
-        return bool(current_app.config.get("ENABLE_DYNAMIC_GL_MAPPING", False))
+        return bool(current_app.config.get("ENABLE_DYNAMIC_GL_MAPPING", True))
 
-    return bool(getattr(Config, "ENABLE_DYNAMIC_GL_MAPPING", False))
+    return bool(getattr(Config, "ENABLE_DYNAMIC_GL_MAPPING", True))
 
 
 def resolve_gl_account(
@@ -62,15 +71,20 @@ def resolve_gl_account(
 ) -> GLAccount | None:
     """Resolve a concept to GLAccount only when dynamic mapping is enabled.
 
-    Returns ``None`` when ENABLE_DYNAMIC_GL_MAPPING is false. This preserves the
-    current legacy posting behavior for callers that explicitly fall back to
-    hardcoded account lookups while the feature flag remains disabled.
+    Returns ``None`` only when ENABLE_DYNAMIC_GL_MAPPING is explicitly false.
+    Callers must refuse that fallback rather than post to a hardcoded account:
+    a missing mapping is a refusal, not a licence to guess.
 
     Raises:
-        GLMappingError: when the feature flag is enabled but the mapping or
-        mapped account is missing/invalid.
+        GLMappingError: when the mapping or mapped account is missing/invalid.
     """
     if not is_dynamic_gl_mapping_enabled():
+        logger.error(
+            "ENABLE_DYNAMIC_GL_MAPPING is explicitly disabled: GL concept %s for tenant %s "
+            "is NOT being resolved; posting callers must refuse the legacy fallback",
+            concept_code,
+            tenant_id,
+        )
         return None
 
     return _resolve_dynamic_gl_account(

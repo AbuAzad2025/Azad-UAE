@@ -95,6 +95,8 @@ def _payroll_patches(**kwargs):
         stack.enter_context(patch("routes.payroll.PayrollService.create_employee"))
         stack.enter_context(patch("routes.payroll.PayrollService.create_advance"))
         stack.enter_context(patch("routes.payroll.PayrollService.process_payroll", return_value=txn))
+        # A preview reads employee dates; the mocks here are not real rows.
+        stack.enter_context(patch("routes.payroll._payroll_preview_rows", return_value=[]))
         stack.enter_context(
             patch(
                 "routes.payroll.PayrollService.generate_branch_payroll",
@@ -225,7 +227,43 @@ class TestPayrollProcess:
             resp = payroll_client.get("/payroll/process")
         assert resp.status_code == 200
 
+    def test_process_preview_context(self, payroll_client):
+        with (
+            patch("routes.payroll.render_template", return_value="ok") as render,
+            patch("routes.payroll.get_active_tenant_id", return_value=1),
+            patch("routes.payroll.branch_scope_id", return_value=None),
+            patch("routes.payroll.PayrollService.process_page_data", return_value=([], [], [])),
+            patch("routes.payroll._payroll_preview_rows", return_value=[{"net": Decimal("5383.800")}]),
+            patch("extensions.limiter.limit", return_value=lambda f: f),
+        ):
+            resp = payroll_client.post("/payroll/process", data={"month": "6", "year": "2026"})
+        assert resp.status_code == 200
+        ctx = render.call_args.kwargs
+        assert ctx["preview_rows"] == [{"net": Decimal("5383.800")}]
+        assert ctx["preview_month"] == 6
+        assert ctx["preview_year"] == 2026
+        assert ctx["remit_result"] is None
+
+    def test_process_remit_requires_confirmation(self, payroll_client):
+        with (
+            patch("routes.payroll.get_active_tenant_id", return_value=1),
+            patch("routes.payroll.branch_scope_id", return_value=None),
+            patch("routes.payroll.PayrollService.process_page_data", return_value=([], [], [])),
+            patch("routes.payroll._payroll_preview_rows", return_value=[]),
+            patch("routes.payroll.PayrollService.remit_payroll_liabilities") as remit,
+            patch("routes.payroll.render_template", return_value="ok"),
+            patch("extensions.limiter.limit", return_value=lambda f: f),
+        ):
+            resp = payroll_client.post(
+                "/payroll/process",
+                data={"remit_liabilities": "1", "month": "6", "year": "2026"},
+            )
+        assert resp.status_code == 200
+        remit.assert_not_called()
+
     def test_process_single_success(self, payroll_client):
+        from routes.payroll import PayrollService
+
         with _payroll_patches():
             resp = payroll_client.post(
                 "/payroll/process",
@@ -236,8 +274,12 @@ class TestPayrollProcess:
                     "days_worked": "22",
                     "allowances": "100",
                     "deductions": "50",
+                    "confirm_payroll": "1",
                 },
             )
+            # The call is recorded inside the patch context; outside it the
+            # real staticmethod has been restored.
+            PayrollService.process_payroll.assert_called_once()
         assert resp.status_code == 200
 
     def test_process_single_wrong_tenant(self, payroll_client):

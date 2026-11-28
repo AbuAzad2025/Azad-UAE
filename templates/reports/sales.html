@@ -58,9 +58,10 @@
     <div class="d-flex align-items-center">
       <form class="needs-validation form-inline mr-2" method="get">
         <label class="mr-2" for="input_date_from">{{ t('From') }}</label>
-        <input type="date" name="date_from" value="{{ date_from or '' }}" class="form-control form-control-sm mr-2" id="input_date_from" aria-label="{{ t('From') }} {{ t('History') }}">
+        <input type="date" name="date_from" value="{{ date_from or '' }}" max="{{ date_to or '' }}" class="form-control form-control-sm mr-2" id="input_date_from" aria-label="{{ t('From') }} {{ t('History') }}">
         <label class="mr-2" for="input_date_to">{{ t('To') }}</label>
-        <input type="date" name="date_to" value="{{ date_to or '' }}" class="form-control form-control-sm mr-2" id="input_date_to" aria-label="{{ t('To') }} {{ t('History') }}">
+        <input type="date" name="date_to" value="{{ date_to or '' }}" min="{{ date_from or '' }}" class="form-control form-control-sm mr-2" id="input_date_to" aria-label="{{ t('To') }} {{ t('History') }}">
+        <span class="text-muted small mr-2">{{ t('النطاق المطبق') }}: {{ date_from or '...' }} — {{ date_to or '...' }}</span>
         <label class="mr-2" for="customer">{{ t('Customer_2') }}</label>
         <select name="customer" class="form-control form-control-sm mr-2 ic-1" id="customer">
           <option value="">{{ t('All') }}</option>

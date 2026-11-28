@@ -179,6 +179,12 @@ export function createGapJQuery(options = {}) {
 				}
 				return els[0].innerHTML ?? "";
 			},
+			empty: () => {
+				els.forEach((el) => {
+					el.innerHTML = "";
+				});
+				return o;
+			},
 			text: (v) => {
 				if (!els.length) return v !== undefined ? o : "";
 				if (v !== undefined) {

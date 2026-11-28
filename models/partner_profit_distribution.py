@@ -93,3 +93,32 @@ class PartnerProfitDistribution(db.Model):
             "cancelled": "ملغي",
         }
         return labels.get(self.status, self.status)
+
+    @property
+    def payment_audit(self):
+        """Who paid and when, stored in notes so no schema change is needed."""
+        marker = "\nPAYMENT_AUDIT|"
+        text = self.notes or ""
+        if marker not in text:
+            return {}
+        result = {}
+        for part in text.split(marker, 1)[1].split("|"):
+            key, sep, value = part.partition("=")
+            if sep:
+                result[key] = value
+        return result
+
+    @property
+    def paid_by(self) -> int | None:
+        value = self.payment_audit.get("paid_by")
+        return int(value) if value and value.isdigit() else None
+
+    @property
+    def paid_at(self) -> datetime | None:
+        value = self.payment_audit.get("paid_at")
+        if not value:
+            return None
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return None

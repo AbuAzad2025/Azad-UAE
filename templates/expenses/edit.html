@@ -42,7 +42,7 @@
                 {% endfor %}
               </select>
               <div class="input-group-append">
-                <button type="button" class="btn btn-success" data-toggle="modal" data-target="#addExpenseCategoryModal" title="{{ t('Add') }} {{ t('فئة') }} {{ t('New_3') }}">
+                <button type="button" class="btn btn-success" data-toggle="modal" data-target="#addExpenseCategoryModal" title="{{ t('Add') }} {{ t('فئة') }} {{ t('New_3') }}" aria-label="{{ t('Add') }} {{ t('فئة') }} {{ t('New_3') }}">
                   <i class="fas fa-plus" aria-hidden="true"></i>
                 </button>
               </div>
@@ -57,6 +57,17 @@
               <span class="text-danger">*</span>
             </label>
             <input type="text" name="description" id="expense_description" class="form-control" value="{{ expense.description }}" placeholder="{{ t('Description_2') }} {{ t('Expense_2') }}..." required maxlength="500">
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-4">
+          <div class="form-group">
+            <label for="expense_date">
+              <i class="fas fa-calendar text-info" aria-hidden="true"></i> {{ t('Date') }}
+            </label>
+            <input type="date" name="expense_date" id="expense_date" class="form-control" value="{{ expense.expense_date.strftime('%Y-%m-%d') if expense.expense_date else '' }}" required aria-label="{{ t('Date') }}">
           </div>
         </div>
       </div>

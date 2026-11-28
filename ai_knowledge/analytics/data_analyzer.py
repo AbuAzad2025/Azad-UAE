@@ -9,6 +9,16 @@ from decimal import Decimal
 from typing import Any
 
 
+def _active_tenant_id():
+    """P2: resolve the request tenant without importing Flask at module load."""
+    try:
+        from utils.tenanting import get_active_tenant_id
+
+        return get_active_tenant_id()
+    except Exception:
+        return None
+
+
 class DataAnalyzer:
     """محلل البيانات لأزاد"""
 
@@ -22,14 +32,16 @@ class DataAnalyzer:
             from extensions import db
             from models import Customer, Sale
 
+            tid = _active_tenant_id()
             customer = db.session.get(Customer, customer_id)
-            if not customer:
+            if not customer or (tid is not None and int(getattr(customer, "tenant_id", 0) or 0) != int(tid)):
                 return {"success": False, "error": "العميل غير موجود"}
 
-            # المبيعات غير المدفوعة بالكامل
-            unpaid_sales = Sale.query.filter(
-                Sale.customer_id == customer_id, Sale.paid_amount < Sale.total_amount
-            ).all()
+            # المبيعات غير المدفوعة بالكامل — P2: tenant-scoped read.
+            criteria = [Sale.customer_id == customer_id, Sale.paid_amount < Sale.total_amount]
+            if tid is not None:
+                criteria.append(Sale.tenant_id == tid)
+            unpaid_sales = Sale.query.filter(*criteria).all()
 
             # تفصيل الديون
             debt_details = []
@@ -91,8 +103,12 @@ class DataAnalyzer:
 
             start_date = datetime.now() - timedelta(days=period_days)
 
-            # المبيعات في الفترة
-            sales = Sale.query.filter(Sale.created_at >= start_date).all()
+            # المبيعات في الفترة — P2: tenant-scoped read.
+            criteria = [Sale.created_at >= start_date]
+            tid = _active_tenant_id()
+            if tid is not None:
+                criteria.append(Sale.tenant_id == tid)
+            sales = Sale.query.filter(*criteria).all()
 
             if not sales:
                 return {
@@ -167,25 +183,25 @@ class DataAnalyzer:
         try:
             from models import Product, Sale, SaleLine
 
+            tid = _active_tenant_id()
             if product_id:
-                # تحليل منتج محدد
+                # تحليل منتج محدد — P2: reject cross-tenant ids.
                 product = Product.query.get(product_id)
-                if not product:
+                if not product or (tid is not None and int(getattr(product, "tenant_id", 0) or 0) != int(tid)):
                     return {"success": False, "error": "المنتج غير موجود"}
 
                 # المبيعات للمنتج
-                sales_lines = SaleLine.query.filter(SaleLine.product_id == product_id).all()
+                line_criteria = [SaleLine.product_id == product_id]
+                if tid is not None:
+                    line_criteria.append(SaleLine.tenant_id == tid)
+                sales_lines = SaleLine.query.filter(*line_criteria).all()
 
                 total_quantity_sold = sum(line.quantity for line in sales_lines)
                 total_revenue = sum(float(line.line_total) for line in sales_lines)
 
                 # آخر مبيعات
                 recent_sales = (
-                    SaleLine.query.filter(SaleLine.product_id == product_id)
-                    .join(Sale)
-                    .order_by(Sale.created_at.desc())
-                    .limit(5)
-                    .all()
+                    SaleLine.query.filter(*line_criteria).join(Sale).order_by(Sale.created_at.desc()).limit(5).all()
                 )
 
                 return {
@@ -214,12 +230,19 @@ class DataAnalyzer:
                     ],
                 }
             else:
-                # تحليل جميع المنتجات
-                products = Product.query.all()
+                # تحليل جميع المنتجات — P2: tenant-scoped reads.
+                products_query = Product.query
+                if tid is not None:
+                    products = products_query.filter(Product.tenant_id == tid).all()
+                else:
+                    products = products_query.all()
                 product_performance = []
 
                 for product in products:
-                    sales_lines = SaleLine.query.filter(SaleLine.product_id == product.id).all()
+                    line_criteria = [SaleLine.product_id == product.id]
+                    if tid is not None:
+                        line_criteria.append(SaleLine.tenant_id == tid)
+                    sales_lines = SaleLine.query.filter(*line_criteria).all()
 
                     if sales_lines:
                         total_sold = sum(line.quantity for line in sales_lines)
@@ -256,16 +279,21 @@ class DataAnalyzer:
         try:
             from models import Customer, Payment
 
+            tid = _active_tenant_id()
             if customer_id:
-                # تحليل عميل محدد
+                # تحليل عميل محدد — P2: tenant-scoped.
                 customer = Customer.query.get(customer_id)
-                if not customer:
+                if not customer or (tid is not None and int(getattr(customer, "tenant_id", 0) or 0) != int(tid)):
                     return {"success": False, "error": "العميل غير موجود"}
 
-                payments = Payment.query.filter(Payment.sale.has(customer_id=customer_id)).all()
+                criteria = [Payment.sale.has(customer_id=customer_id)]
+                if tid is not None:
+                    criteria.append(Payment.tenant_id == tid)
+                payments = Payment.query.filter(*criteria).all()
             else:
-                # تحليل جميع المدفوعات
-                payments = Payment.query.all()
+                # تحليل جميع المدفوعات — P2: tenant-scoped.
+                query = Payment.query
+                payments = query.filter(Payment.tenant_id == tid).all() if tid is not None else query.all()
 
             if not payments:
                 return {
@@ -325,20 +353,34 @@ class DataAnalyzer:
             from extensions import db
             from models import Customer, Payment, Product, Sale
 
+            # P2: every aggregate is tenant-scoped when a tenant is active.
+            tid = _active_tenant_id()
+            sales_q = db.session.query(db.func.sum(Sale.total_amount))
+            payments_q = db.session.query(db.func.sum(Payment.amount))
+            if tid is not None:
+                sales_q = sales_q.filter(Sale.tenant_id == tid)
+                payments_q = payments_q.filter(Payment.tenant_id == tid)
+
             # المبيعات
-            total_sales = db.session.query(db.func.sum(Sale.total_amount)).scalar() or Decimal("0")
+            total_sales = sales_q.scalar() or Decimal("0")
 
             # المدفوعات
-            total_payments = db.session.query(db.func.sum(Payment.amount)).scalar() or Decimal("0")
+            total_payments = payments_q.scalar() or Decimal("0")
 
             # الذمم المدينة
             receivables = total_sales - total_payments
 
             # العملاء
-            total_customers = Customer.query.count()
+            customers_q = Customer.query
+            total_customers = (
+                customers_q.filter(Customer.tenant_id == tid).count() if tid is not None else customers_q.count()
+            )
 
             # المنتجات
-            total_products = Product.query.count()
+            products_q = Product.query
+            total_products = (
+                products_q.filter(Product.tenant_id == tid).count() if tid is not None else products_q.count()
+            )
 
             # النسب المالية
             ratios = {

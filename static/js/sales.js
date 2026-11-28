@@ -325,6 +325,10 @@
 
 		// حسابات
 		function recalc() {
+			// sales-enhanced.js owns the totals on the create/edit form and
+			// renders the server's authoritative breakdown. Recomputing here
+			// used to overwrite that result with a local estimate.
+			if (window._SERVER_TOTALS_AUTHORITATIVE === true) return;
 			let sub = 0,
 				totalDiscount = 0;
 			qsa(".sale-line", wrap).forEach((row) => {

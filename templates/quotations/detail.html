@@ -13,10 +13,16 @@
         <a href="{{ url_for('quotations.edit', quotation_id=quotation.id) }}" class="btn btn-warning">{{ t('Edit') }}</a>
       {% endif %}
       {% if quotation.status == 'sent' %}
+        {% if quotation.is_expired %}
+        <button type="button" class="btn btn-success" disabled aria-disabled="true"
+                title="{{ t('This quotation has expired') }}">{{ t('Accept') }}</button>
+        <small class="text-muted d-block">{{ t('This quotation has expired') }}</small>
+        {% else %}
         <form method="POST" action="{{ url_for('quotations.accept', quotation_id=quotation.id) }}" class="d-inline" data-confirm="{{ t('Accept?') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="btn btn-success">{{ t('Accept') }}</button>
         </form>
+        {% endif %}
         <form method="POST" action="{{ url_for('quotations.reject', quotation_id=quotation.id) }}" class="d-inline" data-confirm="{{ t('Reject?') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="btn btn-danger">{{ t('Reject') }}</button>
@@ -46,6 +52,9 @@
               <span class="badge {% if quotation.status == 'accepted' %}bg-success{% elif quotation.status == 'rejected' %}bg-danger{% elif quotation.status == 'sent' %}bg-info{% else %}bg-secondary{% endif %}">
                 {{ quotation.status_ar }}
               </span>
+              {% if quotation.is_expired %}
+              <span class="badge bg-dark" title="{{ t('This quotation has expired') }}">{{ t('Expired') }}</span>
+              {% endif %}
             </div>
           </div>
         </div>
@@ -82,6 +91,9 @@
       </div>
       {% if quotation.notes %}
       <div class="card mb-4"><div class="card-body"><h5>{{ t('Notes') }}</h5><p>{{ quotation.notes }}</p></div></div>
+      {% endif %}
+      {% if quotation.terms %}
+      <div class="card mb-4"><div class="card-body"><h5>{{ t('Terms & Conditions') }}</h5><p style="white-space: pre-line;">{{ quotation.terms }}</p></div></div>
       {% endif %}
       {% if quotation.sale_id %}
       <div class="alert alert-success">{{ t('Converted to Sale') }} #{{ quotation.sale_id }}</div>

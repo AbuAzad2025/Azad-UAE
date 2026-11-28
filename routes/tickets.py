@@ -17,6 +17,9 @@ tickets_bp = Blueprint("tickets", __name__, url_prefix="/tickets")
 def list_tickets():
     filters = {k: v for k, v in request.args.items() if v}
     tickets = TicketService.search_tickets(filters, current_user)
+    # Priority is a small post-filter over the same tenant-scoped result set.
+    if filters.get("priority_id"):
+        tickets = [t for t in tickets if str(t.priority_id) == str(filters["priority_id"])]
     tid = get_active_tenant_id(current_user)
     categories = TicketService.tenant_categories(tid)
     priorities = TicketService.tenant_priorities(tid)
@@ -38,10 +41,12 @@ def list_tickets():
 def create_ticket():
     if request.method == "POST":
         try:
+            if not request.form.get("body"):
+                raise ValueError(gettext("وصف التذكرة مطلوب."))
             with atomic_transaction("ticket_create"):
-                TicketService.create_ticket(request.form, current_user)
+                ticket = TicketService.create_ticket(request.form, current_user)
             flash(gettext("تم إنشاء التذكرة بنجاح"), "success")
-            return redirect(url_for("tickets.list_tickets"))
+            return redirect(url_for("tickets.ticket_detail", ticket_id=ticket.id))
         except Exception as e:
             flash(gettext(f"حدث خطأ: {safe_error(e, context=__name__)}"), "danger")
     tid = get_active_tenant_id(current_user)
@@ -55,6 +60,7 @@ def create_ticket():
         priorities=priorities,
         customers=customers,
         users=users,
+        form_data=request.form,
     )
 
 

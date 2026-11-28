@@ -31,6 +31,7 @@ from models import (
     ProductCostHistory,
     ProductWarehouseCost,
     Supplier,
+    Tenant,
     User,
     Warehouse,
 )
@@ -40,6 +41,7 @@ from services.stock_service import StockService, _safe_for_update
 from utils.currency_utils import convert_and_quantize_aed
 from utils.gl_reference_types import GLRef
 from utils.logger import log_financial
+from utils.tax_settings import normalize_tax_rate
 from utils.tenanting import tenant_query
 
 logger = logging.getLogger(__name__)
@@ -123,8 +125,15 @@ class MaintenancePurchaseService:
             supplier_name = supplier.name
 
         rate = Decimal(str(tax_rate or 0))
-        if not 0 <= rate <= 100:
+        if not rate.is_finite() or not 0 <= rate <= 100 or rate != rate.quantize(Decimal("0.01")):
             raise ValueError(gettext("نسبة الضريبة غير صالحة"))
+        # The tax on bought-in parts is recoverable input VAT, so the rate is
+        # not a free field: it has to be the tenant's statutory rate. A wrong
+        # rate would post the wrong amount to VAT_INPUT and capitalise the
+        # difference into the moving average of every part received.
+        tenant = tenant_query(Tenant).filter_by(id=tid).first()
+        if tenant is not None and rate != normalize_tax_rate(None, tid):
+            raise ValueError(gettext("نسبة الضريبة لا تطابق إعدادات الشركة"))
 
         DocumentSequenceService.get_or_create(
             tenant_id=tid,
@@ -141,8 +150,6 @@ class MaintenancePurchaseService:
 
         tenant_currency = currency
         if not tenant_currency:
-            from models import Tenant
-
             tenant = tenant_query(Tenant).filter_by(id=tid).first()
             tenant_currency = (tenant.default_currency if tenant else None) or "AED"
 

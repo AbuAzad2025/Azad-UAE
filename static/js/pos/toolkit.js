@@ -9,6 +9,7 @@ import {
 	esc,
 	fetchJson,
 	fmt,
+	newCartKey,
 	qs,
 	qsa,
 	selectedCurrency,
@@ -37,16 +38,33 @@ const clearAlert = (id) => {
 	el.classList.add("d-none");
 };
 
-// POST with the POS session token and an optional supervisor override.
+// One idempotency key per money action, persisted for the duration of a
+// retry (including a page reload after an offline failure). A completed
+// response releases the key so the next cash movement gets a fresh one.
+const actionIdemKey = (action) => {
+	const storageKey = `pos:idem:${action || "action"}`;
+	let key = sessionStorage.getItem(storageKey);
+	if (!key) {
+		key = newCartKey();
+		sessionStorage.setItem(storageKey, key);
+	}
+	return { key, release: () => sessionStorage.removeItem(storageKey) };
+};
+
+// POST with the POS session token, an idempotency key and an optional
+// supervisor override. The retry after a 403 reuses the exact same key.
 const postAuthed = async (url, body, action) => {
+	const idem = actionIdemKey(action);
 	const send = async (token) => {
-		const payload = token ? { ...body, override_token: token } : body;
+		const payload = { ...body, idempotency_key: idem.key };
+		if (token) payload.override_token = token;
 		const r = await fetch(url, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 				Accept: "application/json",
 				"X-CSRFToken": csrf,
+				"Idempotency-Key": idem.key,
 				...sessionHeaders(),
 			},
 			credentials: "same-origin",
@@ -60,6 +78,9 @@ const postAuthed = async (url, body, action) => {
 		const token = await requestOverrideToken(action);
 		if (token) out = await send(token);
 	}
+	// Keep the key on a 409 (request still in flight server-side) so a retry
+	// replays rather than double-posts the drawer movement.
+	if (out.r.status !== 409) idem.release();
 	return out;
 };
 

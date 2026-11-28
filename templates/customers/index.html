@@ -63,24 +63,26 @@
         <i class="fas fa-list mr-2" aria-hidden="true"></i>{{ t('List') }} {{ t('Customers') }}
       </h3>
       <div class="btn-group flex-wrap">
-        <button type="button" class="btn btn-outline-primary" id="filterAll">
+        <button type="button" class="btn btn-outline-primary" id="filterAll" data-filter-all aria-pressed="{{ 'true' if not request.args.get('classification') and not request.args.get('overdue') and not request.args.get('type') else 'false' }}">
           <i class="fas fa-users mr-1" aria-hidden="true"></i>{{ t('All') }}
         </button>
-        <button type="button" class="btn btn-outline-warning" id="filterVIP">
+        <button type="button" class="btn btn-outline-warning" id="filterVIP" data-filter-classification="vip" aria-pressed="{{ 'true' if request.args.get('classification') == 'vip' else 'false' }}">
           <i class="fas fa-crown mr-1" aria-hidden="true"></i>VIP
         </button>
-        <button type="button" class="btn btn-outline-info" id="filterMerchant">
+        <button type="button" class="btn btn-outline-info" id="filterMerchant" data-filter-type="merchant" aria-pressed="{{ 'true' if request.args.get('type') == 'merchant' else 'false' }}">
           <i class="fas fa-store mr-1" aria-hidden="true"></i>{{ t('تجار') }}
         </button>
-        <button type="button" class="btn btn-outline-success" id="filterRegular">
+        <button type="button" class="btn btn-outline-success" id="filterRegular" data-filter-type="regular" aria-pressed="{{ 'true' if request.args.get('type') == 'regular' else 'false' }}">
           <i class="fas fa-user mr-1" aria-hidden="true"></i>{{ t('عادي') }}
         </button>
-        <button type="button" class="btn btn-outline-danger" id="filterOverdue">
+        <button type="button" class="btn btn-outline-danger" id="filterOverdue" data-filter-overdue="1" aria-pressed="{{ 'true' if request.args.get('overdue') else 'false' }}">
           <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>{{ t('Late_2') }}
         </button>
       </div>
     </div>
     <form class="needs-validation mt-3" method="get" novalidate>
+      <input type="hidden" name="classification" value="{{ request.args.get('classification','') }}">
+      <input type="hidden" name="overdue" value="{{ request.args.get('overdue','') }}">
       <div class="form-row">
         <div class="col-md-5 mb-2">
           <label for="customer_search" class="sr-only">{{ t('Search') }}</label>
@@ -113,7 +115,7 @@
             <th><i class="fas fa-tag mr-2" aria-hidden="true"></i>{{ t('النوع') }}</th>
             <th><i class="fas fa-star mr-2" aria-hidden="true"></i>{{ t('التصنيف') }}</th>
             <th><i class="fas fa-phone mr-2" aria-hidden="true"></i>{{ t('Phone') }}</th>
-            <th><i class="fas fa-wallet mr-2" aria-hidden="true"></i>{{ t('Balance') }}</th>
+            <th><i class="fas fa-wallet mr-2" aria-hidden="true"></i>{{ t('Balance') }} <small class="text-muted">({{ t('Branch') }}: {{ scope_label }})</small></th>
             <th><i class="fas fa-code-branch mr-2" aria-hidden="true"></i>{{ t('Branch') }}</th>
             <th class="text-center"><i class="fas fa-cog mr-2" aria-hidden="true"></i>{{ t('الإجراءات') }}</th>
           </tr>
@@ -158,7 +160,7 @@
               </a>
             </td>
             <td>
-              {% set balance = customer.get_balance_base() %}
+              {% set balance = balance_map.get(customer.id, customer.get_balance_base()) %}
               {% if balance < 0 %}
                 {# رصيد سالب: لنا على العميل (ذمم) => أحمر #}
                 <strong class="text-danger">{{ format_currency(balance) }}</strong>
@@ -182,29 +184,29 @@
             <td class="text-center">
               <div class="btn-group flex-wrap btn-group-sm">
                 <a href="{{ url_for('customers.view', id=customer.id) }}" 
-                   class="btn btn-info" title="{{ t('View') }}">
+                   class="btn btn-info" title="{{ t('View') }}" aria-label="{{ t('View') }}">
                   <i class="fas fa-eye" aria-hidden="true"></i>
                 </a>
                 <a href="{{ url_for('customers.edit', id=customer.id) }}" 
-                   class="btn btn-warning" title="{{ t('Edit') }}">
+                   class="btn btn-warning" title="{{ t('Edit') }}" aria-label="{{ t('Edit') }}">
                   <i class="fas fa-edit" aria-hidden="true"></i>
                 </a>
                 <button type="button" class="btn btn-danger" 
-                        data-delete-item="{{customer.id}}" data-item-type="customers" data-item-name="{{customer.name|tojson}}" 
-                        title="{{ t('Delete') }}">
+                        data-delete-item="{{customer.id}}" data-item-type="customers" data-item-name="{{customer.name|tojson|forceescape}}" 
+                        title="{{ t('Delete') }}" aria-label="{{ t('Delete') }}">
                   <i class="fas fa-trash" aria-hidden="true"></i>
                 </button>
-                <a href="{{ url_for('customers.statement', id=customer.id) }}" class="btn btn-success btn-icon-white" title="{{ t('كشف') }} {{ t('Account') }}">
+                <a href="{{ url_for('customers.statement', id=customer.id) }}" class="btn btn-success btn-icon-white" title="{{ t('كشف') }} {{ t('Account') }}" aria-label="{{ t('كشف') }} {{ t('Account') }}">
                   <i class="fas fa-file-invoice btn-icon-white" aria-hidden="true"></i>
                 </a>
                 {% if current_user.has_permission('manage_payments') %}
                 <a href="{{ url_for('payments.create_voucher', party_type='customer', party_id=customer.id) }}"
-                   class="btn btn-primary" title="{{ t('Receipt') }} / {{ t('Payment') }}">
+                   class="btn btn-primary" title="{{ t('Receipt') }} / {{ t('Payment') }}" aria-label="{{ t('Receipt') }} / {{ t('Payment') }}">
                   <i class="fas fa-money-bill-wave" aria-hidden="true"></i>
                 </a>
                 {% endif %}
                 {% if current_user.has_permission('manage_sales') %}
-                <a href="{{ url_for('sales.create', customer_id=customer.id) }}" class="btn btn-success btn-icon-white" title="{{ t('Sale') }}">
+                <a href="{{ url_for('sales.create', customer_id=customer.id) }}" class="btn btn-success btn-icon-white" title="{{ t('Sale') }}" aria-label="{{ t('Sale') }}">
                   <i class="fas fa-shopping-cart btn-icon-white" aria-hidden="true"></i>
                 </a>
                 {% endif %}
@@ -232,10 +234,13 @@
 {% include 'partials/datatables_assets.html' %}
 <script nonce="{{ csp_nonce() }}">
 $(document).ready(() => {
-  const table = $('#customersTable').DataTable({
+  $('#customersTable').DataTable({
     language: { url: {{ url_for("static", filename=("datatables/Arabic.json" if is_rtl else "datatables/English.json"))|tojson }} },
-    pageLength: 25,
-    order: [[4, 'desc']],  // Sort by balance
+    // Pagination, ordering and filtering are server-side (routes/customers.py).
+    paging: false,
+    searching: false,
+    info: false,
+    ordering: false,
     responsive: true,
     dom: 'Bfrtip',
     buttons: [
@@ -266,35 +271,17 @@ $(document).ready(() => {
     ]
   });
 
-  // Filter buttons
-  $('#filterAll').on('click', function() {
-    table.search('').draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-  });
-
-  $('#filterVIP').on('click', function() {
-    table.search('vip').draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-  });
-
-  $('#filterMerchant').on('click', function() {
-    table.search({{ t('تاجر')|tojson }}).draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-  });
-
-  $('#filterRegular').on('click', function() {
-    table.search({{ t('عادي')|tojson }}).draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-  });
-
-  $('#filterOverdue').on('click', function() {
-    table.column(4).search('^-', true, false).draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
+  // Quick filters are real server query args (not client-side page searches).
+  document.querySelectorAll('.btn-group .btn[aria-pressed="true"]').forEach((btn) => btn.classList.add('active'));
+  document.querySelectorAll('[data-filter-all], [data-filter-type], [data-filter-classification], [data-filter-overdue]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const url = new URL(window.location.href);
+      ['type', 'classification', 'overdue', 'page'].forEach((key) => url.searchParams.delete(key));
+      if (btn.dataset.filterType) url.searchParams.set('type', btn.dataset.filterType);
+      if (btn.dataset.filterClassification) url.searchParams.set('classification', btn.dataset.filterClassification);
+      if (btn.dataset.filterOverdue) url.searchParams.set('overdue', btn.dataset.filterOverdue);
+      window.location.assign(url.pathname + url.search);
+    });
   });
 });
 </script>

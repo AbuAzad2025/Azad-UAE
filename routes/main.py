@@ -12,6 +12,7 @@ from flask import (
 from flask_babel import gettext
 from flask_login import current_user, login_required
 
+from app.context import plan_near_limit
 from extensions import db
 from models import Customer, Sale
 from services.gl_account_resolver import GLMappingError
@@ -151,6 +152,9 @@ def dashboard():
             current_app.logger.error(f"Failed to build tenant usage summary: {e}")
         stats["usage_summary"] = usage_summary
         stats["usage_warnings"] = [row for row in usage_summary if row["warn"]]
+        # One near-limit state for the whole shell (dashboard + upgrade banner),
+        # instead of each surface re-deriving and re-showing the warning.
+        stats["plan_near_limit"] = plan_near_limit(usage_summary)
 
         return render_template("dashboard.html", stats=stats)
 

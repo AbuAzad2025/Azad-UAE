@@ -205,24 +205,24 @@
             </div>
             <div class="col-md-3">
               <div class="form-group">
-                <label for="product_excise_category">{{ _('الفئة الانتقائية') }}</label>
+                <label for="product_excise_category">{{ t('الفئة الانتقائية') }}</label>
                 <select name="excise_category" id="product_excise_category" class="form-control form-control-sm">
-                  <option value="" {% if not form_data.get('excise_category') %}selected{% endif %}>{{ _('لا شيء') }}</option>
-                  <option value="tobacco" {% if form_data.get('excise_category') == 'tobacco' %}selected{% endif %}>{{ _('تبغ ومشتقاته') }}</option>
-                  <option value="energy_drinks" {% if form_data.get('excise_category') == 'energy_drinks' %}selected{% endif %}>{{ _('مشروبات طاقة') }}</option>
-                  <option value="soft_drinks" {% if form_data.get('excise_category') == 'soft_drinks' %}selected{% endif %}>{{ _('مشروبات غازية') }}</option>
+                  <option value="" {% if not form_data.get('excise_category') %}selected{% endif %}>{{ t('لا شيء') }}</option>
+                  <option value="tobacco" {% if form_data.get('excise_category') == 'tobacco' %}selected{% endif %}>{{ t('تبغ ومشتقاته') }}</option>
+                  <option value="energy_drinks" {% if form_data.get('excise_category') == 'energy_drinks' %}selected{% endif %}>{{ t('مشروبات طاقة') }}</option>
+                  <option value="soft_drinks" {% if form_data.get('excise_category') == 'soft_drinks' %}selected{% endif %}>{{ t('مشروبات غازية') }}</option>
                 </select>
               </div>
             </div>
             <div class="col-md-3">
               <div class="form-group">
-                <label for="product_tax_category">{{ _('فئة الضريبة (VAT)') }}</label>
+                <label for="product_tax_category">{{ t('فئة الضريبة (VAT)') }}</label>
                 <select name="tax_category" id="product_tax_category" class="form-control form-control-sm">
-                  <option value="standard" {% if form_data.get('tax_category', 'standard') == 'standard' %}selected{% endif %}>{{ _('عادي') }}</option>
-                  <option value="zero" {% if form_data.get('tax_category') == 'zero' %}selected{% endif %}>{{ _('صفرية') }}</option>
-                  <option value="exempt" {% if form_data.get('tax_category') == 'exempt' %}selected{% endif %}>{{ _('معفى') }}</option>
+                  <option value="standard" {% if form_data.get('tax_category', 'standard') == 'standard' %}selected{% endif %}>{{ t('عادي') }}</option>
+                  <option value="zero" {% if form_data.get('tax_category') == 'zero' %}selected{% endif %}>{{ t('صفرية') }}</option>
+                  <option value="exempt" {% if form_data.get('tax_category') == 'exempt' %}selected{% endif %}>{{ t('معفى') }}</option>
                 </select>
-                <small class="text-muted">{{ _('تصدير/إعفاء — تتفعّل فقط إذا فُعّلت «فئات الضريبة لكل سطر» في إعدادات الشركة.') }}</small>
+                <small class="text-muted">{{ t('تصدير/إعفاء — تتفعّل فقط إذا فُعّلت «فئات الضريبة لكل سطر» في إعدادات الشركة.') }}</small>
               </div>
             </div>
           </div>

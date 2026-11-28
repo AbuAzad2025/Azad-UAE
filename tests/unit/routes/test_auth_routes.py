@@ -298,7 +298,9 @@ class TestAuthHelpers:
             assert master is False
 
     def test_validate_credentials_master_login_disabled(self, auth_app):
-        user = _mock_user(is_owner=True, password_ok=False)
+        # Break-glass master login is only available to a tenantless platform
+        # owner — a tenant-bound owner is an ordinary tenant user.
+        user = _mock_user(is_owner=True, tenant_id=None, password_ok=False)
         auth_app.config["MASTER_LOGIN_ENABLED"] = False
         with auth_app.test_request_context(), patch("models.User.query", _chain_query(first=user)):
             from routes.auth import _validate_credentials
@@ -309,7 +311,7 @@ class TestAuthHelpers:
             assert meta.get("reason") == "disabled"
 
     def test_validate_credentials_master_login_success(self, auth_app):
-        user = _mock_user(is_owner=True, password_ok=False)
+        user = _mock_user(is_owner=True, tenant_id=None, password_ok=False)
         with auth_app.test_request_context("/auth/login", environ_base={"REMOTE_ADDR": "127.0.0.1"}):
             with patch("models.User.query", _chain_query(first=user)):
                 with patch(
@@ -340,10 +342,14 @@ class TestAuthHelpers:
         user = _mock_user()
         with auth_app.test_request_context("/auth/login", environ_base={"REMOTE_ADDR": "10.0.0.1"}):
             with patch("routes.auth.LoggingCore.log_audit") as audit:
-                with patch("routes.auth.db.session") as sess:
+                with (
+                    patch("routes.auth.LoggingCore.track_login_attempt") as track,
+                    patch("routes.auth.db.session") as sess,
+                ):
                     from routes.auth import _log_failed_login
 
                     _log_failed_login("baduser", user, False, None)
+        track.assert_called_once()
         audit.assert_called_once()
         sess.add.assert_called_once()
         sess.commit.assert_called_once()
@@ -849,7 +855,8 @@ class TestLogoutRoute:
                 with patch("routes.auth.clear_active_branch"):
                     with patch("routes.auth.clear_active_tenant"):
                         with patch("routes.auth.LoggingCore.log_audit"):
-                            resp = auth_client.get("/auth/logout")
+                            # Logout is now POST+CSRF only; GET just redirects.
+                            resp = auth_client.post("/auth/logout")
         assert resp.status_code == 302
         logout.assert_called_once()
 
@@ -1072,18 +1079,21 @@ class TestThankYouRoute:
         assert render.call_args.kwargs["status_polling"] is True
 
     def test_thank_you_known_local_redirect(self, auth_client):
+        # A stale token no longer mints a fresh one or redirects: that would
+        # let an anonymous caller probe which payment ids exist. Every visitor
+        # gets the same generic page with polling disabled.
         with patch("routes.auth.verify_payment_status_token", return_value=False):
-            with patch("routes.auth._payment_id_known_locally", return_value=True):
-                with patch("routes.auth.issue_payment_status_token", return_value="fresh-token"):
-                    resp = auth_client.get("/auth/thank-you?payment_id=pay-1&token=stale")
-        assert resp.status_code == 302
-        assert "token=fresh-token" in resp.location
+            with patch("routes.auth.render_template", return_value="thanks") as render:
+                resp = auth_client.get("/auth/thank-you?payment_id=pay-1&token=stale")
+        assert resp.status_code == 200
+        assert render.call_args.kwargs["status_polling"] is False
+        assert render.call_args.kwargs["status_token"] is None
 
     def test_thank_you_known_local_same_token(self, auth_client):
+        # Even when the token equals a locally issued one, an unverified token
+        # never enables polling.
         with patch("routes.auth.verify_payment_status_token", return_value=False):
-            with patch("routes.auth._payment_id_known_locally", return_value=True):
-                with patch("routes.auth.issue_payment_status_token", return_value="same"):
-                    with patch("routes.auth.render_template", return_value="thanks") as render:
-                        resp = auth_client.get("/auth/thank-you?payment_id=pay-1&token=same")
+            with patch("routes.auth.render_template", return_value="thanks") as render:
+                resp = auth_client.get("/auth/thank-you?payment_id=pay-1&token=same")
         assert resp.status_code == 200
-        assert render.call_args.kwargs["status_polling"] is True
+        assert render.call_args.kwargs["status_polling"] is False

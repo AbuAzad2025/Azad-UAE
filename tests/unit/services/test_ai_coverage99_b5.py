@@ -89,22 +89,23 @@ class TestTrain:
 
 class TestSharing:
     def test_no_tid(self):
-        assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=None)) is True
-        assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id="x")) is True
-        assert AIService._is_ai_external_sharing_enabled(None) is True
+        # Fail closed: a missing/non-integer tenant id never opts in.
+        assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=None)) is False
+        assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id="x")) is False
+        assert AIService._is_ai_external_sharing_enabled(None) is False
 
     def test_tenant_variants(self):
-        with patch("services.ai_service.db.session") as sess:
-            sess.get.return_value = None
-            assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=3)) is True
-            sess.get.return_value = MagicMock(ai_external_sharing_enabled=False)
+        with patch("services.ai_service.db") as mock_db:
+            mock_db.session.get.return_value = None
             assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=3)) is False
-            sess.get.return_value = MagicMock(ai_external_sharing_enabled=True)
+            mock_db.session.get.return_value = MagicMock(ai_external_sharing_enabled=False)
+            assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=3)) is False
+            mock_db.session.get.return_value = MagicMock(ai_external_sharing_enabled=True)
             assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=3)) is True
 
     def test_exception(self):
         with patch("services.ai_service.db.session.get", side_effect=RuntimeError("x")):
-            assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=3)) is True
+            assert AIService._is_ai_external_sharing_enabled(MagicMock(tenant_id=3)) is False
 
 
 class TestRagIntent:

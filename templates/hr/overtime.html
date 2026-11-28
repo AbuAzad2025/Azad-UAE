@@ -7,42 +7,83 @@
   <div class="card mb-4"><div class="card-header"><h5>{{ t('New Overtime') }}</h5></div><div class="card-body">
     <form method="POST" action="{{ url_for('hr.create_overtime') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="row g-3 align-items-end">
-        <div class="col-md-2"><label class="form-label" for="f_user_id">{{ t('User ID') }} *</label><input type="number" name="user_id" class="form-control" required id="f_user_id"></div>
-        <div class="col-md-2"><label class="form-label" for="f_overtime_date">{{ t('Date') }} *</label><input type="date" name="overtime_date" class="form-control" required id="f_overtime_date"></div>
-        <div class="col-md-2"><label class="form-label" for="f_hours">{{ t('Hours') }} *</label><input type="number" step="0.5" name="hours" class="form-control" required id="f_hours"></div>
-        <div class="col-md-2"><label class="form-label" for="f_overtime_type">{{ t('Type') }}</label>
-          <select name="overtime_type" class="form-select" id="f_overtime_type"><option value="standard">{{ t('Standard (1.25x)') }}</option><option value="weekend">{{ t('Weekend (1.5x)') }}</option><option value="holiday">{{ t('Holiday (1.5x)') }}</option></select>
+      <div class="form-row align-items-end">
+        <div class="col-md-2">
+          <label for="f_user_id">{{ t('User') }} *</label>
+          <select name="user_id" class="form-control" required id="f_user_id">
+            {% for u in users %}
+            <option value="{{ u.id }}" {% if (form_data or request.form).get('user_id')|string == u.id|string %}selected{% endif %}>{{ u.full_name or u.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2"><label for="f_overtime_date">{{ t('Date') }} *</label><input type="date" name="overtime_date" class="form-control" required id="f_overtime_date" value="{{ (form_data or request.form).get('overtime_date') or now().strftime('%Y-%m-%d') }}"></div>
+        <div class="col-md-2"><label for="f_hours">{{ t('Hours') }} *</label><input type="number" step="0.5" min="0.5" max="24" name="hours" class="form-control" required id="f_hours" value="{{ (form_data or request.form).get('hours') or '' }}"></div>
+        <div class="col-md-2"><label for="f_rate_multiplier">{{ t('Multiplier') }}</label><input type="number" step="0.25" min="0.25" max="2" name="rate_multiplier" class="form-control" id="f_rate_multiplier" value="{{ (form_data or request.form).get('rate_multiplier') or '1.0' }}"></div>
+        <div class="col-md-2"><label for="f_overtime_type">{{ t('Type') }}</label>
+          <select name="overtime_type" class="form-control" id="f_overtime_type">
+            {% for value, label in [('standard', t('Standard (1.25x)')), ('weekend', t('Weekend (1.5x)')), ('holiday', t('Holiday (1.5x)'))] %}
+            <option value="{{ value }}" {% if (form_data or request.form).get('overtime_type', 'standard') == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
         </div>
         <div class="col-md-4"><button type="submit" class="btn btn-primary">{{ t('Create') }}</button></div>
       </div>
     </form>
   </div></div>
 
+  <div class="card mb-4">
+    <div class="card-header"><h5>{{ t('Filter') }}</h5></div>
+    <div class="card-body">
+      <form method="GET" class="form-row align-items-end">
+        <div class="col-md-3">
+          <label for="filter_user_id">{{ t('User') }}</label>
+          <select name="user_id" id="filter_user_id" class="form-control">
+            <option value="">{{ t('All') }}</option>
+            {% for u in users %}
+            <option value="{{ u.id }}" {% if filters.get('user_id')|string == u.id|string %}selected{% endif %}>{{ u.full_name or u.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2"><label for="filter_date_from">{{ t('History') }} {{ t('Start') }}</label><input type="date" name="date_from" id="filter_date_from" class="form-control" value="{{ filters.get('date_from', '') }}"></div>
+        <div class="col-md-2"><label for="filter_date_to">{{ t('History') }} {{ t('End_2') }}</label><input type="date" name="date_to" id="filter_date_to" class="form-control" value="{{ filters.get('date_to', '') }}"></div>
+        <div class="col-md-2"><label for="filter_min_hours">{{ t('Hours') }} {{ t('From') }}</label><input type="number" step="0.5" min="0" name="min_hours" id="filter_min_hours" class="form-control" value="{{ filters.get('min_hours', '') }}"></div>
+        <div class="col-md-2"><label for="filter_status">{{ t('Status') }}</label>
+          <select name="status" id="filter_status" class="form-control">
+            <option value="">{{ t('All') }}</option>
+            {% for value, label in [('pending', t('Pending')), ('approved', t('Approve')), ('rejected', t('Reject'))] %}
+            <option value="{{ value }}" {% if filters.get('status') == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-1"><button type="submit" class="btn btn-primary" aria-label="{{ t('Filter') }}"><i class="fas fa-filter" aria-hidden="true"></i></button></div>
+      </form>
+    </div>
+  </div>
+
   <div class="card">
     <div class="table-responsive">
       <table class="table table-hover mb-0">
         <thead class="table-light">
-          <tr><th>{{ t('User') }}</th><th>{{ t('Date') }}</th><th class="text-end">{{ t('Hours') }}</th><th>{{ t('Type') }}</th><th class="text-end">{{ t('Pay') }}</th><th class="text-center">{{ t('Status') }}</th><th class="text-center">{{ t('Actions') }}</th></tr>
+          <tr><th>{{ t('User') }}</th><th>{{ t('Date') }}</th><th class="text-right">{{ t('Hours') }}</th><th>{{ t('Type') }}</th><th class="text-right">{{ t('Pay') }}</th><th class="text-center">{{ t('Status') }}</th><th class="text-center">{{ t('Actions') }}</th></tr>
         </thead>
         <tbody>
           {% for ot in entries %}
           <tr>
             <td>{{ ot.user.full_name if ot.user else ot.user_id }}</td>
             <td>{{ ot.overtime_date }}</td>
-            <td class="text-end">{{ '%.1f'|format(ot.hours|float) }}</td>
+            <td class="text-right">{{ '%.1f'|format(ot.hours|float) }}</td>
             <td>{{ ot.overtime_type_ar }}</td>
-            <td class="text-end">{{ '%.3f'|format(ot.pay_amount|float) }}</td>
+            <td class="text-right">{{ '%.3f'|format(ot.pay_amount|float) }}</td>
             <td class="text-center"><span class="badge {% if ot.status == 'approved' %}bg-success{% elif ot.status == 'rejected' %}bg-danger{% else %}bg-warning text-dark{% endif %}">{{ ot.status_ar }}</span></td>
             <td class="text-center">
               {% if ot.status == 'pending' %}
-              <form method="POST" action="{{ url_for('hr.approve_overtime', entry_id=ot.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-success">{{ t('Approve') }}</button></form>
-              <form method="POST" action="{{ url_for('hr.reject_overtime', entry_id=ot.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-danger">{{ t('Reject') }}</button></form>
+              <form method="POST" action="{{ url_for('hr.approve_overtime', entry_id=ot.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-success" aria-label="{{ t('Approve') }}"><i class="fas fa-check" aria-hidden="true"></i></button></form>
+              <form method="POST" action="{{ url_for('hr.reject_overtime', entry_id=ot.id) }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-danger" aria-label="{{ t('Reject') }}"><i class="fas fa-times" aria-hidden="true"></i></button></form>
               {% endif %}
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="7" class="text-center text-muted py-4">{{ t('No overtime entries') }}</td></tr>
+          <tr><td colspan="7" class="text-center text-muted py-4">{{ t('No overtime entries for the selected filters') }}</td></tr>
           {% endfor %}
         </tbody>
       </table>

@@ -54,6 +54,29 @@ class StoreOrderService:
         "cancelled",
     )
 
+    # Shipped/delivered orders are terminal: they may never go back to
+    # "confirmed", and an order that already reached the customer cannot be
+    # cancelled. This map is the single place those rails are declared.
+    ALLOWED_TRANSITIONS = {
+        "pending": ("confirmed", "cancelled"),
+        "confirmed": ("confirmed", "processing", "cancelled"),
+        "processing": ("confirmed", "shipped", "cancelled"),
+        "shipped": ("delivered",),
+        "delivered": (),
+        "cancelled": (),
+    }
+
+    @staticmethod
+    def _ensure_transition(sale: Sale, target: str):
+        status = getattr(sale, "status", None) or "pending"
+        if target not in StoreOrderService.ALLOWED_TRANSITIONS.get(status, ()):
+            raise ValueError(
+                gettext("لا يمكن تغيير حالة الطلب من {status} إلى {target}.").format(
+                    status=StoreOrderService.status_label(status),
+                    target=StoreOrderService.status_label(target),
+                )
+            )
+
     @staticmethod
     def status_label(status: str, lang: str = "ar") -> str:
         labels = STATUS_LABELS_EN if lang == "en" else STATUS_LABELS_AR
@@ -156,6 +179,7 @@ class StoreOrderService:
             raise ValueError(gettext("لا يمكن تأكيد طلب ملغى."))
         if sale.status == "confirmed" and StoreOrderService.is_fulfilled(sale):
             raise ValueError(gettext("الطلب مؤكد مسبقاً."))
+        StoreOrderService._ensure_transition(sale, "confirmed")
 
         if not StoreOrderService.is_fulfilled(sale):
             SaleService.fulfill_sale(
@@ -293,6 +317,7 @@ class StoreOrderService:
         sale = StoreOrderService._locked_sale(sale)
         if sale.status == "cancelled":
             raise ValueError(gettext("الطلب ملغى بالفعل."))
+        StoreOrderService._ensure_transition(sale, "cancelled")
 
         StoreOrderService._reverse_loyalty_points(sale)
 
@@ -539,6 +564,30 @@ class StoreOrderService:
         from models import Customer, SaleLine
 
         tenant_id = int(provisional.tenant_id)
+
+        # Claim the row atomically: the conditional UPDATE both takes the
+        # write lock and re-checks the status under it, so two approvers
+        # cannot convert the same pending order twice. The claim is part of
+        # the caller's atomic_transaction and rolls back with it. Rows
+        # without a persistent integer id (test doubles) skip the claim.
+        provisional_id = getattr(provisional, "id", None)
+        if isinstance(provisional_id, int):
+            claimed = (
+                db.session.query(StoreProvisionalOrder)
+                .filter(
+                    StoreProvisionalOrder.id == provisional_id,
+                    StoreProvisionalOrder.tenant_id == tenant_id,
+                    StoreProvisionalOrder.status == StoreProvisionalOrder.STATUS_PENDING,
+                )
+                .update(
+                    {StoreProvisionalOrder.status: StoreProvisionalOrder.STATUS_APPROVED},
+                    synchronize_session=False,
+                )
+            )
+            if not claimed:
+                raise ValueError(gettext("هذا الطلب غير قابل للموافقة (تمت الموافقة عليه أو تحويله مسبقاً)."))
+            db.session.flush()
+
         currency_code = provisional.currency_code or "USD"
         rate = provisional.exchange_rate or Decimal("1")
 

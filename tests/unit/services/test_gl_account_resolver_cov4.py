@@ -66,11 +66,14 @@ def _mapping(db_session, tenant, concept, account, branch_id=None, active=True):
 
 
 class TestFlagArcs:
-    def test_dict_missing_key_defaults_false(self):
-        assert is_dynamic_gl_mapping_enabled({}) is False
+    def test_dict_missing_key_defaults_true(self):
+        # Production default: dynamic GL mapping is fail-fast, and the
+        # config's own default is on. A missing key must not silently disable
+        # the guard.
+        assert is_dynamic_gl_mapping_enabled({}) is True
 
-    def test_object_without_attr_defaults_false(self):
-        assert is_dynamic_gl_mapping_enabled(SimpleNamespace()) is False
+    def test_object_without_attr_defaults_true(self):
+        assert is_dynamic_gl_mapping_enabled(SimpleNamespace()) is True
 
     def test_app_context_false(self, app):
         with app.app_context():

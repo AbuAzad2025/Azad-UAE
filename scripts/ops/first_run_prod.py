@@ -152,17 +152,27 @@ def main() -> None:
     # 2. Run migrations
     _run([sys.executable, "-m", "flask", "db", "upgrade"], env=env)
 
-    # 3. Trigger system_init (perms, roles, owner, currencies, industry fields, GL base)
+    # 3. Trigger system_init (56 permissions, 17 roles, owner from
+    # OWNER_PASSWORD, 3 currencies, 74 industry fields, 118 base GL accounts)
     _run([sys.executable, "-c", "from app import create_app; app=create_app(); print('system_init done')"], env=env)
 
-    # 4. No seed-packages: the platform owner creates SaaS packages from the
-    # Owner panel (payment_vault/packages-management).
+    # 4. Seed the standard commercial tiers idempotently. Existing rows —
+    # including owner-edited prices and limits — are left untouched.
+    _run(
+        [
+            sys.executable,
+            "-c",
+            "from app import create_app; from services.saas_provisioning_service import seed_packages; "
+            "app=create_app(); ctx=app.app_context(); ctx.push(); print('seed_packages', seed_packages())",
+        ],
+        env=env,
+    )
 
     # 5. Verify
     _run([sys.executable, "-m", "flask", "db", "current"], env=env)
     print("\n[OK] Prod first-run complete - DB ready at", env["DATABASE_URL"].split("@")[-1])
     print(f"   Owner: {env['OWNER_USERNAME']} / {env['OWNER_EMAIL']}")
-    print("   No demo data created. Create tenants via Owner panel: /owner/tenants/new")
+    print("   No demo data created. Create tenants via Owner panel: /owner/tenants/create")
     css_dist = PROJECT_ROOT / "static" / "css" / "dist" / "landing.css"
     if css_dist.is_file():
         size_kb = round(css_dist.stat().st_size / 1024, 1)

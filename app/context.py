@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime
 from typing import Any
 
-from flask import current_app, g
+from flask import current_app, g, has_request_context, request
 from flask_login import current_user
 
 from services.logging_core import LoggingCore
@@ -15,6 +15,71 @@ from utils.currency_utils import (
     get_system_default_currency,
 )
 from utils.static_assets import dist_url, static_v
+
+
+def plan_near_limit(usage):
+    """Return the single most-constrained resource above its plan threshold.
+
+    The shell used to derive this state independently in three places (the
+    dashboard alert, the dashboard meters and the upgrade banner), so the same
+    warning could appear three times. Every surface now reads this one view.
+    """
+    best = None
+    for key, row in (usage or {}).items():
+        if not isinstance(row, dict):
+            continue
+        try:
+            maximum = int(row.get("max") or 0)
+            percent = int(row.get("percent") or 0)
+        except (TypeError, ValueError):
+            continue
+        if maximum <= 0:
+            continue
+        if percent < 80:
+            continue
+        if best is None or percent > (best.get("percent") or 0):
+            best = {
+                "key": key,
+                "current": row.get("current", 0),
+                "limit": maximum,
+                "percent": percent,
+                "unlimited": bool(row.get("unlimited")),
+            }
+    return best
+
+
+def nav_active(target, mode="prefix"):
+    """Shared active-endpoint state for navbar, sidebar and mobile navigation.
+
+    One algorithm for all three shells: ``exact`` for a single endpoint,
+    ``prefix`` for a blueprint, ``contains`` for the sidebar's tree groups.
+    """
+    current = (request.endpoint or "") if has_request_context() else ""
+    target = target or ""
+    if mode == "exact":
+        active = bool(target) and current == target
+    elif mode == "contains":
+        active = bool(target) and target in current
+    else:
+        package = target.split(".", 1)[0]
+        active = bool(package) and (current == target or current.startswith(package + "."))
+    return {"active": active, "current": "page" if active else None}
+
+
+def sale_status_label(status):
+    """Translate a sale status, including values outside the core enum."""
+    from utils.i18n import t
+
+    labels = {
+        "confirmed": "Confirmed",
+        "cancelled": "cancelled",
+        "draft": "Draft",
+        "pending": "Pending Orders",
+    }
+    key = str(status or "").strip().lower()
+    if key in labels:
+        return t(labels[key])
+    return f"{t('Unknown')} ({status or ''})"
 
 
 def register_context_processors(app):
@@ -28,6 +93,9 @@ def register_context_processors(app):
 
     app.jinja_env.globals.setdefault("static_v", static_v)
     app.jinja_env.globals.setdefault("dist_url", dist_url)
+    # One active-endpoint algorithm for navbar, sidebar and the mobile nav.
+    app.jinja_env.globals.setdefault("nav_active", nav_active)
+    app.jinja_env.globals.setdefault("sale_status_label", sale_status_label)
 
     @app.template_global()
     def csp_nonce():
@@ -89,6 +157,12 @@ def register_context_processors(app):
     app.jinja_env.filters.setdefault("format_number", format_number)
     app.jinja_env.filters.setdefault("format_time", format_time)
     app.jinja_env.filters.setdefault("timeago", timeago)
+    # Saved tenant/stage colours are interpolated into inline CSS. HTML
+    # autoescaping cannot stop `;`/`}` from injecting extra rules, so every
+    # such value must pass through this allow-list at render time.
+    from utils.color_validation import normalize_hex_color
+
+    app.jinja_env.filters.setdefault("hex_color", normalize_hex_color)
 
     # XSS-safe rich-text filter: keeps a whitelist of basic formatting tags only
     from utils.sanitizer import InputSanitizer
@@ -420,6 +494,22 @@ def register_context_processors(app):
             except Exception:
                 current_app.logger.debug("LoggingCore inner guard failed (whatsapp_link)", exc_info=True)
 
+        # A single server-side near-limit state. All UI surfaces read this
+        # instead of each recomputing (and re-showing) the same warning.
+        plan_near_limit_state = plan_near_limit(tenant_usage)
+        plan_usage_labels = {
+            "users": t("Users"),
+            "branches": t("Branches"),
+            "warehouses": t("Warehouses"),
+            "products": t("Products"),
+            "customers": t("customers"),
+            "suppliers": t("Suppliers"),
+        }
+        if plan_near_limit_state:
+            plan_near_limit_state["label"] = plan_usage_labels.get(
+                plan_near_limit_state["key"], plan_near_limit_state["key"]
+            )
+
         return {
             "format_currency": format_currency,
             "format_date": format_date,
@@ -551,6 +641,8 @@ def register_context_processors(app):
             "report_registry": REPORT_REGISTRY,
             "tenant_usage": tenant_usage,
             "tenant_subscription": tenant_subscription,
+            "plan_near_limit": plan_near_limit_state,
+            "plan_usage_labels": plan_usage_labels,
             "wa_upgrade_link": wa_upgrade_link,
             "translation_dict": TRANSLATIONS,
         }

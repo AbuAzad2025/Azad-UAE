@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from models.donation import Donation
 
 
@@ -66,14 +68,21 @@ class TestDonationRecentUnfiltered:
 
 
 class TestDonationByMethodUnfiltered:
-    def test_get_donations_by_method_without_tenant(self, db_session, sample_tenant):
-        """Arc 160->162: tenant_id is None skips the tenant filter."""
+    def test_get_donations_by_method_without_tenant_refused(self, db_session, sample_tenant):
+        """Money totals must be tenant-scoped — no cross-tenant aggregation."""
         _seed(db_session, sample_tenant.id)
-        by_method = Donation.get_donations_by_method()
-        methods = {row["method"]: row for row in by_method}
-        assert methods["card"]["count"] >= 1
-        assert methods["card"]["total"] >= 100.0
-        assert methods["crypto"]["total"] >= 50.0
+        with pytest.raises(ValueError, match="tenant_id is required"):
+            Donation.get_donations_by_method()
+
+    def test_get_total_donations_without_tenant_refused(self, db_session, sample_tenant):
+        _seed(db_session, sample_tenant.id)
+        with pytest.raises(ValueError, match="tenant_id is required"):
+            Donation.get_total_donations()
+
+    def test_get_total_donations_scoped(self, db_session, sample_tenant):
+        _seed(db_session, sample_tenant.id)
+        total = Donation.get_total_donations(tenant_id=sample_tenant.id)
+        assert Decimal(str(total)) >= Decimal("150")
 
     def test_get_donations_by_method_filtered(self, db_session, sample_tenant):
         _seed(db_session, sample_tenant.id)

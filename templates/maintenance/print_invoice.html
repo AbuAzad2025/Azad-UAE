@@ -129,6 +129,11 @@
         <tbody>
           <tr><td>{{ t('Subtotal') }}</td>
               <td>{{ '%.3f'|format(invoice.subtotal|float) }}</td></tr>
+          {% set order_discount = (invoice.discount_total_value|float) if invoice.discount_total_value else ((invoice.subtotal|float) * (invoice.discount_total_percent|float) / 100) %}
+          {% if order_discount > 0 %}
+          <tr><td>{{ t('Discount') }}</td>
+              <td>-{{ '%.3f'|format(order_discount) }}</td></tr>
+          {% endif %}
           <tr><td>{{ t('Taxable') }}</td>
               <td>{{ '%.3f'|format(invoice.taxable_amount|float) }}</td></tr>
           <tr><td>{{ t('Tax') }} ({{ '%.2f'|format(invoice.tax_rate|float) }}%)</td>

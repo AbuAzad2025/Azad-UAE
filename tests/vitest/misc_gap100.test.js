@@ -110,7 +110,7 @@ describe('landing.js flash auto-dismiss gaps', () => {
     vi.resetModules();
   });
 
-  it('auto-dismisses flash items per severity and skips pre-marked ones', async () => {
+  it('auto-dismisses non-danger flash items and keeps danger sticky', async () => {
     vi.useFakeTimers();
     const origRaf = global.requestAnimationFrame;
     global.requestAnimationFrame = (cb) => {
@@ -137,13 +137,15 @@ describe('landing.js flash auto-dismiss gaps', () => {
     const warn = document.getElementById('fWarn');
     const info = document.getElementById('fInfo');
     const done = document.getElementById('fDone');
-    expect(danger.querySelector('span')).toBeTruthy();
+    // Danger is a user-facing error and is deliberately never auto-dismissed,
+    // so it gets no timer bar at all.
+    expect(danger.querySelector('span')).toBeNull();
     expect(warn.querySelector('span')).toBeTruthy();
     expect(info.querySelector('span')).toBeTruthy();
     expect(done.querySelector('span')).toBeNull();
 
     vi.advanceTimersByTime(0);
-    expect(danger.querySelector('span').style.transform).toBe('scaleX(0.01)');
+    expect(info.querySelector('span').style.transform).toBe('scaleX(0.01)');
     global.requestAnimationFrame = origRaf;
 
     vi.advanceTimersByTime(3500);
@@ -157,9 +159,8 @@ describe('landing.js flash auto-dismiss gaps', () => {
     expect(document.getElementById('fWarn')).toBeNull();
 
     vi.advanceTimersByTime(9000 - 7400);
-    expect(document.getElementById('fDanger').style.opacity).toBe('0');
-    vi.advanceTimersByTime(400);
-    expect(document.getElementById('fDanger')).toBeNull();
+    expect(document.getElementById('fDanger')).not.toBeNull();
+    expect(document.getElementById('fDanger').style.opacity).toBe('');
 
     expect(document.getElementById('fDone')).not.toBeNull();
   });

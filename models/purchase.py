@@ -74,13 +74,27 @@ class Purchase(db.Model):
 
     @property
     def total_landed_cost(self):
+        """Capitalizable landed cost only.
+
+        Excise duty is a tax paid at import, not part of the cost of the goods
+        on the shelf. Including it here capitalised the levy into MWAC (and
+        inflated every subsequent issue) while the GL posted nothing to
+        EXCISE_DUTY under the default ``ENABLE_LANDED_COST_CAPITALIZATION``.
+        It stays in the payable via :meth:`calculate_totals` but is kept out
+        of inventory valuation; the purchase service must debit EXCISE_DUTY
+        explicitly for ``excise_amount``.
+        """
         return (
             Decimal(str(self.freight or 0))
             + Decimal(str(self.insurance or 0))
             + Decimal(str(self.customs_duty or 0))
-            + Decimal(str(self.excise_amount or 0))
             + Decimal(str(self.other_landed_cost or 0))
         )
+
+    @property
+    def total_import_levies(self):
+        """Non-capitalizable import taxes (excise) owed on this purchase."""
+        return Decimal(str(self.excise_amount or 0))
 
     # Alias for unified currency handling â€” amount_aed stores the tenant's base currency
     @property
@@ -223,7 +237,10 @@ class Purchase(db.Model):
             tenant_id=self.tenant_id,
         )
         self.tax_amount = tax_amount
-        self.total_amount = (total_before_extras + self.total_landed_cost).quantize(
+        # Capitalizable landed cost plus non-capitalizable import levies: the
+        # supplier/customs payable still includes the excise even though it
+        # must never be priced into inventory.
+        self.total_amount = (total_before_extras + self.total_landed_cost + self.total_import_levies).quantize(
             Decimal("0.001"), rounding=ROUND_HALF_UP
         )
 
@@ -337,12 +354,19 @@ class PurchaseLine(db.Model):
 
         purchase = self.purchase
         if purchase and getattr(purchase, "prices_include_vat", False):
-            tax_rate = Decimal(str(purchase.tax_rate)) if purchase.tax_rate else Decimal("0")
-            if tax_rate > 0:
-                line_total_excl = (line_total_with_discount / (Decimal("1") + (tax_rate / Decimal("100")))).quantize(
-                    Decimal("0.001"), rounding=ROUND_HALF_UP
-                )
-                return (line_total_excl / qty).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            # Only a standard-rated line carries VAT in its price. A zero-rated
+            # or exempt line (when the tenant enabled tax categories) has no
+            # VAT to strip — dividing it by (1 + rate) understated inventory
+            # and desynchronised it from the VAT return.
+            from utils.tax_settings import effective_tax_category
+
+            if effective_tax_category(self.tax_category, purchase.tenant_id) == "standard":
+                tax_rate = Decimal(str(purchase.tax_rate)) if purchase.tax_rate else Decimal("0")
+                if tax_rate > 0:
+                    line_total_excl = (
+                        line_total_with_discount / (Decimal("1") + (tax_rate / Decimal("100")))
+                    ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+                    return (line_total_excl / qty).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
         return (line_total_with_discount / qty).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 

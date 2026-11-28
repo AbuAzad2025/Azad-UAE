@@ -3,6 +3,10 @@
 
 {% block extra_css %}
 <link rel="stylesheet" href="{{ dist_url('css/professional-print.css') }}">
+<style nonce="{{ csp_nonce() }}">
+/* Keep account codes and money LTR inside the RTL trial-balance sheet. */
+.ltr-value { direction: ltr; unicode-bidi: embed; }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -58,19 +62,19 @@
     <div class="report-info">
       <div class="info-row">
         <span class="info-label">{{ t('History') }} {{ t('Report') }}:</span>
-        <span class="info-value">{{ date.today().strftime('%Y-%m-%d') if date else '-' }}</span>
+        <span class="info-value ltr-value"><bdi dir="ltr">{{ date.today().strftime('%Y-%m-%d') if date else '-' }}</bdi></span>
       </div>
       <div class="info-row">
         <span class="info-label">{{ t('Period') }} {{ t('Report') }}:</span>
-        <span class="info-value">{{ t('From') }} {{ date_from.strftime('%Y-%m-%d') if date_from else '-' }} {{ t('To') }} {{ date_to.strftime('%Y-%m-%d') if date_to else '-' }}</span>
+        <span class="info-value">{{ t('From') }} <bdi dir="ltr">{{ date_from.strftime('%Y-%m-%d') if date_from else '-' }}</bdi> {{ t('To') }} <bdi dir="ltr">{{ date_to.strftime('%Y-%m-%d') if date_to else '-' }}</bdi></span>
       </div>
       <div class="info-row">
         <span class="info-label">{{ t('Currency') }}:</span>
-        <span class="info-value">{{ print_branding.default_currency if print_branding is defined else (tenant_default_currency or 'AED') }}</span>
+        <span class="info-value ltr-value"><bdi dir="ltr">{{ print_branding.default_currency if print_branding is defined else (tenant_default_currency or 'AED') }}</bdi></span>
       </div>
       <div class="info-row">
         <span class="info-label">{{ t('رقم') }} {{ t('Report') }}:</span>
-        <span class="info-value">TB-{{ date.today().strftime('%Y%m%d') if date else '00000000' }}-001</span>
+        <span class="info-value ltr-value"><bdi dir="ltr">TB-{{ date.today().strftime('%Y%m%d') if date else '00000000' }}-001</bdi></span>
       </div>
     </div>
 
@@ -89,7 +93,7 @@
       <tbody>
         {% for item in trial_balance_data %}
         <tr>
-          <td><strong>{{ item.account.code }}</strong></td>
+          <td class="ltr-value"><strong><bdi dir="ltr">{{ item.account.code }}</bdi></strong></td>
           <td>{{ item.account.full_name }}</td>
           <td>
             {% set badge_type = 'success' if item.account.type == 'asset' else ('danger' if item.account.type == 'liability' else ('info' if item.account.type == 'equity' else ('warning' if item.account.type == 'revenue' else 'secondary'))) %}
@@ -97,16 +101,16 @@
               {{ item.account.type_ar }}
             </span>
           </td>
-          <td class="amount-{{ 'positive' if item.debit > 0 else 'zero' }}">
-            {{ format_currency(item.debit) if item.debit > 0 else '-' }}
+          <td class="amount-{{ 'positive' if item.debit > 0 else 'zero' }} ltr-value">
+            <bdi dir="ltr">{{ format_currency(item.debit) if item.debit > 0 else '-' }}</bdi>
           </td>
-          <td class="amount-{{ 'positive' if item.credit > 0 else 'zero' }}">
-            {{ format_currency(item.credit) if item.credit > 0 else '-' }}
+          <td class="amount-{{ 'positive' if item.credit > 0 else 'zero' }} ltr-value">
+            <bdi dir="ltr">{{ format_currency(item.credit) if item.credit > 0 else '-' }}</bdi>
           </td>
           {% set balance_val = item.account.get_balance() %}
           {% set balance_cls = 'positive' if balance_val > 0 else ('negative' if balance_val < 0 else 'zero') %}
-          <td class="amount-{{ balance_cls }}">
-            {{ format_currency(balance_val) }}
+          <td class="amount-{{ balance_cls }} ltr-value">
+            <bdi dir="ltr">{{ format_currency(balance_val) }}</bdi>
           </td>
         </tr>
         {% endfor %}
@@ -114,14 +118,14 @@
       <tfoot>
         <tr class="ic-1">
           <td colspan="3"><strong>{{ t('Total_3') }}</strong></td>
-          <td>{{ format_currency(total_debit) }}</td>
-          <td>{{ format_currency(total_credit) }}</td>
+          <td class="ltr-value"><bdi dir="ltr">{{ format_currency(total_debit) }}</bdi></td>
+          <td class="ltr-value"><bdi dir="ltr">{{ format_currency(total_credit) }}</bdi></td>
           <td>
             {% set difference = total_debit - total_credit %}
             {% if (difference | abs) < 0.01 %}
               <span class="badge badge-success">{{ t('متوازن') }}</span>
             {% else %}
-              {{ format_currency(difference) }}
+              <bdi dir="ltr">{{ format_currency(difference) }}</bdi>
             {% endif %}
           </td>
         </tr>
@@ -135,7 +139,7 @@
         <li>{{ t('Report_Prepared_According') }}</li>
         <li>{{ t('All_Amounts_In') }} {{ tenant_currency_name_ar or tenant_currency_name or "AED" }}</li>
         <li>{{ t('Certified_Report') }}</li>
-        <li>{{ t('History') }} {{ t('Printing') }}: {{ datetime.now().strftime('%Y-%m-%d %H:%M') if datetime else '-' }}</li>
+        <li>{{ t('History') }} {{ t('Printing') }}: <bdi dir="ltr">{{ datetime.now().strftime('%Y-%m-%d %H:%M') if datetime else '-' }}</bdi></li>
       </ul>
     </div>
 
@@ -206,12 +210,12 @@ function printPDF() {
     
     // {{ t('Add') }} {{ t('النص') }}
     doc.setFontSize(20);
-    doc.text('{{ t('Report_2') }} {{ t('Balance_2') }} {{ t('Review') }}', 105, 20, { align: 'center' });
+    doc.text({{ (t('Report_2') ~ ' ' ~ t('Balance_2') ~ ' ' ~ t('Review')) | tojson }}, 105, 20, { align: 'center' });
     
     // {{ t('Save') }} {{ t('File') }}
     doc.save('trial_balance_' + new Date().toISOString().split('T')[0] + '.pdf');
   } else {
-    notify('{{ t('jsPDF_Not_Available') }}');
+    notify({{ t('jsPDF_Not_Available') | tojson }});
   }
 }
 
@@ -231,12 +235,19 @@ function printExcel() {
   
   // {{ t('Export') }} Excel
   const ws = XLSX.utils.aoa_to_sheet([
-    ['{{ t('Code_2') }} {{ t('Account') }}', '{{ t('Name_2') }} {{ t('Account') }}', '{{ t('نوع') }} {{ t('Account') }}', '{{ t('مدين') }}', '{{ t('دائن') }}', '{{ t('Balance_3') }} {{ t('Net') }}'],
+    {{ [
+      t('Code_2') ~ ' ' ~ t('Account'),
+      t('Name_2') ~ ' ' ~ t('Account'),
+      t('نوع') ~ ' ' ~ t('Account'),
+      t('مدين'),
+      t('دائن'),
+      t('Balance_3') ~ ' ' ~ t('Net'),
+    ] | tojson }},
     ...data
   ]);
   
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, '{{ t('Balance_2') }} {{ t('Review') }}');
+  XLSX.utils.book_append_sheet(wb, ws, {{ (t('Balance_2') ~ ' ' ~ t('Review')) | tojson }});
   
   XLSX.writeFile(wb, 'trial_balance_' + new Date().toISOString().split('T')[0] + '.xlsx');
 }

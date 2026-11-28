@@ -54,21 +54,26 @@
           <div class="bank-name"><i class="fas fa-university mr-2" aria-hidden="true"></i> {{ cheque.bank_name or settings.bank_name or _('Bank_Name') }}</div>
           <div class="company-info-cheque">{{ settings.company_name_ar or tenant_name_ar or company_name_ar }}</div>
         </div>
-        <div class="cheque-number-display">{{ cheque.cheque_number or cheque.number or '—' }}</div>
+        {# The negotiable instrument carries the bank cheque number; the
+           internal system number is shown as a secondary reference. #}
+        <div class="cheque-number-display">{{ cheque.cheque_bank_number or cheque.cheque_number or '—' }}</div>
+        {% if cheque.cheque_number %}
+        <div class="cheque-system-ref">{{ _('Reference') }}: <span class="code">{{ cheque.cheque_number }}</span></div>
+        {% endif %}
       </div>
 
       <div class="cheque-pay-section">
         <span class="cheque-pay-label">{{ _('Payee') }}</span>
-        <span class="cheque-payee">{{ cheque.payee_name or cheque.supplier_name or cheque.customer_name or '—' }}</span>
+        <span class="cheque-payee">{{ cheque.payee_name or (cheque.supplier.name if cheque.supplier else none) or (cheque.customer.name if cheque.customer else none) or '—' }}</span>
       </div>
 
       <div class="cheque-amount-section">
         <span class="cheque-pay-label">{{ _('Amount') }}</span>
-        <span class="cheque-amount-digits">{{ format_currency(cheque.amount) }}</span>
+        <span class="cheque-amount-digits">{{ format_currency(cheque.amount, cheque.currency or tenant_default_currency) }}</span>
       </div>
 
       <div class="cheque-amount-words">
-        <strong>{{ _('Amount_In_Words') }}:</strong> {{ cheque.amount_in_words or number_to_arabic_words(cheque.amount, cheque.currency or tenant_default_currency or 'AED') }}
+        <strong>{{ _('Amount_In_Words') }}:</strong> {{ number_to_arabic_words(cheque.amount, cheque.currency or tenant_default_currency) }}
       </div>
 
       <div class="cheque-footer">

@@ -18,7 +18,16 @@ class TestApprovePendingDonations:
         d.amount_usd = amount
         d.status = "pending"
         d.created_at = datetime.now(UTC) - timedelta(hours=hours_ago)
+        # A pending row is not evidence of payment: a gateway reference and a
+        # settled status are both required now.
+        d.gateway_transaction_id = "gw-donation-1"
+        d.gateway_status = "finished"
         return d
+
+    @staticmethod
+    def _verified(mocker, status="finished"):
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value=status)
+        return mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
 
     def test_approves_donations_past_threshold(self, app, mocker):
         donation = self._donation()
@@ -27,6 +36,7 @@ class TestApprovePendingDonations:
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
         mocker.patch("services.auto_approval_service.db.session")
+        complete = self._verified(mocker)
 
         from services.auto_approval_service import AutoApprovalService
 
@@ -36,8 +46,8 @@ class TestApprovePendingDonations:
         assert result["success"] is True
         assert result["approved_count"] == 1
         assert result["approved_amount"] == 100.0
-        assert donation.status == "completed"
-        assert donation.completed_at is not None
+        assert result["skipped_unverified"] == 0
+        complete.assert_called_once_with(donation, source="auto_approval")
 
     @pytest.mark.parametrize(
         "hours_threshold,hours_ago,expected_count",
@@ -54,6 +64,7 @@ class TestApprovePendingDonations:
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
         mocker.patch("services.auto_approval_service.db.session")
+        self._verified(mocker)
 
         from services.auto_approval_service import AutoApprovalService
 
@@ -62,21 +73,51 @@ class TestApprovePendingDonations:
 
         assert result["approved_count"] == expected_count
 
-    def test_commit_failure_rolls_back(self, app, mocker):
+    def test_completion_failure_is_surfaced(self, app, mocker):
+        """A failed completion must not be reported as an approval."""
         mock_q = MagicMock()
         mock_q.filter.return_value.all.return_value = [self._donation()]
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
-        mock_session = mocker.patch("services.auto_approval_service.db.session")
-        mock_session.commit.side_effect = RuntimeError("db error")
+        mocker.patch("services.auto_approval_service.db.session")
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
+        mocker.patch(
+            "services.donation_gl_service.DonationGLService.complete_donation",
+            side_effect=RuntimeError("db error"),
+        )
 
         from services.auto_approval_service import AutoApprovalService
 
         with app.app_context():
             result = AutoApprovalService.approve_pending_donations()
         assert result["success"] is False
-        assert "db error" in result["error"]
-        mock_session.rollback.assert_called()
+        assert "db error" in str(result.get("error", ""))
+        # The completion owns its own atomic boundary; the service must not
+        # report an approval when that boundary raised.
+        assert result.get("approved_count", 0) == 0
+
+    def test_unverified_donation_not_approved(self, app, mocker):
+        """Elapsed time without a verified gateway payment never completes."""
+        donation = self._donation()
+        donation.gateway_transaction_id = None
+        donation.transaction_hash = None
+        donation.transaction_id = None
+        donation.gateway_status = ""
+        mock_q = MagicMock()
+        mock_q.filter.return_value.all.return_value = [donation]
+        mocker.patch("services.auto_approval_service.Donation.query", mock_q)
+        mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
+        mocker.patch("services.auto_approval_service.db.session")
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="")
+        complete = mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
+
+        from services.auto_approval_service import AutoApprovalService
+
+        with app.app_context():
+            result = AutoApprovalService.approve_pending_donations(hours_threshold=1)
+        assert result["approved_count"] == 0
+        assert result["skipped_unverified"] == 1
+        complete.assert_not_called()
 
     def test_query_failure_returns_rejection_fallback(self, app, mocker):
         mock_q = MagicMock()
@@ -105,9 +146,16 @@ class TestApprovePendingPurchases:
         purchase.package.name_ar = "ذهبي"
         purchase.payment_status = "pending"
         purchase.created_at = datetime.now(UTC) - timedelta(hours=2)
+        purchase.transaction_id = "gw-purchase-10"
+        purchase.activation_date = None
+        purchase.payment_details = {}
+        purchase.tenant_id = 1
+        purchase.package_id = 2
 
         related = MagicMock()
         related.status = "pending"
+        related.gateway_transaction_id = "gw-purchase-10"
+        related.gateway_status = "finished"
 
         pp_q = MagicMock()
         pp_q.filter.return_value.all.return_value = [purchase]
@@ -118,6 +166,9 @@ class TestApprovePendingPurchases:
         mocker.patch("services.auto_approval_service.Donation.query", don_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
         mocker.patch("services.auto_approval_service.db.session")
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
+        complete = mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
+        activate = mocker.patch("services.saas_provisioning_service.SaaSProvisioningService.activate_purchased_package")
 
         from services.auto_approval_service import AutoApprovalService
 
@@ -126,8 +177,10 @@ class TestApprovePendingPurchases:
 
         assert result["success"] is True
         assert result["approved_count"] == 1
+        assert result["skipped_unverified"] == 0
         assert purchase.activation_status == "activated"
-        assert related.status == "completed"
+        complete.assert_called_once_with(related, source="auto_approval_purchase")
+        activate.assert_called_once()
 
     def test_skips_when_no_pending_purchases(self, app, mocker):
         mock_q = MagicMock()

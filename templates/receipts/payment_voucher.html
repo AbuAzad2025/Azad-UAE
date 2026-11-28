@@ -6,8 +6,8 @@
 {% block extra_css %}
 <style>
   :root {
-    --header-color: {{ settings.header_color if settings else '#0f172a' }};
-    --accent-color: {{ settings.accent_color if settings else '#15803d' }};
+    --header-color: {{ (settings.header_color if settings else '#0f172a') | hex_color }};
+    --accent-color: {{ (settings.accent_color if settings else '#15803d') | hex_color }};
   }
   .voucher-header {
     background: linear-gradient(135deg, var(--header-color) 0%, var(--accent-color) 100%);

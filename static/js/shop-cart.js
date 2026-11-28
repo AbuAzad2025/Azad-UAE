@@ -2,6 +2,35 @@
 	let CSRF_TOKEN = "";
 	let SLUG = "";
 
+	// Shop API endpoints return utils.api_response envelopes: the payload lives
+	// under `data`, while messages/success stay at the top level. Older
+	// endpoints returned a flat object. Accept both without changing callers.
+	function payload(response) {
+		let value = response || {};
+		// Some endpoints wrap twice (success_response -> data -> data). Unwrap
+		// both while leaving flat legacy responses untouched.
+		for (let i = 0; i < 2; i += 1) {
+			if (
+				value &&
+				typeof value === "object" &&
+				value.data &&
+				typeof value.data === "object" &&
+				!Array.isArray(value.data)
+			) {
+				value = value.data;
+			} else {
+				break;
+			}
+		}
+		return value;
+	}
+
+	function cartCount(response) {
+		const data = payload(response);
+		const value = data.cart_count ?? data.count ?? 0;
+		return parseInt(value, 10) || 0;
+	}
+
 	function showToast(message, type) {
 		const colors = {
 			success: "#007A3D",
@@ -71,7 +100,7 @@
 			quantity: quantity,
 		}).then((data) => {
 			if (data.success) {
-				updateCartBadge(data.cart_count);
+				updateCartBadge(cartCount(data));
 				showToast(data.message || "Added to cart", "success");
 			} else {
 				showToast(data.message || "Error adding to cart", "danger");
@@ -83,7 +112,7 @@
 	function removeFromCart(productId) {
 		return apiPostForm(`/cart/remove/${productId}`, {}).then((data) => {
 			if (data.success) {
-				updateCartBadge(data.cart_count);
+				updateCartBadge(cartCount(data));
 				showToast("Removed from cart", "success");
 			} else {
 				showToast("Error removing item", "danger");
@@ -95,7 +124,7 @@
 	function updateCart(updates) {
 		return apiPostForm("/cart/update", updates).then((data) => {
 			if (data.success) {
-				updateCartBadge(data.cart_count);
+				updateCartBadge(cartCount(data));
 			}
 			return data;
 		});
@@ -119,7 +148,7 @@
 
 	function refreshCartBadge() {
 		apiGet("/cart/count").then((data) => {
-			updateCartBadge(data.count || 0);
+			updateCartBadge(cartCount(data));
 		});
 	}
 
@@ -183,10 +212,11 @@
 					data[k] = v;
 				});
 				updateCart(data).then((res) => {
-					if (res.success && res.subtotal !== undefined) {
+					const details = payload(res);
+					if (res.success && details.subtotal !== undefined) {
 						const totalEl = document.querySelector(".ps-summary-row.total span:last-child");
 						if (totalEl) {
-							totalEl.textContent = `${parseFloat(res.subtotal).toFixed(2)} ${window._CURRENCY_SYMBOL || "₪"}`;
+							totalEl.textContent = `${parseFloat(details.subtotal).toFixed(2)} ${details.currency || window._CURRENCY_SYMBOL || "₪"}`;
 						}
 					}
 				});
@@ -228,27 +258,56 @@
 	};
 
 	// ── Cart Drawer ──
+	let drawerLastFocused = null;
+
 	function openCartDrawer() {
 		const overlay = document.getElementById("psCartOverlay");
 		const drawer = document.getElementById("psCartDrawer");
 		if (!overlay || !drawer) return;
+		drawerLastFocused = document.activeElement;
 		overlay.classList.add("open");
 		drawer.classList.add("open");
 		overlay.setAttribute("aria-hidden", "false");
 		drawer.setAttribute("aria-hidden", "false");
 		document.body.style.overflow = "hidden";
-		refreshCartDrawer();
+		const close = drawer.querySelector("[data-cart-close]");
+		if (close) close.focus();
+		void refreshCartDrawer();
 	}
 
 	function closeCartDrawer() {
 		const overlay = document.getElementById("psCartOverlay");
 		const drawer = document.getElementById("psCartDrawer");
-		if (!overlay || !drawer) return;
+		if (!overlay || !drawer || drawer.getAttribute("aria-hidden") === "true") return;
 		overlay.classList.remove("open");
 		drawer.classList.remove("open");
 		overlay.setAttribute("aria-hidden", "true");
 		drawer.setAttribute("aria-hidden", "true");
 		document.body.style.overflow = "";
+		if (drawerLastFocused && typeof drawerLastFocused.focus === "function") {
+			drawerLastFocused.focus();
+		}
+		drawerLastFocused = null;
+	}
+
+	function trapDrawerFocus(e) {
+		const drawer = document.getElementById("psCartDrawer");
+		if (!drawer || drawer.getAttribute("aria-hidden") === "true") return;
+		const items = Array.from(
+			drawer.querySelectorAll(
+				'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+			),
+		).filter((el) => el.offsetParent !== null);
+		if (!items.length) return;
+		const first = items[0];
+		const last = items[items.length - 1];
+		if (e.shiftKey && document.activeElement === first) {
+			e.preventDefault();
+			last.focus();
+		} else if (!e.shiftKey && document.activeElement === last) {
+			e.preventDefault();
+			first.focus();
+		}
 	}
 
 	function refreshCartDrawer() {
@@ -261,40 +320,45 @@
 			'<div class="ps-cart-drawer-loading"><i class="fas fa-spinner fa-spin"></i></div>';
 		if (footer) footer.style.display = "none";
 
-		apiGet("/cart").then(() => {
-			// Fallback: fetch cart page HTML and extract items OR use /cart/count + separate fetch
-			// The cart/count endpoint returns count only; we need the cart contents.
-			// Fetch the cart page HTML and parse items from it.
-			return fetch(`/s/${SLUG}/cart`, {
-				headers: { "X-Requested-With": "XMLHttpRequest" },
-			})
-				.then((r) => r.text())
-				.then((html) => {
-					const parser = new DOMParser();
-					const doc = parser.parseFromString(html, "text/html");
-					const rows = doc.querySelectorAll(".ps-cart-item-row, tr[data-product-id]");
-					const items = [];
-					rows.forEach((row) => {
-						const pid = row.getAttribute("data-product-id") || row.getAttribute("data-product-id");
-						const name =
-							row.querySelector(".ps-cart-item-name, td:nth-child(2)") || row.querySelector("a");
-						const price = row.querySelector(".ps-cart-item-price, td:nth-child(4)");
-						const qtyInput = row.querySelector('input[name^="qty_"]');
-						items.push({
-							el: row,
-							pid: pid,
-							name: name ? name.textContent.trim() : "",
-							price: price ? price.textContent.trim() : "",
-							qty: qtyInput ? qtyInput.value : 1,
-						});
+		// The cart page renders one .ps-line-item per line. Fetch it once and
+		// parse that markup — there is no separate cart-contents JSON endpoint.
+		return fetch(`/s/${SLUG}/cart`, {
+			headers: { "X-Requested-With": "XMLHttpRequest" },
+		})
+			.then((r) => r.text())
+			.then((html) => {
+				const parser = new DOMParser();
+				const doc = parser.parseFromString(html, "text/html");
+				// Both the current cart markup (.ps-line-item) and the older
+				// storefront markup (.ps-cart-item-row) are still in the wild.
+				const rows = doc.querySelectorAll(".ps-line-item, .ps-cart-item-row");
+				const items = [];
+				rows.forEach((row) => {
+					const qtyInput = row.querySelector(
+						"input.qty-input, input[name^='qty_'], input[name^='quantity']",
+					);
+					const pid =
+						(qtyInput && qtyInput.getAttribute("data-product-id")) ||
+						row.getAttribute("data-product-id") ||
+						row.querySelector("[data-product-id]")?.getAttribute("data-product-id");
+					const name =
+						row.querySelector(".ps-card-body strong, strong, .ps-cart-item-name");
+					const price = row.querySelector(".ps-price, .ps-cart-item-price");
+					items.push({
+						pid: pid,
+						name: name ? name.textContent.trim() : "",
+						price: price ? price.textContent.trim() : "",
+						qty: qtyInput ? qtyInput.value : 1,
 					});
-					renderCartDrawerItems(items, doc);
-				})
-				.catch(() => {
-					body.innerHTML =
-						'<div class="ps-cart-drawer-empty"><i class="fas fa-shopping-basket"></i><p>Unable to load cart</p></div>';
 				});
-		});
+				renderCartDrawerItems(items, doc);
+			})
+			.catch(() => {
+				body.innerHTML =
+					'<div class="ps-cart-drawer-empty"><i class="fas fa-shopping-basket"></i><p>' +
+					(window._EMPTY_CART_TEXT || "Unable to load cart") +
+					"</p></div>";
+			});
 	}
 
 	function renderCartDrawerItems(items, _doc) {
@@ -419,5 +483,6 @@
 	});
 	document.addEventListener("keydown", (e) => {
 		if (e.key === "Escape") closeCartDrawer();
+		if (e.key === "Tab") trapDrawerFocus(e);
 	});
 })();

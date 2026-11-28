@@ -48,7 +48,7 @@
       <a href="{{ url_for('public.pricing') }}"><i class="fas fa-tags" aria-hidden="true"></i> {{ t('Pricing') }}</a>
       <a href="{{ url_for('public.contact') }}"><i class="fas fa-envelope" aria-hidden="true"></i> {{ t('Contact_Us') }}</a>
       <a href="{{ url_for('auth.login') }}"><i class="fas fa-sign-in-alt" aria-hidden="true"></i> {{ t('Login') }}</a>
-      <a class="lang" href="{{ url_for('language.set_language', lang='en' if current_language == 'ar' else 'ar') }}"><i class="fas fa-globe" aria-hidden="true"></i> {{ 'EN' if current_language == 'ar' else 'AR' }}</a>
+      <a class="lang" href="{{ url_for('language.set_language', lang='en' if current_language == 'ar' else 'ar', next=request.full_path) }}"><i class="fas fa-globe" aria-hidden="true"></i> {{ 'EN' if current_language == 'ar' else 'AR' }}</a>
     </div>
   </nav>
 {% include "partials/store_banners.html" %}

@@ -1,3 +1,4 @@
+import logging
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -9,6 +10,8 @@ from services.gl_posting import post_or_fail
 from services.gl_service import GLService
 from utils.field_validators import normalize_phone_optional
 from utils.gl_reference_types import GLRef
+
+logger = logging.getLogger(__name__)
 
 
 class PayrollService:
@@ -32,13 +35,28 @@ class PayrollService:
         return int(tenant_id or 0)
 
     @staticmethod
-    def create_employee(data):
+    def create_employee(data, actor_user=None):
         branch_id = data.get("branch_id")
 
         if not branch_id:
             raise ValueError(gettext("يجب ربط الموظف بفرع محدد."))
 
         tenant_id = PayrollService._branch_tenant_id(branch_id)
+        # A branch from another company must never become a cross-tenant
+        # employee: derive the tenant from the actor's session, not the form.
+        if actor_user is not None:
+            from utils.auth_helpers import is_global_owner_user
+            from utils.tenanting import get_active_tenant_id
+
+            if not is_global_owner_user(actor_user):
+                actor_tid = get_active_tenant_id(actor_user)
+                if actor_tid is not None and int(tenant_id or 0) != int(actor_tid):
+                    raise ValueError(gettext("الفرع لا ينتمي إلى شركتك النشطة."))
+                from utils.branching import branch_scope_id_for
+
+                scoped = branch_scope_id_for(actor_user)
+                if scoped is not None and int(branch_id) != int(scoped):
+                    raise ValueError(gettext("لا يمكنك ربط الموظف إلا بفرعك الحالي."))
 
         employee = Employee(
             name=data.get("name"),
@@ -156,6 +174,7 @@ class PayrollService:
         deductions,
         user_id,
         actor_user=None,
+        housing_allowance=None,
     ):
         employee = Employee.query.get_or_404(employee_id)
 
@@ -203,59 +222,69 @@ class PayrollService:
                     remaining = Decimal("0")
             advance_deduction_total += remaining
 
-        gross_amount = basic_amount + Decimal(str(allowances or "0"))
-        deductions_amount = Decimal(str(deductions or "0"))
-        annual_taxable = gross_amount * Decimal("12")
-
         from models import Tenant
-        from utils.country_tax import il_pension_amount, payroll_income_tax_amount, social_insurance_amount
+        from utils.country_tax import compute_payroll_amounts, pension_enabled_by_default
         from utils.tax_settings import vat_country
 
         country = vat_country(tenant_id)
         tenant_row = db.session.get(Tenant, int(tenant_id)) if tenant_id is not None else None
-        il_pension_enabled = bool(getattr(tenant_row, "enable_il_pension", False)) if tenant_row else False
-        is_national = bool(getattr(employee, "is_national", False))
+        # ``None`` means the tenant never set the switch: statutory default
+        # applies (IL pension is on unless explicitly opted out).
+        tenant_pension_flag = getattr(tenant_row, "enable_il_pension", None)
+        il_pension_enabled = (
+            pension_enabled_by_default(country) if tenant_pension_flag is None else bool(tenant_pension_flag)
+        )
         joined = getattr(employee, "joined_date", None)
         if isinstance(joined, datetime):
             joined = joined.date()
         # GOSI (KSA) applies different rates for members who joined on/after
-        # 2024-07-03 (new law) vs before; employees without a parseable hire
-        # date default to the current law (the safest reading for a 2026
-        # payroll run).
+        # 2024-07-03 (new law) vs before. Where the HR record carries a
+        # separate GOSI registration date it decides the track; otherwise the
+        # hire date is used. A missing date means the current law.
+        gosi_registered = getattr(employee, "gosi_registration_date", None)
+        if isinstance(gosi_registered, datetime):
+            gosi_registered = gosi_registered.date()
+        joined_for_social = gosi_registered or joined
         joined_after_2024_07_03 = (
-            joined is None or (isinstance(joined, date) and joined >= date(2024, 7, 3)) or not isinstance(joined, date)
+            joined_for_social is None
+            or not isinstance(joined_for_social, date)
+            or joined_for_social >= date(2024, 7, 3)
         )
+        if housing_allowance is None:
+            housing_allowance = getattr(employee, "allowances", Decimal("0")) or Decimal("0")
 
-        social = social_insurance_amount(
-            gross_amount,
+        # YTD cumulation uses the number of payroll periods already in the
+        # year, so the first period is always a plain 1/12 instalment.
+        prior_rows = (
+            PayrollTransaction.query.filter_by(employee_id=employee_id, tenant_id=tenant_id, year=year)
+            .filter(PayrollTransaction.month < int(month))
+            .all()
+        )
+        prior_tax_withheld = sum((Decimal(str(r.income_tax_amount or 0)) for r in prior_rows), Decimal("0"))
+        amounts = compute_payroll_amounts(
+            basic_amount,
+            basic_amount,
             country,
-            is_national=is_national,
-            joined_2024_07_03_or_later=joined_after_2024_07_03,
-            # GOSI new-entrant rates change every 1 July; the band must be
-            # selected by the payroll month being processed.
             payroll_date=date(int(year), int(month), 1),
+            allowances=allowances,
+            deductions=deductions,
+            advance_deduction_total=advance_deduction_total,
+            is_national=bool(getattr(employee, "is_national", False)),
+            joined_date=joined_for_social,
+            joined_2024_07_03_or_later=joined_after_2024_07_03,
+            pension_enabled=il_pension_enabled,
+            housing_allowance=housing_allowance,
+            prior_tax_withheld=prior_tax_withheld,
+            tax_period_index=len(prior_rows) + 1,
         )
-        # Israel mandatory pension — benefits components only (employee 6% /
-        # employer 6.5%), computed on the pensionable (basic) salary. The
-        # employer severance component is covered by the end-of-service
-        # provision, not here. Both legs honour the tenant's IL pension switch.
-        pension = (
-            il_pension_amount(basic_amount)
-            if (country == "IL" and il_pension_enabled)
-            else {"employee": Decimal("0"), "employer": Decimal("0")}
-        )
-        pension_employee_amount = pension["employee"]
-        pension_employer_amount = pension["employer"]
-        # Progressive annual tax, withheld as 1/12 each month. The withholding
-        # is an estimate of the employee's annual liability; the final true-up is
-        # settled in the year-end return — same convention as withholding in IL.
-        income_tax_dict = payroll_income_tax_amount(annual_taxable, country)
-        income_tax_monthly = (income_tax_dict["tax"] / Decimal("12")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-        social_employee_amount = social["employee"]
-        social_employer_amount = social["employer"]
-
-        withholding_total = social_employee_amount + pension_employee_amount + income_tax_monthly
-        net_salary = gross_amount - deductions_amount - advance_deduction_total - withholding_total
+        gross_amount = amounts["gross"]
+        actual_deduction = amounts["advances_deducted"]
+        social_employee_amount = amounts["social_employee"]
+        social_employer_amount = amounts["social_employer"]
+        pension_employee_amount = amounts["pension_employee"]
+        pension_employer_amount = amounts["pension_employer"]
+        income_tax_monthly = amounts["income_tax_monthly"]
+        net_salary = amounts["net_salary"]
 
         # التحقق من عدم وجود راتب مكرر لنفس الموظف/الشهر/السنة
         existing = PayrollTransaction.query.filter_by(
@@ -267,18 +296,15 @@ class PayrollService:
         if existing:
             raise ValueError(gettext(f'تمت معالجة راتب الموظف "{employee.name}" لشهر {month}/{year} مسبقاً.'))
 
-        # التحقق من أن صافي الراتب غير سالب — خصم جزئي للسلفة
-        actual_deduction = advance_deduction_total  # المبلغ الذي سيتم خصمه فعلياً من السلف
-        if net_salary < Decimal("0"):
-            # الاستقطاعات القانونية لا تُقتطع من الراتب المستحق نزولاً عن الصفر؛
-            # ما يقتطع جزئياً هو السلفة في حدود ما يسمح به الراتب بعد الضريبة والاشتراك.
-            max_deductible = gross_amount - deductions_amount - withholding_total
-            if max_deductible <= Decimal("0"):
-                raise ValueError(
-                    gettext(f'صافي راتب الموظف "{employee.name}" سالب ({net_salary}). لا يمكن صرف الراتب.')
-                )
-            actual_deduction = max_deductible
-            net_salary = Decimal("0")
+        # Statutory withholding is never taken below zero pay. Advances are
+        # recovered only to the extent pay remains after those withholdings;
+        # if even the withholdings exceed pay, refuse the run instead of
+        # posting a negative salary. compute_payroll_amounts() applied the
+        # same cap to the preview, so what the operator saw is what posts.
+        if amounts["unpayable"]:
+            raise ValueError(
+                gettext(f'صافي راتب الموظف "{employee.name}" سالب ({amounts["max_deductible"]}). لا يمكن صرف الراتب.')
+            )
 
         transaction = PayrollTransaction(
             employee_id=employee_id,
@@ -640,6 +666,123 @@ class PayrollService:
         return gl_entry
 
     @staticmethod
+    def remit_payroll_liabilities(tenant_id, month, year, user_id, branch_id=None):
+        """Pay a period's withheld statutory liabilities in one balanced entry.
+
+        Dr 2143 employee social / 2144 employer social / 2145 employee pension
+        / 2146 employer pension / 2147 income tax, Cr bank. Each amount is a
+        liability already credited by ``process_payroll``; this clears it.
+        Idempotent per tenant and YYYY-MM, so retrying the HTTP route cannot
+        pay the same remittance twice.
+        """
+        from models import GLJournalEntry, PayrollTransaction
+
+        tid = int(tenant_id)
+        month = int(month)
+        year = int(year)
+        key = f"payroll-remit-{tid}-{year}-{month:02d}"
+        reference_id = int(f"{year}{month:02d}")
+        period = f"{year}-{month:02d}"
+
+        existing = GLJournalEntry.query.filter(
+            GLJournalEntry.tenant_id == tid,
+            GLJournalEntry.reference_type == GLRef.PAYROLL,
+            GLJournalEntry.reference_id == reference_id,
+            GLJournalEntry.status == "posted",
+            GLJournalEntry.notes.like(f"IDEMPOTENT|{key}|%"),
+        ).first()
+        if existing is not None:
+            return {
+                "tenant_id": tid,
+                "period": period,
+                "totals": {},
+                "total": Decimal("0"),
+                "gl_entry_id": existing.id,
+                "skipped": True,
+                "skipped_existing_period": True,
+            }
+
+        rows = PayrollTransaction.query.filter_by(tenant_id=tid, month=month, year=year).all()
+        totals = {
+            "EMPLOYEE_SOCIAL_INSURANCE_PAYABLE": Decimal("0"),
+            "EMPLOYER_SOCIAL_INSURANCE_PAYABLE": Decimal("0"),
+            "EMPLOYEE_PENSION_PAYABLE": Decimal("0"),
+            "EMPLOYER_PENSION_PAYABLE": Decimal("0"),
+            "EMPLOYEE_INCOME_TAX_PAYABLE": Decimal("0"),
+        }
+        source_fields = {
+            "EMPLOYEE_SOCIAL_INSURANCE_PAYABLE": "social_insurance_amount",
+            "EMPLOYER_SOCIAL_INSURANCE_PAYABLE": "social_insurance_employer_amount",
+            "EMPLOYEE_PENSION_PAYABLE": "pension_amount",
+            "EMPLOYER_PENSION_PAYABLE": "pension_employer_amount",
+            "EMPLOYEE_INCOME_TAX_PAYABLE": "income_tax_amount",
+        }
+        for row in rows:
+            for concept, field in source_fields.items():
+                totals[concept] += Decimal(str(getattr(row, field, 0) or 0))
+        total = sum(totals.values(), Decimal("0"))
+        if total <= Decimal("0"):
+            return {
+                "tenant_id": tid,
+                "period": period,
+                "totals": totals,
+                "total": Decimal("0"),
+                "gl_entry_id": None,
+                "skipped": True,
+                "skipped_existing_period": False,
+            }
+
+        GLService.ensure_core_accounts(tenant_id=tid)
+        # A tenant-wide poster must still stamp the branch of the sole bank
+        # account when every bank account is branch-scoped.
+        bank_branch = GLService.resolve_liquidity_branch("bank", branch_id=branch_id, tenant_id=tid)
+        bank_account = GLService.get_default_liquidity_account("bank", branch_id=bank_branch, tenant_id=tid)
+        lines = []
+        for concept, amount in totals.items():
+            if amount > Decimal("0"):
+                lines.append(
+                    {
+                        "account": GLService.get_account_code_for_concept(
+                            concept, branch_id=bank_branch, tenant_id=tid
+                        ),
+                        "concept_code": concept,
+                        "debit": amount,
+                        "credit": Decimal("0"),
+                        "description": f"Payroll remittance {period} - {concept}",
+                    }
+                )
+        lines.append(
+            {
+                "account": bank_account,
+                "concept_code": "BANK",
+                "debit": Decimal("0"),
+                "credit": total,
+                "description": f"Payroll remittance {period}",
+            }
+        )
+        gl_entry = post_or_fail(
+            lines,
+            description=f"Payroll liabilities remittance {period}",
+            reference_type=GLRef.PAYROLL,
+            reference_id=reference_id,
+            date=date(year, month, 1),
+            branch_id=bank_branch,
+            tenant_id=tid,
+            user_id=user_id,
+            allow_closed_period=True,
+            idempotency_key=key,
+        )
+        return {
+            "tenant_id": tid,
+            "period": period,
+            "totals": totals,
+            "total": total,
+            "gl_entry_id": gl_entry.id,
+            "skipped": False,
+            "skipped_existing_period": False,
+        }
+
+    @staticmethod
     def calculate_eosb(employee):
         """
         Calculate End-of-Service Benefits settlement amount (UAE labor law).
@@ -791,11 +934,59 @@ class PayrollService:
             adv.fully_deducted_at = datetime.now()
             advances_cleared += remaining
 
+        # Clearing an advance is an asset reduction, not a gift: the recovery
+        # belongs to the employee's final pay, so debit the payroll payable
+        # and credit EMPLOYEE_ADVANCES (1170) in the same transaction as the
+        # advance rows above. The caller wraps the whole offboarding in
+        # atomic_transaction(); post_or_fail refuses an unbalanced or closed
+        # period, which rolls the termination back instead of leaving an
+        # employee inactive with an unrecovered receivable.
+        advance_recovery_entry_id = None
+        if advances_cleared > Decimal("0"):
+            GLService.ensure_core_accounts(tenant_id=tenant_id)
+            advance_recovery_entry = post_or_fail(
+                [
+                    {
+                        "account": GLService.get_account_code_for_concept(
+                            "PAYROLL_PAYABLE", tenant_id=tenant_id, branch_id=employee.branch_id
+                        ),
+                        "concept_code": "PAYROLL_PAYABLE",
+                        "debit": advances_cleared,
+                        "credit": 0,
+                        "description": f"Advance recovery on termination - {employee.name}",
+                    },
+                    {
+                        "account": GLService.get_account_code_for_concept(
+                            "EMPLOYEE_ADVANCES", tenant_id=tenant_id, branch_id=employee.branch_id
+                        ),
+                        "concept_code": "EMPLOYEE_ADVANCES",
+                        "debit": 0,
+                        "credit": advances_cleared,
+                        "description": f"Advance recovery on termination - {employee.name}",
+                    },
+                ],
+                description=f"Advance recovery on termination - {employee.name}",
+                reference_type=GLRef.SALARY_ADVANCE,
+                reference_id=employee.id,
+                branch_id=employee.branch_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                idempotency_key=f"payroll-termination-advances-{employee.id}",
+            )
+            advance_recovery_entry_id = advance_recovery_entry.id
+
         eosb_result = None
+        eosb_status = "settled"
+        eosb_reason = None
         try:
             eosb_result = PayrollService.settle_eosb(employee_id, user_id)
-        except ValueError:
-            eosb_result = None
+        except ValueError as exc:
+            # Never silently swallow a failed settlement. The termination is
+            # still valid, but the outstanding benefit is recorded as pending
+            # (and the route writes the same state into the audit log).
+            eosb_status = "pending"
+            eosb_reason = str(exc)
+            logger.warning("EOSB settlement pending for employee %s: %s", employee_id, eosb_reason)
 
         db.session.flush()
 
@@ -805,7 +996,28 @@ class PayrollService:
             "termination_date": str(termination_date),
             "termination_reason": termination_reason,
             "advances_cleared": advances_cleared,
+            "advance_recovery_gl_entry_id": advance_recovery_entry_id,
             "eosb": eosb_result,
+            "eosb_status": eosb_status,
+            "eosb_reason": eosb_reason,
+        }
+
+    @staticmethod
+    def reactivate_employee(employee_id, user_id=None):
+        """Undo an offboarding without touching the settlement already posted."""
+        employee = Employee.query.get_or_404(employee_id)
+        tenant_id = PayrollService._require_employee_tenant_id(employee)
+        if employee.is_active:
+            raise ValueError(gettext("الموظف نشط بالفعل."))
+        employee.is_active = True
+        employee.termination_date = None
+        employee.termination_reason = None
+        db.session.flush()
+        return {
+            "employee_id": employee.id,
+            "employee_name": employee.name,
+            "tenant_id": tenant_id,
+            "reactivated_by": user_id,
         }
 
     @staticmethod

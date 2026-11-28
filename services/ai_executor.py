@@ -14,6 +14,7 @@ from flask_login import current_user as flask_user
 
 from ai_knowledge.cognitive.read_cache import ai_write_transaction
 from extensions import db
+from utils.auth_helpers import is_platform_authority
 from utils.tenanting import get_active_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,20 @@ class AIExecutor:
 
     def _current_branch_id(self):
         return getattr(self.user, "branch_id", None)
+
+    def _can_see_costs(self) -> bool:
+        try:
+            if is_platform_authority(self.user):
+                return True
+        except Exception:
+            logger.debug("Platform-authority check failed in AI executor", exc_info=True)
+        check = getattr(self.user, "has_permission", None)
+        if callable(check):
+            try:
+                return bool(check("view_costs"))
+            except Exception:
+                logger.debug("view_costs check failed in AI executor", exc_info=True)
+        return False
 
     # ── CUSTOMER ───────────────────────────────────────────────
 
@@ -608,6 +623,11 @@ class AIExecutor:
 
     def profit_summary(self) -> dict:
         self._require_tenant()
+        # P2: cost prices and margins are privileged. The dispatcher and the
+        # tool registry gate this too, but the executor is the last line of
+        # defence for direct/native tool calls.
+        if not self._can_see_costs():
+            raise AIExecutorError(gettext("ليس لديك صلاحية الاطلاع على التكاليف وهامش الربح"))
         from sqlalchemy import func
 
         from models import Product, Sale, SaleLine
@@ -668,17 +688,25 @@ class AIExecutor:
 
 
 # Convenience singleton-pattern factory
-_executor_cache: dict[int, AIExecutor] = {}
+_executor_cache: dict[tuple[int, int | None], AIExecutor] = {}
 
 
 def get_ai_executor(user=None) -> AIExecutor:
+    """Cache per (user, active tenant).
+
+    P2: keying on user id alone let a platform user who switched companies
+    keep an executor bound to the previous tenant — every later write then
+    carried the stale ``tenant_id``.
+    """
     uid = getattr(user or flask_user, "id", None)
     if uid:
         uid_int = int(uid)
-        if uid_int in _executor_cache:
-            return _executor_cache[uid_int]
+        tenant_id = get_active_tenant_id(user)
+        cache_key = (uid_int, int(tenant_id) if tenant_id is not None else None)
+        if cache_key in _executor_cache:
+            return _executor_cache[cache_key]
         ex = AIExecutor(user=user)
-        _executor_cache[uid_int] = ex
+        _executor_cache[cache_key] = ex
         return ex
     ex = AIExecutor(user=user)
     return ex

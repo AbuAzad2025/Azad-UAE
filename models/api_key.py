@@ -27,5 +27,23 @@ class APIKey(db.Model):
     def generate_key():
         return secrets.token_urlsafe(32)
 
+    @property
+    def is_payment_vault_key(self) -> bool:
+        """True only for an active, tenant-bound payment-vault credential.
+
+        The public vault APIs must never accept a platform key (NULL
+        tenant_id), a credential issued for another service, or an unknown
+        scope — those are the three ways a key intended for one surface can be
+        replayed against another.
+        """
+        service = str(getattr(self, "service", "") or "").strip().lower()
+        scope = str(getattr(self, "scope", "") or "").strip().lower()
+        return (
+            service == "payment_vault"
+            and scope in ("read", "write")
+            and bool(self.is_active)
+            and self.tenant_id is not None
+        )
+
     def __repr__(self):
         return f"<APIKey {self.service} - {self.name}>"

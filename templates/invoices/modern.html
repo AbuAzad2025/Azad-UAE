@@ -8,8 +8,8 @@
 {% block document_css_vars %}
 <style nonce="{{ csp_nonce() }}">
   :root {
-    --header-color: {{ settings.header_color or '#667eea' }};
-    --accent-color: {{ settings.accent_color or '#764ba2' }};
+    --header-color: {{ (settings.header_color or '#667eea') | hex_color }};
+    --accent-color: {{ (settings.accent_color or '#764ba2') | hex_color }};
     --accent-gradient: linear-gradient(135deg, var(--header-color) 0%, var(--accent-color) 100%);
     --font-family: 'Tajawal', 'Arial', sans-serif;
     --font-size-base: 9px;

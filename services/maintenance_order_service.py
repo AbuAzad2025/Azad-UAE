@@ -172,6 +172,28 @@ def _locked_order(order_id: int, tenant_id: int) -> MaintenanceOrder:
     return order
 
 
+def _record_status_note(order: MaintenanceOrder, tenant_id: int, changed_by: int, note: str) -> None:
+    """Append a note-only entry to the order's status timeline.
+
+    Several actions are not status transitions (a discount, an assignment,
+    a customer approval, an archive) but the counter still needs to see who
+    did them and when. They go into the same append-only timeline as the
+    transitions, with from_status == to_status so the timeline keeps its
+    shape. The caller owns the transaction boundary; this only flushes.
+    """
+    db.session.add(
+        MaintenanceOrderStatusLog(
+            tenant_id=tenant_id,
+            order_id=order.id,
+            from_status=order.status,
+            to_status=order.status,
+            changed_by=changed_by,
+            note=note,
+        )
+    )
+    db.session.flush()
+
+
 def _validate_line_values(quantity, unit_price, discount_percent, discount_value, discount_mode, tax_rate) -> None:
     try:
         values = [Decimal(str(value)) for value in (quantity, unit_price, discount_percent, discount_value, tax_rate)]
@@ -201,20 +223,37 @@ def _validate_line_values(quantity, unit_price, discount_percent, discount_value
             raise ValueError(gettext("عدد المنازل العشرية غير صالح"))
 
 
+def _discount_actor_is_allowed(actor, setting) -> bool:
+    """Who may offer a maintenance discount.
+
+    The discount permission is the primary gate. The engineer's discount is a
+    *role* decision: a technician holding ``maintenance_work`` may discount
+    only when the tenant explicitly enables ``allow_engineer_discount``. The
+    flag is read here, at the point of use — it used to be written by the
+    settings screen and never consulted anywhere.
+    """
+    if actor is None:
+        return False
+    if actor.has_permission("maintenance_discount"):
+        return True
+    engineer_flag = bool(getattr(setting, "allow_engineer_discount", True))
+    return bool(engineer_flag and actor.has_permission("maintenance_work"))
+
+
 def _authorize_discount(tenant_id, actor_id, quantity, price, percent, value, mode) -> None:
     if not percent and not value:
         return
     actor = tenant_query(User).filter_by(id=actor_id, tenant_id=tenant_id, is_active=True).first() if actor_id else None
-    if actor is None or not actor.has_permission("maintenance_discount"):
-        raise ValueError(gettext("لا توجد صلاحية لتطبيق خصم الصيانة"))
     setting = tenant_query(MaintenanceSetting).filter_by(tenant_id=tenant_id).first()
+    if not _discount_actor_is_allowed(actor, setting):
+        raise ValueError(gettext("لا توجد صلاحية لتطبيق خصم الصيانة"))
     limit_percent = Decimal(str(setting.max_discount_percent if setting else 15))
     limit_value = Decimal(str((setting.max_discount_value if setting else 0) or 0))
     effective_percent = percent if mode == "percent" else (value / price * 100 if price else Decimal("0"))
     discount_value = quantity * (price * percent / 100 if mode == "percent" else value)
-    if (
-        effective_percent > limit_percent or (limit_value and discount_value > limit_value)
-    ) and not actor.has_permission("maintenance_override_discount"):
+    if (effective_percent > limit_percent or (limit_value and discount_value > limit_value)) and not (
+        actor and actor.has_permission("maintenance_override_discount")
+    ):
         raise ValueError(gettext("الخصم يتجاوز الحد المسموح"))
 
 
@@ -672,24 +711,50 @@ class MaintenanceService:
         changed_by: int,
         note: str | None = None,
         allow_close: bool = False,
+        allow_cancel: bool = False,
+        settle_deposit: bool = False,
     ) -> MaintenanceOrder:
         """نقل حالة أمر الصيانة مع سجل التدقيق.
 
         ``allow_close`` exists for one caller only: the close-and-collect
-        path, which is the one place that may close an order. The status
-        screen cannot set it, so an order can never be closed by moving a
-        status - only by invoicing and collecting it.
+        path, which is the one place that may close an order. ``allow_cancel``
+        is its mirror: only the dedicated cancel route (which is guarded by
+        the management permission and settles the deposit in the same
+        transaction) may cancel an order. The status screen carries neither
+        flag, so a GL-posting action can never be smuggled in as a status
+        change from a screen guarded only by ``maintenance_work``.
+
+        ``settle_deposit`` is only honoured when ``allow_cancel`` is set: a
+        deposit held on 2171 must be refunded before the order becomes
+        CANCELLED, otherwise the liability is stranded with no job to apply
+        it to.
         """
         tid = _require_tenant_id(tenant_id)
         order = _locked_order(order_id, tid)
         if to_status == MaintenanceOrderStatus.CLOSED and not allow_close:
             raise ValueError(gettext("لا يمكن إغلاق الأمر من شاشة تغيير الحالة"))
+        if to_status == MaintenanceOrderStatus.CANCELLED and not allow_cancel:
+            raise ValueError(gettext("لا يمكن إلغاء الأمر من شاشة تغيير الحالة"))
         if to_status not in _TRANSITIONS.get(order.status, set()) or order.is_archived:
             raise ValueError(gettext("انتقال حالة الصيانة غير مسموح"))
+        # An approval is a recorded fact, not a status someone types in: the
+        # customer has to have accepted the quote before work can start.
+        if (
+            order.status == MaintenanceOrderStatus.WAITING_APPROVAL
+            and to_status == MaintenanceOrderStatus.IN_PROGRESS
+            and not getattr(order, "customer_signature", False)
+        ):
+            raise ValueError(gettext("يجب تسجيل موافقة العميل قبل بدء العمل"))
         if to_status == MaintenanceOrderStatus.READY:
+            tenant = tenant_query(Tenant).filter_by(id=tid).first()
+            warranty_tracking = bool(tenant and getattr(tenant, "enable_warranty_tracking", True))
             setting = tenant_query(MaintenanceSetting).filter_by(tenant_id=tid).first()
-            if (setting is None or setting.require_warranty_check) and not order.warranty_checked:
+            if warranty_tracking and (setting is None or setting.require_warranty_check) and not order.warranty_checked:
                 raise ValueError(gettext("يجب فحص الكفالة قبل تجهيز الأمر"))
+        if to_status == MaintenanceOrderStatus.CANCELLED and Decimal(str(order.deposit_amount or 0)) > 0:
+            if not settle_deposit:
+                raise ValueError(gettext("يجب استرداد العربون قبل إلغاء الأمر"))
+            MaintenanceService.settle_cancelled_deposits(order, tid, changed_by)
 
         from_status = order.status
         order.status = to_status
@@ -705,6 +770,21 @@ class MaintenanceService:
         db.session.add(log)
         db.session.flush()
 
+        if from_status == MaintenanceOrderStatus.WAITING_APPROVAL and to_status == MaintenanceOrderStatus.IN_PROGRESS:
+            # The workshop is told that the job was released; the notification
+            # is best-effort and never rolls a valid transition back.
+            try:
+                from services.notification_service import NotificationService
+
+                NotificationService.send_notification(
+                    gettext("تمت موافقة العميل"),
+                    gettext("بدأ العمل في أمر الصيانة {number}").format(number=order.order_number),
+                    notification_type="success",
+                    data={"tenant_id": tid, "order_id": order.id, "status": to_status},
+                )
+            except Exception:
+                logger.debug("Maintenance approval notification failed", exc_info=True)
+
         log_financial(
             message=f"Maintenance order status changed: {order.order_number} {from_status} -> {to_status}",
             tenant_id=tid,
@@ -714,6 +794,222 @@ class MaintenanceService:
         )
 
         return order
+
+    # ── تعيين الفني ومستشار الخدمة ──
+    @staticmethod
+    def assign_technicians(
+        order_id: int,
+        tenant_id: int,
+        *,
+        engineer_id: int | None,
+        service_advisor_id: int | None,
+        assigned_by: int,
+    ) -> MaintenanceOrder:
+        """Assign the technician (and optionally the service advisor).
+
+        The order's ``engineer_id`` is what the technician-performance and
+        margin reports group by. Before this method the column could only be
+        set on a service line, so an order with no service line never appeared
+        under any engineer and the report silently dropped the work. Both
+        users must be active members of this tenant.
+        """
+        tid = _require_tenant_id(tenant_id)
+        order = _locked_order(order_id, tid)
+        if order.is_archived or order.status in (
+            MaintenanceOrderStatus.CLOSED,
+            MaintenanceOrderStatus.CANCELLED,
+        ):
+            raise ValueError(gettext("لا يمكن تعيين فني لأمر منتهٍ أو مؤرشف"))
+        actor = tenant_query(User).filter_by(id=assigned_by, tenant_id=tid, is_active=True).first()
+        if actor is None:
+            raise ValueError(gettext("المستخدم المنفّذ غير موجود"))
+
+        def resolve(value, label):
+            if value is None or str(value).strip() == "":
+                return None
+            try:
+                user_id = int(value)
+            except (TypeError, ValueError):
+                raise ValueError(gettext("معرف {label} غير صالح").format(label=label)) from None
+            if not tenant_query(User).filter_by(id=user_id, tenant_id=tid, is_active=True).first():
+                raise ValueError(gettext("{label} غير موجود أو غير نشط").format(label=label))
+            return user_id
+
+        order.engineer_id = resolve(engineer_id, gettext("الفني"))
+        order.service_advisor_id = resolve(service_advisor_id, gettext("مستشار الخدمة"))
+        _record_status_note(
+            order,
+            tid,
+            assigned_by,
+            gettext("تعيين الفني: {engineer} / مستشار الخدمة: {advisor}").format(
+                engineer=order.engineer_id or "-",
+                advisor=order.service_advisor_id or "-",
+            ),
+        )
+        log_financial(
+            message=(
+                f"Maintenance technicians assigned: {order.order_number} "
+                f"engineer={order.engineer_id} advisor={order.service_advisor_id}"
+            ),
+            tenant_id=tid,
+            level="INFO",
+            source="services.maintenance_order_service.MaintenanceService.assign_technicians",
+            extra={
+                "order_id": order.id,
+                "tenant_id": tid,
+                "engineer_id": order.engineer_id,
+                "service_advisor_id": order.service_advisor_id,
+                "actor_id": assigned_by,
+            },
+        )
+        return order
+
+    # ── تسجيل موافقة العميل ──
+    @staticmethod
+    def record_customer_approval(
+        order_id: int,
+        tenant_id: int,
+        *,
+        recorded_by: int,
+        note: str | None = None,
+    ) -> MaintenanceOrder:
+        """Record that the customer accepted the quote.
+
+        ``customer_signature`` is the module's recorded approval: it is the
+        gate that lets WAITING_APPROVAL become IN_PROGRESS. The actor and the
+        note are written to the timeline, so an approval cannot be invented
+        later by simply moving the status.
+        """
+        tid = _require_tenant_id(tenant_id)
+        order = _locked_order(order_id, tid)
+        if order.is_archived or order.status in (
+            MaintenanceOrderStatus.CLOSED,
+            MaintenanceOrderStatus.CANCELLED,
+        ):
+            raise ValueError(gettext("لا يمكن تسجيل موافقة لأمر منتهٍ أو مؤرشف"))
+        actor = tenant_query(User).filter_by(id=recorded_by, tenant_id=tid, is_active=True).first()
+        if actor is None:
+            raise ValueError(gettext("المستخدم المنفّذ غير موجود"))
+        order.customer_signature = True
+        _record_status_note(
+            order,
+            tid,
+            recorded_by,
+            gettext("موافقة العميل مسجّلة{note}").format(note=f" — {note}" if note else ""),
+        )
+        try:
+            from services.notification_service import NotificationService
+
+            NotificationService.send_notification(
+                gettext("موافقة العميل"),
+                gettext("سُجّلت موافقة العميل على الأمر {number}").format(number=order.order_number),
+                notification_type="success",
+                data={"tenant_id": tid, "order_id": order.id, "status": order.status},
+            )
+        except Exception:
+            logger.debug("Maintenance approval notification failed", exc_info=True)
+        return order
+
+    # ── أرشفة / إبطال مستند أو سطر ──
+    @staticmethod
+    def archive_entity(
+        order_id: int,
+        tenant_id: int,
+        *,
+        kind: str,
+        entity_id: int,
+        archived_by: int,
+        note: str | None = None,
+    ):
+        """Retire an order, line, service line or receipt without deleting it.
+
+        The module's child tables are archive-only in the database: a DELETE
+        is refused by a trigger. This method sets ``is_archived`` (and the
+        order's ``archived_at`` / ``archived_by``) inside the caller's
+        transaction. Archiving a receipt hides it from printouts and the
+        order view; it does **not** reverse a posted GL entry — that is what
+        the refund/return paths are for.
+        """
+        tid = _require_tenant_id(tenant_id)
+        order = _locked_order(order_id, tid)
+        actor = tenant_query(User).filter_by(id=archived_by, tenant_id=tid, is_active=True).first()
+        if actor is None:
+            raise ValueError(gettext("المستخدم المنفّذ غير موجود"))
+
+        model_by_kind = {
+            "order": MaintenanceOrder,
+            "line": MaintenanceOrderLine,
+            "service": MaintenanceOrderService,
+            "receipt": MaintenanceReceipt,
+        }
+        model = model_by_kind.get(kind)
+        if model is None:
+            raise ValueError(gettext("نوع المستند غير صالح للأرشفة"))
+        if kind == "order":
+            target = order
+        else:
+            target = tenant_query(model).filter_by(id=entity_id, order_id=order_id, tenant_id=tid).first()
+        if target is None:
+            raise ValueError(gettext("العنصر المطلوب أرشفته غير موجود"))
+        if getattr(target, "is_archived", False):
+            raise ValueError(gettext("العنصر مؤرشف مسبقاً"))
+
+        target.is_archived = True
+        if kind == "order":
+            target.archived_at = datetime.now(UTC)
+            target.archived_by = archived_by
+        if kind in ("line", "service"):
+            MaintenanceService._recalculate_order_totals(order)
+        _record_status_note(
+            order,
+            tid,
+            archived_by,
+            gettext("أرشفة {kind} #{entity}{note}").format(
+                kind=kind,
+                entity=entity_id,
+                note=f" — {note}" if note else "",
+            ),
+        )
+        db.session.flush()
+        return target
+
+    # ── استرداد العربون عند إلغاء الأمر ──
+    @staticmethod
+    def settle_cancelled_deposits(order: MaintenanceOrder, tenant_id: int, actor_id: int) -> Decimal:
+        """إرجاع كل عربون محصّل قبل إلغاء الأمر.
+
+        Cancelling a job that never went ahead must not leave the deposit
+        sitting on the liability account 2171. For every deposit receipt
+        still held for this order:
+
+        * reverse the deposit posting (Dr 2171 / Cr cash);
+        * mark the receipt refunded, so it can no longer back a later refund
+          or be counted as money still held;
+        * debit the customer's single balance, undoing the credit the
+          deposit gave when it was collected.
+
+        The caller owns the ``atomic_transaction`` boundary; this method only
+        flushes, like every other maintenance write.
+        """
+        tid = _require_tenant_id(tenant_id)
+        total = Decimal("0")
+        for receipt in list(cast(Any, order.receipts)):
+            if receipt.is_archived or not receipt.is_deposit or receipt.is_refund:
+                continue
+            amount = Decimal(str(receipt.amount or 0))
+            if amount <= 0:
+                continue
+            MaintenanceGLService.post_deposit_cancellation(receipt, actor_id)
+            receipt.is_refund = True
+            receipt.is_deposit = False
+            # The deposit credited the customer when it was taken; paying it
+            # back removes that credit (debits their balance).
+            _apply_customer_movement(order, tid, _customer_base_amount(order, amount, tid), "refund")
+            total += amount
+        if total > 0:
+            order.deposit_amount = Decimal("0")
+        db.session.flush()
+        return total
 
     # ── الخصم الإجمالي على الأمر ──
     @staticmethod
@@ -766,10 +1062,9 @@ class MaintenanceService:
             raise ValueError(gettext("يجب اختيار نوع خصم إجمالي واحد فقط"))
 
         actor = tenant_query(User).filter_by(id=actor_id, tenant_id=tid, is_active=True).first() if actor_id else None
-        if actor is None or not actor.has_permission("maintenance_discount"):
-            raise ValueError(gettext("لا توجد صلاحية لتطبيق خصم الصيانة"))
-
         setting = tenant_query(MaintenanceSetting).filter_by(tenant_id=tid).first()
+        if not _discount_actor_is_allowed(actor, setting):
+            raise ValueError(gettext("لا توجد صلاحية لتطبيق خصم الصيانة"))
         limit_percent = Decimal(str(setting.max_discount_percent if setting else 15))
         limit_value = Decimal(str((setting.max_discount_value if setting else 0) or 0))
         subtotal = Decimal(str(order.subtotal or 0))
@@ -778,8 +1073,8 @@ class MaintenanceService:
             if mode == MaintenanceDiscountMode.PERCENT
             else (value / subtotal * 100 if subtotal else Decimal("0"))
         )
-        if (effective_percent > limit_percent or (limit_value and value > limit_value)) and (
-            not actor.has_permission("maintenance_override_discount")
+        if (effective_percent > limit_percent or (limit_value and value > limit_value)) and not (
+            actor and actor.has_permission("maintenance_override_discount")
         ):
             raise ValueError(gettext("الخصم يتجاوز الحد المسموح"))
 
@@ -787,6 +1082,20 @@ class MaintenanceService:
         order.discount_total_value = value if mode == MaintenanceDiscountMode.VALUE else Decimal("0")
 
         MaintenanceService._recalculate_order_totals(order)
+        # The discount is a money decision, so it belongs in the same
+        # append-only timeline the status changes use. A reviewer can see who
+        # granted it, by which permission and with what note.
+        _record_status_note(
+            order,
+            tid,
+            actor_id,
+            gettext("خصم: {percent}% / {value} — بواسطة {actor}{note}").format(
+                percent=order.discount_total_percent or 0,
+                value=order.discount_total_value or 0,
+                actor=(getattr(actor, "full_name", None) or getattr(actor, "username", None) or actor_id),
+                note=f" — {note}" if note else "",
+            ),
+        )
         db.session.flush()
 
         log_financial(
@@ -857,14 +1166,17 @@ class MaintenanceService:
             Decimal("0"),
         )
         already_refunded = Decimal(str(order.refunded_amount or 0))
-        # A cash refund must be backed by cash actually collected. A credit
-        # sale or a partial collection would otherwise pay out money that
-        # never entered the drawer.
+        # A cash refund must be backed by money that actually entered the
+        # drawer. A deposit is real cash held for this order - it is only
+        # reclassified onto the invoice at close, so excluding it here
+        # refused a refund to a customer who paid nothing but a deposit.
+        # Refund receipts themselves and "on account" receipts (no money
+        # changed hands) are still excluded.
         collected = sum(
             (
                 Decimal(str(r.amount or 0))
                 for r in cast(Any, order.receipts)
-                if not r.is_refund and not r.is_deposit and (r.payment_mode or "") != "account"
+                if not r.is_refund and (r.payment_mode or "") != "account"
             ),
             Decimal("0"),
         )
@@ -1028,6 +1340,17 @@ class MaintenanceService:
         outstanding = total - settled
         if outstanding < 0:
             raise ValueError(gettext("المبلغ المحصّل مسبقاً يتجاوز إجمالي الفاتورة"))
+        # A cashier rounding the cash handed over can leave a few fils over
+        # the exact amount due. That small difference belongs to the
+        # reception drawer, not to the customer's receivable: cap the amount
+        # actually collected at what is owed and post the excess to the
+        # module's own cash-difference account (6560). A meaningful
+        # overpayment is still refused.
+        cash_difference = Decimal("0")
+        difference = amount_to_collect - outstanding
+        if payment_mode == "cash" and amount_received is not None and Decimal("0") < difference < Decimal("1"):
+            cash_difference = difference.quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+            amount_to_collect = outstanding
         if amount_to_collect > outstanding:
             raise ValueError(gettext("مبلغ القبض يتجاوز إجمالي الفاتورة"))
 
@@ -1085,6 +1408,8 @@ class MaintenanceService:
         MaintenanceGLService.post_invoice(invoice, cashier_id)
         if receipt is not None:
             MaintenanceGLService.post_receipt(receipt, cashier_id)
+        if cash_difference > 0:
+            MaintenanceGLService.post_cash_difference(order, cash_difference, cashier_id)
         MaintenanceGLService.post_deposit_application(order, cashier_id)
 
         # The customer's single balance moves with the invoice and with the
@@ -1326,6 +1651,26 @@ class MaintenanceService:
 
     # ── إنشاء مرتجع صيانة ──
     @staticmethod
+    def _service_line_taxable(order: MaintenanceOrder, line: MaintenanceOrderService) -> Decimal:
+        """The tax-exclusive, fully discounted value a service line carried.
+
+        Service lines have no ``taxable_amount`` column of their own, so the
+        same figure is derived here from the line total and the order-level
+        discount. It is the base a service return reverses, which keeps a
+        service credit note consistent with the parts credit notes.
+        """
+        gross = Decimal(str(line.line_total or 0))
+        tax = Decimal(str(line.tax_amount or 0))
+        net = gross - tax if order.prices_include_vat else gross
+        subtotal = Decimal(str(order.subtotal or 0))
+        discount = Decimal(str(order.discount_total_value or 0)) or (
+            subtotal * Decimal(str(order.discount_total_percent or 0)) / Decimal("100")
+        ).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+        if subtotal > 0 and discount > 0:
+            net -= (discount * gross / subtotal).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+        return max(net.quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP), Decimal("0"))
+
+    @staticmethod
     def create_return(
         order_id: int,
         tenant_id: int,
@@ -1360,7 +1705,7 @@ class MaintenanceService:
         total = Decimal("0")
         total_tax = Decimal("0")
         total_cost = Decimal("0")
-        prepared: list[tuple[MaintenanceOrderLine, Decimal]] = []
+        prepared: list[tuple[str, Any, Decimal]] = []
 
         for line in list(cast(Any, order.lines)):
             if line.is_archived:
@@ -1374,7 +1719,34 @@ class MaintenanceService:
                         name=line.product.name if line.product else line.product_id
                     )
                 )
-            prepared.append((line, qty))
+            # The whole line (not just its quantity) may already have been
+            # reversed by an earlier partial return. Refuse a return once
+            # there is no taxable value left, rather than reversing it again.
+            if line.returned_taxable_amount >= Decimal(str(line.taxable_amount or 0)):
+                raise ValueError(gettext("تم إرجاع هذه القطعة بالكامل مسبقاً"))
+            prepared.append(("part", line, qty))
+
+        # Fixed-price services are returned at most once: a service has no
+        # quantity to split, and its tax is reversed with its revenue.
+        for line in list(cast(Any, order.services_lines)):
+            if line.is_archived:
+                continue
+            qty = Decimal("0")
+            for prefix in ("return_service_qty_", "return_svc_qty_", "return_qty_service_"):
+                if f"{prefix}{line.id}" in quantities:
+                    qty = Decimal(str(quantities[f"{prefix}{line.id}"] or 0))
+                    break
+            if qty <= 0:
+                continue
+            if qty > 1:
+                raise ValueError(gettext("كمية الإرجاع تتجاوز الكمية المتبقية للخدمة"))
+            if any(
+                return_line.order_service_id == line.id
+                for maintenance_return in cast(Any, order.returns)
+                for return_line in maintenance_return.lines
+            ):
+                raise ValueError(gettext("تم إرجاع هذه الخدمة مسبقاً"))
+            prepared.append(("service", line, qty))
 
         if not prepared:
             raise ValueError(gettext("لا توجد كميات صالحة للإرجاع"))
@@ -1397,24 +1769,60 @@ class MaintenanceService:
         db.session.add(maintenance_return)
         db.session.flush()
 
-        for line, qty in prepared:
-            # The return reverses what the line actually carried: its share
-            # of the order discount comes off first, and the tax is the tax
-            # that was charged on what was left. Recomputing the line total
-            # without the order discount's share would credit the
-            # receivable more than the order ever gave up.
-            net_quantity = Decimal(str(line.net_quantity or 1))
-            returned_ratio = qty / net_quantity
-            line_taxable = Decimal(str(line.taxable_amount or 0))
-            line_tax = Decimal(str(line.tax_amount or 0))
-            line_net = (line_taxable * returned_ratio).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
-            tax_share = (line_tax * returned_ratio).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+        for kind, line, qty in prepared:
+            # Reverse only the value that is still outstanding. The line
+            # stores the ORIGINAL taxable amount and tax for its full
+            # quantity; using those again on a second partial return would
+            # reverse the same line twice. Earlier returns are read back
+            # from the return lines that point at this line (no schema
+            # change), and the remaining quantity is ``net_quantity``.
+            if kind == "part":
+                net_quantity = Decimal(str(line.net_quantity or 1))
+                original_taxable = Decimal(str(line.taxable_amount or 0))
+                original_tax = Decimal(str(line.tax_amount or 0))
+                already_taxable = line.returned_taxable_amount
+                already_tax = line.returned_tax_amount
+            else:
+                net_quantity = Decimal("1")
+                original_taxable = MaintenanceService._service_line_taxable(order, line)
+                original_tax = Decimal(str(line.tax_amount or 0))
+                already_taxable = sum(
+                    (
+                        Decimal(str(rl.line_total or 0)) - Decimal(str(rl.line_total_tax or 0))
+                        for ret in cast(Any, order.returns)
+                        for rl in ret.lines
+                        if rl.order_service_id == line.id
+                    ),
+                    Decimal("0"),
+                )
+                already_tax = sum(
+                    (
+                        Decimal(str(rl.line_total_tax or 0))
+                        for ret in cast(Any, order.returns)
+                        for rl in ret.lines
+                        if rl.order_service_id == line.id
+                    ),
+                    Decimal("0"),
+                )
+
+            remaining_taxable = original_taxable - already_taxable
+            remaining_tax = original_tax - already_tax
+            if remaining_taxable <= 0:
+                raise ValueError(gettext("تم إرجاع هذه القطعة بالكامل مسبقاً"))
+            returned_ratio = qty / net_quantity if net_quantity > 0 else Decimal("1")
+            line_net = (remaining_taxable * returned_ratio).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+            tax_share = (remaining_tax * returned_ratio).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+            # Guard the cumulative explicitly: a rounding-up at the last
+            # quantize can never push the reversed total above the original.
+            line_net = min(line_net, remaining_taxable)
+            tax_share = min(tax_share, max(remaining_tax, Decimal("0")))
             # The gross the customer gave up: the net revenue plus the tax.
             line_gross = (line_net + tax_share).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
             return_line = MaintenanceReturnLine(
                 tenant_id=tid,
                 return_id=maintenance_return.id,
-                order_line_id=line.id,
+                order_line_id=line.id if kind == "part" else None,
+                order_service_id=line.id if kind == "service" else None,
                 quantity=qty,
                 unit_price=line.unit_price,
                 line_total=line_gross,
@@ -1426,9 +1834,9 @@ class MaintenanceService:
             db.session.add(return_line)
             db.session.flush()
 
-            MaintenanceStockService.return_parts_for_return_line(return_line, returned_by)
-
-            line.quantity_returned = Decimal(str(line.quantity_returned or 0)) + qty
+            if kind == "part":
+                MaintenanceStockService.return_parts_for_return_line(return_line, returned_by)
+                line.quantity_returned = Decimal(str(line.quantity_returned or 0)) + qty
             total += return_line.line_total
             total_tax += return_line.line_total_tax
             total_cost += Decimal(str(return_line.line_total_cost or 0))

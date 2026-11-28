@@ -9,6 +9,9 @@
       <div class="alert alert-warning">
         <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
         <strong>{{ t('accounting_alert') }}:</strong> {{ t('edit_notes_and_discount_only') }}
+        {% if has_gl is defined and has_gl %}
+        <span class="d-block mt-1">{{ t('discount_ignored_for_posted_invoice') }}</span>
+        {% endif %}
       </div>
 
       <div class="card">
@@ -73,9 +76,19 @@
               <div class="col-md-6">
                 <div class="form-group">
                   <label for="input_discount_amount">{{ t('additional_discount') }} ({{ tenant_currency_symbol }})</label>
+                  {% if has_gl is defined and has_gl %}
+                  {# routes/sales.edit ignores discount_amount once inventory/GL is posted.
+                     Keep the submitted value stable and say why the field is read-only. #}
+                  <input type="hidden" name="discount_amount" value="{{ sale.discount_amount or 0 }}">
+                  <input type="number" class="form-control" value="{{ sale.discount_amount or 0 }}" step="0.01" min="0"
+                         id="input_discount_amount" disabled aria-disabled="true" aria-label="discount amount"
+                         title="{{ t('discount_ignored_for_posted_invoice') }}">
+                  <small class="text-muted">{{ t('discount_ignored_for_posted_invoice') }}</small>
+                  {% else %}
                   <input type="number" name="discount_amount" class="form-control" 
                          value="{{ sale.discount_amount or 0 }}" step="0.01" min="0" id="input_discount_amount" aria-label="discount amount">
                   <small class="text-muted">{{ t('discount_on_invoice_total') }}</small>
+                  {% endif %}
                 </div>
               </div>
               

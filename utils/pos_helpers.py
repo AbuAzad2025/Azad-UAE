@@ -433,18 +433,39 @@ def get_paused_session_locked(user=None, branch_id: int | None = None) -> PosSes
     )
 
 
+def refuse_existing_open_session(user, branch_id: int | None = None):
+    """Lock and re-check (tenant, user, branch) before opening a new drawer.
+
+    Callers must run inside ``atomic_transaction`` so the row locks taken by
+    the two lookups are held until commit. A paused drawer counts as live:
+    the cashier has to resume it rather than open a second till. Returns the
+    existing session, or None when the register is free.
+    """
+    active = get_active_session_locked(user, branch_id)
+    if active:
+        return active
+    return get_paused_session_locked(user, branch_id)
+
+
 def create_pos_session(
     user,
     branch_id: int,
     opening_balance: Decimal = Decimal("0"),
     notes: str | None = None,
     terminal_id: str | None = None,
+    *,
+    refuse_existing: bool = False,
 ) -> PosSession:
     tenant_id = get_active_tenant_id(user)
     if not tenant_id:
         raise ValueError("لا توجد شركة نشطة.")
     tenant_id_int = int(tenant_id)
     branch_id_int = int(branch_id)
+    if refuse_existing:
+        existing = refuse_existing_open_session(user, branch_id_int)
+        if existing:
+            state = "موقوفة" if existing.status == PosSession.STATUS_PAUSED else "مفتوحة"
+            raise ValueError(f"توجد جلسة {state} بالفعل: {existing.session_number}. يرجى التعامل معها أولاً.")
 
     def _save(number: str) -> PosSession:
         session = PosSession(
@@ -478,6 +499,8 @@ def create_pos_session_with_retry(
     opening_balance: Decimal = Decimal("0"),
     notes: str | None = None,
     terminal_id: str | None = None,
+    *,
+    refuse_existing: bool = False,
 ) -> PosSession:
     """Create a POS session with a unique session number, retrying on collision."""
     tenant_id = get_active_tenant_id(user)
@@ -485,6 +508,11 @@ def create_pos_session_with_retry(
         raise ValueError("لا توجد شركة نشطة.")
     tenant_id_int = int(tenant_id)
     branch_id_int = int(branch_id)
+    if refuse_existing:
+        existing = refuse_existing_open_session(user, branch_id_int)
+        if existing:
+            state = "موقوفة" if existing.status == PosSession.STATUS_PAUSED else "مفتوحة"
+            raise ValueError(f"توجد جلسة {state} بالفعل: {existing.session_number}. يرجى التعامل معها أولاً.")
 
     def _save(number: str) -> PosSession:
         session = PosSession(

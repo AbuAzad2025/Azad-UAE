@@ -126,6 +126,8 @@ def tenant_with_maintenance(db_session):
         name_ar="شركة الصيانة",
         slug=f"maintenance-{unique}",
         country="AE",
+        vat_country="AE",
+        enable_tax=True,
         default_currency="AED",
         base_currency="AED",
     )

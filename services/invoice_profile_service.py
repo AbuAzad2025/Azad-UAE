@@ -10,6 +10,7 @@ from __future__ import annotations
 from extensions import db
 from models.tenant import Tenant
 from utils.invoice_profile import apply_snapshot_to_tenant, build_invoice_settings_snapshot
+from utils.tenant_branding import document_logo_relative_path
 from utils.tenanting import without_tenant_scope
 
 
@@ -47,6 +48,10 @@ def get_company_print_context(tenant_id=None, user=None):
     if tenant is None:
         return None, None, None
     settings = build_invoice_settings_snapshot(tenant)
+    # One canonical logo for every document. The snapshot's logo_path wins,
+    # then the tenant's URL; document_logo_relative_path resolves neither into
+    # a different asset than the one the profile names.
+    logo = document_logo_relative_path(settings, tenant.id) or settings.logo_url or ""
     company = {
         "name_ar": settings.company_name_ar,
         "name_en": settings.company_name_en,
@@ -54,7 +59,10 @@ def get_company_print_context(tenant_id=None, user=None):
         "phone": settings.phone_1,
         "email": settings.email,
         "tax_number": settings.tax_number,
-        "logo_url": settings.logo_url,
+        "logo_url": logo,
+        # Print language is a property of the pinned tenant; a preview for one
+        # tenant can never borrow another tenant's language (P1.5).
+        "document_language": settings.document_language,
     }
     return tenant, settings, company
 

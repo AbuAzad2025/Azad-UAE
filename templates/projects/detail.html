@@ -12,6 +12,14 @@
       <button class="btn btn-sm btn-outline-info" data-action="show-modal" data-target="#timesheetModal" aria-label="{{ t('Log_Time') }}"><i class="fas fa-clock" aria-hidden="true"></i> {{ t('Log_Time') }}</button>
       <button class="btn btn-sm btn-outline-secondary" data-action="show-modal" data-target="#memberModal" aria-label="{{ t('Add_Member') }}"><i class="fas fa-user-plus" aria-hidden="true"></i> {{ t('Add_Member') }}</button>
       <a href="{{ url_for('projects.edit_project', project_id=project.id) }}" class="btn btn-sm btn-warning" aria-label="{{ t('Edit_Project') }}"><i class="fas fa-edit" aria-hidden="true"></i></a>
+      <form method="POST" action="{{ url_for('projects.archive_project', project_id=project.id) }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="{{ t('Archive') }}"><i class="fas fa-archive" aria-hidden="true"></i> {{ t('Archive') }}</button>
+      </form>
+      <form method="POST" action="{{ url_for('projects.restore_project', project_id=project.id) }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm btn-outline-success" aria-label="{{ t('Restore') }}"><i class="fas fa-undo" aria-hidden="true"></i> {{ t('Restore') }}</button>
+      </form>
       {% endif %}
     </div>
   </div>
@@ -23,13 +31,29 @@
       <small class="text-muted">{{ format_date(project.date_start) if project.date_start }} → {{ format_date(project.date_end) if project.date_end }}</small>
       {% endif %}
     </div>
+    <div class="col-12 mb-2">
+      <small class="text-muted">{{ t('الساعات المخططة') }}: {{ project.tasks | sum(attribute='planned_hours') | default(0) }} — {{ t('الساعات المعتمدة') }}: {{ project.tasks | sum(attribute='effective_hours') | default(0) }}</small>
+    </div>
   </div>
-  <div class="kanban-board row" id="kanbanBoard">
+  <div id="kanbanFeedback" class="alert alert-dismissible d-none" role="status" aria-live="polite"></div>
+  <div class="kanban-board row" id="kanbanBoard"
+       data-csrf-token="{{ csrf_token() }}"
+       data-move-error="{{ t('تعذر نقل المهمة. يرجى المحاولة مرة أخرى.') }}"
+       data-move-success="{{ t('تم نقل المهمة بنجاح.') }}">
     {% for stage in stages %}
     <div class="col-md-4 col-lg-3 mb-3">
       <div class="card kanban-column" data-stage-id="{{ stage.id }}">
-        <div class="card-header py-2" style="background:{{ stage.color }};color:#fff">
+        <div class="card-header py-2" style="background:{{ stage.color | hex_color }};color:#fff">
           <strong>{{ stage.name_ar or stage.name }}</strong>
+          {% if current_user.has_permission('project.manage') %}
+          <form method="POST" action="{{ url_for('projects.add_task', project_id=project.id) }}" class="mt-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="stage_id" value="{{ stage.id }}">
+            <label class="sr-only" for="quick-task-{{ stage.id }}">{{ t('Task_Name') }}</label>
+            <input id="quick-task-{{ stage.id }}" name="name" class="form-control form-control-sm" placeholder="{{ t('Task_Name') }}" maxlength="200" required>
+            <button type="submit" class="btn btn-sm btn-light btn-block mt-1" aria-label="{{ t('Add') }} {{ t('Task') }}"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('Add') }} {{ t('Task') }}</button>
+          </form>
+          {% endif %}
         </div>
         <div class="card-body p-2 kanban-cards" id="kanban-stage-{{ stage.id }}">
           {% for task in tasks if task.stage_id == stage.id %}
@@ -53,13 +77,100 @@
     </div>
     {% endif %}
   </div>
+
+  <div class="card mt-3">
+    <div class="card-header"><h5 class="mb-0">{{ t('الفريق والوقت') }}</h5></div>
+    <div class="card-body">
+      <h6 class="text-muted">{{ t('الأعضاء') }}</h6>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>{{ t('User') }}</th><th>{{ t('Role') }}</th><th>{{ t('Change') }}</th><th>{{ t('Remove') }}</th></tr></thead>
+          <tbody>
+            {% for member in members %}
+            <tr>
+              <td>{{ member.user.full_name if member.user else member.user_id }}</td>
+              <td>{{ member.role or 'member' }}</td>
+              <td>
+                {% if current_user.has_permission('project.manage') %}
+                <form method="POST" action="{{ url_for('projects.change_member_role', project_id=project.id, member_id=member.id) }}" class="d-flex align-items-center">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label class="sr-only" for="member-role-{{ member.id }}">{{ t('Role') }}</label>
+                  <select name="role" id="member-role-{{ member.id }}" class="form-control form-control-sm mr-1">
+                    {% for option in ['member', 'manager', 'lead', 'viewer'] %}
+                    <option value="{{ option }}" {% if (member.role or 'member') == option %}selected{% endif %}>{{ option }}</option>
+                    {% endfor %}
+                  </select>
+                  <button type="submit" class="btn btn-sm btn-outline-primary" aria-label="{{ t('Change') }} {{ t('Role') }}">{{ t('Change') }}</button>
+                </form>
+                {% endif %}
+              </td>
+              <td>
+                {% if current_user.has_permission('project.manage') %}
+                <form method="POST" action="{{ url_for('projects.remove_member', project_id=project.id, member_id=member.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="{{ t('Remove') }} {{ t('User') }}"><i class="fas fa-trash" aria-hidden="true"></i> {{ t('Remove') }}</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="text-muted py-2">{{ t('لا يوجد أعضاء') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <h6 class="text-muted mt-3">{{ t('سجلات الوقت') }}</h6>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>{{ t('Task') }}</th><th>{{ t('User') }}</th><th>{{ t('Date') }}</th><th class="text-right">{{ t('Hours') }}</th><th>{{ t('Status') }}</th><th>{{ t('Approve') }} / {{ t('Reject') }}</th></tr></thead>
+          <tbody>
+            {% for entry in timesheets %}
+            <tr>
+              <td>{{ entry.task.name if entry.task else entry.task_id }}</td>
+              <td>{{ entry.user.full_name if entry.user else entry.user_id }}</td>
+              <td>{{ format_date(entry.date) if entry.date else '' }}</td>
+              <td class="text-right">{{ entry.hours }}</td>
+              <td>
+                {% if entry.status == 'approved' %}{{ t('Approve') }}
+                {% elif entry.status == 'rejected' %}{{ t('Reject') }}
+                {% else %}{{ t('Pending') }}{% endif %}
+              </td>
+              <td>
+                {% if current_user.has_permission('project.manage') and entry.status != 'approved' %}
+                <form method="POST" action="{{ url_for('projects.approve_timesheet', timesheet_id=entry.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-sm btn-success" aria-label="{{ t('Approve') }} {{ t('Hours') }}"><i class="fas fa-check" aria-hidden="true"></i></button>
+                </form>
+                <form method="POST" action="{{ url_for('projects.reject_timesheet', timesheet_id=entry.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-sm btn-danger" aria-label="{{ t('Reject') }} {{ t('Hours') }}"><i class="fas fa-times" aria-hidden="true"></i></button>
+                </form>
+                <form method="POST" action="{{ url_for('projects.correct_timesheet', timesheet_id=entry.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="hours" value="{{ entry.hours }}">
+                  <input type="hidden" name="date" value="{{ entry.date.isoformat() if entry.date else '' }}">
+                  <input type="hidden" name="description" value="{{ entry.description or '' }}">
+                  <button type="submit" class="btn btn-sm btn-outline-secondary" aria-label="{{ t('Edit') }} {{ t('Hours') }}"><i class="fas fa-edit" aria-hidden="true"></i></button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="text-muted py-2">{{ t('لا توجد ساعات مسجلة') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 </div>
 <div class="modal fade" id="timesheetModal">
   <div class="modal-dialog"><div class="modal-content">
-    <div class="modal-header"><h5>{{ t('Log_Time') }}</h5><button class="close" data-dismiss="modal">&times;</button></div>
+    <div class="modal-header"><h5>{{ t('Log_Time') }}</h5><button type="button" class="close" data-dismiss="modal" aria-label="{{ t('Close') }}"><span aria-hidden="true">&times;</span></button></div>
     {% if current_user.has_permission('project.manage') %}
     <form method="POST" action="{{ url_for('projects.api_log_timesheet') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="project_id" value="{{ project.id }}">
     <div class="modal-body">
       <div class="form-group"><label for="timesheet_task_id">{{ t('Task') }}</label>
         <select name="task_id" id="timesheet_task_id" class="form-control" required>
@@ -67,10 +178,12 @@
           <option value="{{ t.id }}">{{ t.name }}</option>
           {% endfor %}
         </select></div>
+      <div class="form-group"><label for="timesheet_date">{{ t('Date') }}</label>
+        <input name="date" id="timesheet_date" type="date" class="form-control" value="{{ now().strftime('%Y-%m-%d') }}" required></div>
       <div class="form-group"><label for="timesheet_hours">{{ t('Hours') }}</label>
-        <input name="hours" id="timesheet_hours" type="number" step="0.5" class="form-control" required></div>
+        <input name="hours" id="timesheet_hours" type="number" step="0.5" min="0.5" max="999999.99" class="form-control" required></div>
       <div class="form-group"><label for="timesheet_description">{{ t('Description') }}</label>
-        <input name="description" id="timesheet_description" class="form-control"></div>
+        <input name="description" id="timesheet_description" class="form-control" maxlength="500"></div>
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-secondary" data-dismiss="modal">{{ t('Cancel') }}</button>
@@ -82,7 +195,7 @@
 </div>
 <div class="modal fade" id="memberModal">
   <div class="modal-dialog"><div class="modal-content">
-    <div class="modal-header"><h5>{{ t('Add_Member') }}</h5><button class="close" data-dismiss="modal">&times;</button></div>
+    <div class="modal-header"><h5>{{ t('Add_Member') }}</h5><button type="button" class="close" data-dismiss="modal" aria-label="{{ t('Close') }}"><span aria-hidden="true">&times;</span></button></div>
     {% if current_user.has_permission('project.manage') %}
     <form method="POST" action="{{ url_for('projects.add_member', project_id=project.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -90,13 +203,15 @@
       <div class="form-group"><label for="member_user_id">{{ t('User') }}</label>
         <select name="user_id" id="member_user_id" class="form-control" required>
           {% for u in users %}
-          <option value="{{ u.id }}">{{ u.name }}</option>
+          <option value="{{ u.id }}">{{ u.full_name or u.name }}</option>
           {% endfor %}
         </select></div>
       <div class="form-group"><label for="member_role">{{ t('Role') }}</label>
         <select name="role" id="member_role" class="form-control">
           <option value="member">{{ t('Member') }}</option>
           <option value="manager">{{ t('Manager') }}</option>
+          <option value="lead">{{ t('Manager') }}</option>
+          <option value="viewer">{{ t('Member') }}</option>
         </select></div>
     </div>
     <div class="modal-footer"><button type="submit" class="btn btn-success">{{ t('Add') }}</button></div>
@@ -106,12 +221,5 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script nonce="{{ csp_nonce() }}">
-document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-action="show-modal"]');
-  if (!el) return;
-  $(el.dataset.target).modal('show');
-});
-</script>
 <script src="{{ dist_url('js/projects/kanban.js') }}"></script>
 {% endblock %}

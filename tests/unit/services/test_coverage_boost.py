@@ -658,12 +658,85 @@ class TestPayrollCoverage:
             MagicMock(filter_by=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[adv])))),
         )
         mocker.patch.object(PayrollService, "settle_eosb", return_value={"eosb_amount": Decimal("100")})
+        mocker.patch("services.payroll_service.GLService.ensure_core_accounts")
+        mocker.patch(
+            "services.payroll_service.GLService.get_account_code_for_concept",
+            side_effect=lambda concept, **kw: "2141" if concept == "PAYROLL_PAYABLE" else "1170",
+        )
+        post_gl = mocker.patch("services.payroll_service.post_or_fail", return_value=MagicMock(id=88))
         mocker.patch("services.payroll_service.db.session", MagicMock())
         with app.app_context():
             result = PayrollService.process_termination(77, "2026-08-01", "resigned", user_id=1)
         assert result["employee_id"] == 77
         assert result["advances_cleared"] == Decimal("500")
         assert result["eosb"] is not None
+        # Clearing an advance is an asset reduction, not a gift: a balanced,
+        # idempotent GL entry accompanies the final pay.
+        post_gl.assert_called_once()
+        lines = post_gl.call_args.args[0]
+        assert sum((line["debit"] for line in lines), Decimal("0")) == Decimal("500")
+        assert sum((line["credit"] for line in lines), Decimal("0")) == Decimal("500")
+        assert post_gl.call_args.kwargs["idempotency_key"] == "payroll-termination-advances-77"
+        assert result["advance_recovery_gl_entry_id"] == 88
+
+    def test_remit_payroll_liabilities_posts_balanced_entry(self, mocker, app):
+        row = MagicMock()
+        row.social_insurance_amount = Decimal("100")
+        row.social_insurance_employer_amount = Decimal("120")
+        row.pension_amount = Decimal("50")
+        row.pension_employer_amount = Decimal("60")
+        row.income_tax_amount = Decimal("30")
+        gl_q = MagicMock()
+        gl_q.filter.return_value.first.return_value = None
+        mocker.patch("models.GLJournalEntry.query", gl_q)
+        tx_q = MagicMock()
+        tx_q.filter_by.return_value.all.return_value = [row]
+        mocker.patch("models.PayrollTransaction.query", tx_q)
+        mocker.patch("services.payroll_service.GLService.ensure_core_accounts")
+        mocker.patch("services.payroll_service.GLService.resolve_liquidity_branch", return_value=3)
+        mocker.patch("services.payroll_service.GLService.get_default_liquidity_account", return_value="1120")
+        mocker.patch(
+            "services.payroll_service.GLService.get_account_code_for_concept",
+            side_effect=lambda concept, **kw: "2143" if "SOCIAL" in concept else "2147",
+        )
+        post = mocker.patch("services.payroll_service.post_or_fail", return_value=MagicMock(id=55))
+        with app.app_context():
+            result = PayrollService.remit_payroll_liabilities(1, 8, 2026, 1)
+        assert result["skipped"] is False
+        assert result["total"] == Decimal("360")
+        lines = post.call_args.args[0]
+        assert sum((line["debit"] for line in lines), Decimal("0")) == Decimal("360")
+        assert sum((line["credit"] for line in lines), Decimal("0")) == Decimal("360")
+        assert lines[-1]["account"] == "1120"
+        assert post.call_args.kwargs["idempotency_key"] == "payroll-remit-1-2026-08"
+        assert post.call_args.kwargs["allow_closed_period"] is True
+
+    def test_remit_payroll_liabilities_idempotent_retry(self, mocker, app):
+        gl_q = MagicMock()
+        gl_q.filter.return_value.first.return_value = MagicMock(id=55)
+        mocker.patch("models.GLJournalEntry.query", gl_q)
+        post = mocker.patch("services.payroll_service.post_or_fail")
+        with app.app_context():
+            result = PayrollService.remit_payroll_liabilities(1, 8, 2026, 1)
+        assert result["skipped"] is True
+        assert result["skipped_existing_period"] is True
+        assert result["gl_entry_id"] == 55
+        post.assert_not_called()
+
+    def test_remit_payroll_liabilities_zero_total_skipped(self, mocker, app):
+        gl_q = MagicMock()
+        gl_q.filter.return_value.first.return_value = None
+        mocker.patch("models.GLJournalEntry.query", gl_q)
+        tx_q = MagicMock()
+        tx_q.filter_by.return_value.all.return_value = []
+        mocker.patch("models.PayrollTransaction.query", tx_q)
+        post = mocker.patch("services.payroll_service.post_or_fail")
+        with app.app_context():
+            result = PayrollService.remit_payroll_liabilities(1, 9, 2026, 1)
+        assert result["skipped"] is True
+        assert result["skipped_existing_period"] is False
+        assert result["total"] == Decimal("0")
+        post.assert_not_called()
 
     def test_post_payroll_accruals_zero_returns_none(self, mocker):
         emp = MagicMock()
@@ -682,7 +755,11 @@ class TestPayrollCoverage:
         emp.branch_id = 5
         emp.employment_type = "salary"
         emp.basic_salary = Decimal("3000")
+        emp.allowances = Decimal("0")
+        emp.is_national = False
+        emp.joined_date = None
         emp.name = "Dup Emp"
+        mocker.patch("utils.tax_settings.vat_country", return_value="PS")
         mocker.patch("models.Employee.query", MagicMock(get_or_404=MagicMock(return_value=emp)))
         mocker.patch(
             "models.SalaryAdvance.query",
@@ -955,11 +1032,15 @@ class TestStockCoverage:
         with pytest.raises(GLMappingError):
             _resolve_gl_concept_account("UNKNOWN_CONCEPT", "9999", tenant_id=1)
 
-    def test_resolve_gl_concept_static_mapping(self, mocker):
+    def test_resolve_gl_concept_static_mapping_refused(self, mocker):
+        from services.gl_account_resolver import GLMappingError
+
         mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=False)
-        # GL_ACCOUNT_CONCEPTS contains mapping; test fallback path
-        result = _resolve_gl_concept_account("NON_EXISTENT", "1140", tenant_id=None)
-        assert result == "1140"
+        # A legacy hardcoded account is never a substitute for a tenant mapping.
+        with pytest.raises(GLMappingError, match="ENABLE_DYNAMIC_GL_MAPPING is disabled"):
+            _resolve_gl_concept_account("NON_EXISTENT", "1140", tenant_id=1)
+        with pytest.raises(GLMappingError, match="Tenant is required"):
+            _resolve_gl_concept_account("NON_EXISTENT", "1140", tenant_id=None)
 
     def test_safe_for_update_retries_then_succeeds(self, mocker, app):
         mock_query = MagicMock()
@@ -1024,11 +1105,15 @@ class TestStockCoverage:
     def test_adjust_stock_posts_gl(self, mocker, app):
         mov = MagicMock()
         mov.id = 99
+        mov.quantity = Decimal("5")
+        mov.warehouse_id = 10
         mocker.patch.object(StockService, "create_movement", return_value=mov)
-        mocker.patch.object(StockService, "_post_adjustment_gl")
+        post_gl = mocker.patch.object(StockService, "_post_adjustment_gl")
+        mocker.patch("services.stock_service.db.session.get", return_value=None)
         with app.app_context():
             result = StockService.adjust_stock(product_id=1, quantity=5, warehouse_id=10)
         assert result is mov
+        post_gl.assert_called_once()
 
     def test_adjust_stock_logs_error_on_failure(self, mocker, app):
         mocker.patch.object(StockService, "create_movement", side_effect=ValueError("bad qty"))

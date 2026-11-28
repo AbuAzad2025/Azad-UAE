@@ -17,7 +17,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import select
 
 from extensions import db, limiter
-from models import Customer, Sale
+from models import Branch, Customer, Sale
 from services.customer_service import CustomerService
 from services.customer_statement_service import CustomerStatementService
 from services.logging_core import LoggingCore
@@ -90,8 +90,23 @@ def index():
     per_page = request.args.get("per_page", 20, type=int)
     search = request.args.get("search", "", type=str)
     customer_type = request.args.get("type", "", type=str)
+    classification = request.args.get("classification", "", type=str)
+    overdue = request.args.get("overdue") in ("1", "true", "yes", "on")
 
     query = _scoped_customer_query()
+
+    if classification:
+        query = query.filter_by(customer_classification=classification)
+
+    if overdue:
+        overdue_sales = select(Sale.customer_id).where(
+            Sale.status == "confirmed",
+            Sale.balance_due > 0,
+        )
+        scoped_branch_id = branch_scope_id()
+        if scoped_branch_id is not None:
+            overdue_sales = overdue_sales.where(Sale.branch_id == scoped_branch_id)
+        query = query.filter(Customer.id.in_(overdue_sales))
 
     if search:
         search_filter = f"%{search}%"
@@ -114,11 +129,24 @@ def index():
     if show_branch_columns:
         _attach_customer_branch_labels(pagination.items)
 
+    scoped_branch_id = branch_scope_id()
+    balance_map = {}
+    if scoped_branch_id is not None and pagination.items:
+        balance_map = CustomerService.branch_balance_map(pagination.items, scoped_branch_id)
+
+    scope_label = gettext("كل الفروع")
+    if scoped_branch_id is not None:
+        branch = tenant_query(Branch).filter_by(id=scoped_branch_id).first()
+        scope_label = branch.name if branch else gettext("فرع")
+
     return render_template(
         "customers/index.html",
         customers=pagination.items,
         pagination=pagination,
         show_branch_columns=show_branch_columns,
+        balance_map=balance_map,
+        scope_label=scope_label,
+        branch_scoped=scoped_branch_id is not None,
     )
 
 
@@ -277,12 +305,20 @@ def view(**kwargs):
 
     unpaid_sales = _get_unpaid_sales(record_id)
 
+    scoped_branch_id = branch_scope_id()
+    scope_label = gettext("كل الفروع")
+    if scoped_branch_id is not None:
+        branch = tenant_query(Branch).filter_by(id=scoped_branch_id).first()
+        scope_label = branch.name if branch else gettext("فرع")
+
     return render_template(
         "customers/view.html",
         customer=customer,
         sales=sales,
         balance=balance,
         unpaid_sales=unpaid_sales,
+        scope_label=scope_label,
+        branch_scoped=scoped_branch_id is not None,
     )
 
 
@@ -364,12 +400,16 @@ def delete(**kwargs):
         if has_relations:
             flash(
                 gettext(
-                    f'⚠️ تم إلغاء تفعيل العميل "{customer.name}" بدلاً من حذفه لوجود ({sales_count} فاتورة، {payments_count} دفعة، {receipts_count} سند قبض) مرتبطة به.'
+                    '⚠️ تم إلغاء تفعيل العميل "%(name)s" بدلاً من حذفه لوجود (%(sales)d فاتورة، %(payments)d دفعة، %(receipts)d سند قبض) مرتبطة به.',
+                    name=customer.name,
+                    sales=sales_count,
+                    payments=payments_count,
+                    receipts=receipts_count,
                 ),
                 "warning",
             )
         else:
-            flash(gettext(f'✅ تم حذف العميل "{customer.name}" نهائياً!'), "success")
+            flash(gettext('✅ تم حذف العميل "%(name)s" نهائياً!', name=customer.name), "success")
 
     except Exception as e:
         current_app.logger.error(f"Error deleting customer {record_id}: {e}")
@@ -445,25 +485,21 @@ def statement(**kwargs):
 @permission_required("manage_customers")
 def api_search():
     query = request.args.get("q", "")
-    request.args.get("page", 1, type=int)
-    per_page = 20
-    base_query = _scoped_customer_query().filter(Customer.is_active).order_by(Customer.name)
+    page = request.args.get("page", 1, type=int) or 1
+    per_page = request.args.get("per_page", 20, type=int) or 20
+    base_query = _scoped_customer_query().filter(Customer.is_active)
 
     if query and len(query) >= 1:
-        customers = (
-            base_query.filter(
-                db.or_(
-                    Customer.name.ilike(f"%{query}%"),
-                    Customer.phone.ilike(f"%{query}%"),
-                    Customer.email.ilike(f"%{query}%"),
-                )
+        base_query = base_query.filter(
+            db.or_(
+                Customer.name.ilike(f"%{query}%"),
+                Customer.phone.ilike(f"%{query}%"),
+                Customer.email.ilike(f"%{query}%"),
             )
-            .order_by(Customer.name)
-            .limit(per_page)
-            .all()
         )
-    else:
-        customers = base_query.limit(per_page).all()
+
+    total = base_query.count()
+    customers = base_query.order_by(Customer.name).offset((page - 1) * per_page).limit(per_page).all()
 
     results = [
         {
@@ -478,7 +514,18 @@ def api_search():
         for c in customers
     ]
 
-    return success_response(data=results)
+    return success_response(
+        data=results,
+        meta={
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total": total,
+                "pages": (total + per_page - 1) // per_page,
+                "has_next": page * per_page < total,
+            }
+        },
+    )
 
 
 @customers_bp.route("/<int:id>/balance")

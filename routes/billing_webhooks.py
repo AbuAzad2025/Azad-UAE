@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from flask import Blueprint, current_app, request
 
-from extensions import limiter
+from extensions import csrf, limiter
 from routes.payment_vault import WebhookDedupUnavailable
 from utils.api_response import error_response, success_response
 from utils.feature_guards import install_feature_gate
@@ -61,6 +61,7 @@ def _mark_processed(provider: str, event_id: str | None) -> None:
 
 
 @billing_webhook_bp.route("/stripe", methods=["POST"])
+@csrf.exempt
 @limiter.limit("100 per minute")
 def stripe_webhook():
     """Handle Stripe checkout.session.completed / invoice.payment_succeeded."""
@@ -96,6 +97,7 @@ def stripe_webhook():
             tenant_id = metadata.get("tenant_id")
             package_id = metadata.get("package_id")
             duration_type = metadata.get("duration_type", "monthly")
+            purchase_id = metadata.get("purchase_id") or metadata.get("package_purchase_id")
 
             if not tenant_id or not package_id:
                 logger.warning(
@@ -116,11 +118,20 @@ def stripe_webhook():
             except (TypeError, ValueError):
                 return error_response(message="Invalid metadata ids", status_code=400)
 
+            # The signed event may name any tenant; provisioning is only
+            # permitted when a purchase row links that tenant to the package.
+            try:
+                purchase_pk = int(purchase_id) if purchase_id not in (None, "") else None
+            except (TypeError, ValueError):
+                return error_response(message="Invalid purchase id", status_code=400)
+            purchase_kwargs = {"purchase_id": purchase_pk} if purchase_pk else {"require_purchase": True}
+
             try:
                 result = SaaSProvisioningService.activate_purchased_package(
                     tenant_id=tenant_pk,
                     package_id=package_pk,
                     duration_type=duration_type,
+                    **purchase_kwargs,
                 )
                 logger.info(
                     "Stripe webhook provisioned tenant %s with package %s",
@@ -146,6 +157,7 @@ def stripe_webhook():
 
 
 @billing_webhook_bp.route("/generic", methods=["POST"])
+@csrf.exempt
 @limiter.limit("100 per minute")
 def generic_webhook():
     """Handle generic payment gateway webhook via JSON body.
@@ -207,6 +219,7 @@ def generic_webhook():
         tenant_id = data.get("tenant_id")
         package_id = data.get("package_id")
         duration_type = data.get("duration_type", "monthly")
+        purchase_id = data.get("purchase_id") or data.get("package_purchase_id")
 
         if not tenant_id or not package_id:
             return error_response(message="tenant_id and package_id required", status_code=400)
@@ -214,13 +227,16 @@ def generic_webhook():
         try:
             tenant_pk = int(tenant_id)
             package_pk = int(package_id)
+            purchase_pk = int(purchase_id) if purchase_id not in (None, "") else None
         except (TypeError, ValueError):
             return error_response(message="Invalid tenant_id or package_id", status_code=400)
 
+        purchase_kwargs = {"purchase_id": purchase_pk} if purchase_pk else {"require_purchase": True}
         result = SaaSProvisioningService.activate_purchased_package(
             tenant_id=tenant_pk,
             package_id=package_pk,
             duration_type=duration_type,
+            **purchase_kwargs,
         )
 
         logger.info(
@@ -244,6 +260,7 @@ def generic_webhook():
 
 
 @billing_webhook_bp.route("/api/cron/check-subscriptions", methods=["POST"])
+@csrf.exempt
 @limiter.limit("10 per minute")
 def cron_check_subscriptions():
     """Subscription lifecycle cron — detects expiring tenants, sends WhatsApp reminders, suspends expired ones."""

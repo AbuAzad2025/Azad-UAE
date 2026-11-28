@@ -30,7 +30,7 @@ class TestSalesTrend:
 
     def test_few_days(self):
         with (
-            patch("services.ai_service.get_active_tenant_id", return_value=None),
+            patch("services.ai_service.get_active_tenant_id", return_value=1),
             patch("services.ai_service.db") as mock_db,
         ):
             q = MagicMock()
@@ -55,7 +55,7 @@ class TestSalesTrend:
         assert len(out["prediction"]["predictions"]) == 3
         flat = [_sale(d, 50) for d in range(1, 10)]
         with (
-            patch("services.ai_service.get_active_tenant_id", return_value=None),
+            patch("services.ai_service.get_active_tenant_id", return_value=1),
             patch("services.ai_service.db") as mock_db,
         ):
             q = MagicMock()
@@ -85,7 +85,7 @@ class TestMargins:
         line3 = MagicMock(product_id=2, cost_price=1, quantity=1, line_total=10, product=MagicMock(name="P2"))
         s = MagicMock(amount_aed=40, exchange_rate=1, lines=[line1, line2, line3])
         with (
-            patch("services.ai_service.get_active_tenant_id", return_value=None),
+            patch("services.ai_service.get_active_tenant_id", return_value=1),
             patch("services.ai_service.db") as mock_db,
         ):
             q = MagicMock()
@@ -113,7 +113,7 @@ class TestPatterns:
     def test_full(self):
         sales = [_sale((d % 28) + 1, 10 + d) for d in range(12)]
         with (
-            patch("services.ai_service.get_active_tenant_id", return_value=None),
+            patch("services.ai_service.get_active_tenant_id", return_value=1),
             patch("services.ai_service.db") as mock_db,
         ):
             q = MagicMock()

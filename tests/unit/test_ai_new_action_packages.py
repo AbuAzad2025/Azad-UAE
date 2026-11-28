@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ai_knowledge.action_dispatcher import ActionDispatcher, action_dispatcher
+from tests.ai_confirmation import ai_confirmation
 
 
 def _owner():
@@ -220,7 +221,7 @@ class TestPhase2TenantGuard:
 
 
 class TestPhase2Execution:
-    def test_create_purchase_return_success(self, mocker):
+    def test_create_purchase_return_success(self, app, mocker):
         import ai_knowledge.actions.purchase_returns as pret
 
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
@@ -230,10 +231,13 @@ class TestPhase2Execution:
         mocker.patch.object(pret, "actor", return_value=_owner())
         fake_service = mocker.patch("services.purchase_service.PurchaseService")
         fake_service.create_purchase_return.return_value = SimpleNamespace(id=13, return_number="PR-1", total_amount=80)
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "create_purchase_return",
-                {"purchase_number": "P-10", "product_name": "فلتر", "quantity": 2, "confirmed": True},
+                confirmed(
+                    "create_purchase_return",
+                    {"purchase_number": "P-10", "product_name": "فلتر", "quantity": 2},
+                ),
             )
         assert result.success is True
         assert "PR-1" in result.message
@@ -254,35 +258,40 @@ class TestPhase2Execution:
         assert result.data["number"] == "PR-1"
         assert len(result.data["lines"]) == 1
 
-    def test_deposit_cheque_success(self, mocker):
+    def test_deposit_cheque_success(self, app, mocker):
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
         cheque_cls = MagicMock()
         cheque_cls.query.filter_by.return_value.first.return_value = SimpleNamespace(id=20, cheque_number="555")
         mocker.patch("models.Cheque", cheque_cls)
         deposit = mocker.patch("services.cheque_service.process_cheque_deposit")
-        with _no_db_writes():
-            result = ActionDispatcher().dispatch("deposit_cheque", {"cheque_number": "555", "confirmed": True})
+        with ai_confirmation(app) as confirmed, _no_db_writes():
+            result = ActionDispatcher().dispatch(
+                "deposit_cheque", confirmed("deposit_cheque", {"cheque_number": "555"})
+            )
         assert result.success is True
         assert "555" in result.message
         deposit.assert_called_once()
 
-    def test_bounce_cheque_passes_fee(self, mocker):
+    def test_bounce_cheque_passes_fee(self, app, mocker):
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
         cheque_cls = MagicMock()
         cheque_cls.query.filter_by.return_value.first.return_value = SimpleNamespace(id=21, cheque_number="556")
         mocker.patch("models.Cheque", cheque_cls)
         bounce = mocker.patch("services.cheque_service.process_cheque_bounce")
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
                 "bounce_cheque",
-                {"cheque_number": "556", "reason": "رصيد غير كاف", "bounce_fee": 25, "confirmed": True},
+                confirmed(
+                    "bounce_cheque",
+                    {"cheque_number": "556", "reason": "رصيد غير كاف", "bounce_fee": 25},
+                ),
             )
         assert result.success is True
         bounce.assert_called_once()
         assert bounce.call_args[0][1] == "رصيد غير كاف"
         assert bounce.call_args[0][2] == 25
 
-    def test_clear_cheque_bad_state_surfaces(self, mocker):
+    def test_clear_cheque_bad_state_surfaces(self, app, mocker):
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
         cheque_cls = MagicMock()
         cheque_cls.query.filter_by.return_value.first.return_value = SimpleNamespace(id=22, cheque_number="557")
@@ -291,8 +300,8 @@ class TestPhase2Execution:
             "services.cheque_service.process_cheque_clear",
             side_effect=ValueError("لا يمكن التحصيل بحالة: cleared"),
         )
-        with _no_db_writes():
-            result = ActionDispatcher().dispatch("clear_cheque", {"cheque_number": "557", "confirmed": True})
+        with ai_confirmation(app) as confirmed, _no_db_writes():
+            result = ActionDispatcher().dispatch("clear_cheque", confirmed("clear_cheque", {"cheque_number": "557"}))
         assert result.success is False
         assert "cleared" in result.message
 
@@ -312,7 +321,7 @@ class TestPhase2Execution:
         assert result.data["total_net"] == 2800.0
         assert result.data["wps_eligible"] == 1
 
-    def test_approve_payroll_posts_and_reports_wps(self, mocker):
+    def test_approve_payroll_posts_and_reports_wps(self, app, mocker):
         import ai_knowledge.actions.payroll_processing as payroll
 
         mocker.patch("ai_knowledge.action_dispatcher.current_user", _owner())
@@ -323,9 +332,9 @@ class TestPhase2Execution:
         fake_service.process_payroll.return_value = SimpleNamespace(net_salary=2900)
         fake_service.get_wps_rows.return_value = [{"wps_id": "00000030"}]
         mocker.patch.object(payroll, "_already_posted", return_value=False)
-        with _no_db_writes():
+        with ai_confirmation(app) as confirmed, _no_db_writes():
             result = ActionDispatcher().dispatch(
-                "approve_and_post_payroll", {"month": 9, "year": 2026, "confirmed": True}
+                "approve_and_post_payroll", confirmed("approve_and_post_payroll", {"month": 9, "year": 2026})
             )
         assert result.success is True
         assert "سالم" in result.data["posted"]

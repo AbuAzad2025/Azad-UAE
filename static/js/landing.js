@@ -1,35 +1,6 @@
-// Smooth scroll
-document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
-	anchor.addEventListener("click", function (e) {
-		e.preventDefault();
-		const target = document.querySelector(this.getAttribute("href"));
-		if (target) {
-			target.scrollIntoView({ behavior: "smooth" });
-		}
-	});
-});
-
-// Animate on scroll
-const observerOptions = {
-	threshold: 0.1,
-	rootMargin: "0px 0px -50px 0px",
-};
-
-const observer = new IntersectionObserver((entries) => {
-	entries.forEach((entry) => {
-		if (entry.isIntersecting) {
-			entry.target.style.opacity = "1";
-			entry.target.style.transform = "translateY(0)";
-		}
-	});
-}, observerOptions);
-
-document.querySelectorAll(".feature-card, .price-card").forEach((el) => {
-	el.style.opacity = "0";
-	el.style.transform = "translateY(50px)";
-	el.style.transition = "all 0.8s ease-out";
-	observer.observe(el);
-});
+// Smooth scroll and scroll-reveal live in landing.html's inline bootstrap,
+// where they target the card classes this page actually renders. Duplicating
+// them here hid cards twice and bound two click handlers to every anchor.
 
 const openBtn = document.getElementById("landingSidebarOpen");
 const closeBtn = document.getElementById("landingSidebarClose");
@@ -51,11 +22,13 @@ if (closeBtn) closeBtn.addEventListener("click", closeSidebar);
 // because landing.html loads landing.js only (no base-helpers.js).
 document.querySelectorAll(".azad-flash-item").forEach((el) => {
 	if (el.dataset.azadFlashDismiss) return;
+	// Danger is the donor/user-facing error: it stays until the page is left so
+	// it cannot disappear while someone is still reading why their action failed.
+	if (el.classList.contains("azad-flash-item--danger")) return;
 	el.dataset.azadFlashDismiss = "1";
 
-	const isDanger = el.classList.contains("azad-flash-item--danger");
 	const isWarning = el.classList.contains("azad-flash-item--warning");
-	const duration = isDanger ? 9000 : isWarning ? 7000 : 3500;
+	const duration = isWarning ? 7000 : 3500;
 
 	el.style.position = "relative";
 	el.style.overflow = "hidden";

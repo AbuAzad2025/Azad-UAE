@@ -86,7 +86,9 @@
             {% endif %}
             <th>{{ _('الهاتف') }}</th>
             <th>{{ _('نوع التوظيف') }}</th>
+            <th>{{ _('الجنسية') }}</th>
             <th>{{ _('الراتب الأساسي') }}</th>
+            <th>{{ _('الحالة') }}</th>
             <th>{{ _('الإجراءات') }}</th>
           </tr>
         </thead>
@@ -113,9 +115,38 @@
                 <span class="badge badge-warning">{{ _('مياومة') }}</span>
                 {% endif %}
             </td>
+            <td>
+                {% if emp.is_national %}
+                <span class="badge badge-info">{{ _('مواطن') }}</span>
+                {% else %}
+                <span class="badge badge-light">{{ _('غير مواطن') }}</span>
+                {% endif %}
+            </td>
             <td>{{ emp.basic_salary }} {{ emp.currency }}</td>
+            <td>
+                {% if emp.is_active %}
+                <span class="badge badge-success">{{ _('نشط') }}</span>
+                {% else %}
+                <span class="badge badge-secondary">{{ _('منتهية خدمته') }}</span>
+                {% if emp.termination_date %}<br><small class="text-muted">{{ emp.termination_date }}</small>{% endif %}
+                {% endif %}
+            </td>
             <td class="actions-cell">
-                <a href="{{ url_for('payroll.statement', id=emp.id) }}" class="btn btn-info" title="{{ _('كشف حساب') }}"><i class="fas fa-file-invoice" aria-hidden="true"></i></a>
+                <a href="{{ url_for('payroll.statement', id=emp.id) }}" class="btn btn-info" title="{{ _('كشف حساب') }}" aria-label="{{ _('كشف حساب') }}"><i class="fas fa-file-invoice" aria-hidden="true"></i></a>
+                <a href="{{ url_for('payroll.add_employee', edit=emp.id) }}" class="btn btn-warning" title="{{ _('تعديل') }}" aria-label="{{ _('تعديل') }} {{ emp.name }}"><i class="fas fa-edit" aria-hidden="true"></i></a>
+                {% if emp.is_active %}
+                <form method="POST" action="{{ url_for('payroll.terminate_employee', employee_id=emp.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="termination_date" value="{{ now().strftime('%Y-%m-%d') }}">
+                  <input type="hidden" name="termination_reason" value="{{ _('إنهاء من لوحة الموظفين') }}">
+                  <button type="submit" class="btn btn-danger" title="{{ _('إنهاء الخدمة') }}" aria-label="{{ _('إنهاء الخدمة') }} {{ emp.name }}"><i class="fas fa-user-times" aria-hidden="true"></i></button>
+                </form>
+                {% else %}
+                <form method="POST" action="{{ url_for('payroll.reactivate_employee', employee_id=emp.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-success" title="{{ _('إعادة للخدمة') }}" aria-label="{{ _('إعادة للخدمة') }} {{ emp.name }}"><i class="fas fa-user-check" aria-hidden="true"></i></button>
+                </form>
+                {% endif %}
             </td>
           </tr>
           {% endfor %}

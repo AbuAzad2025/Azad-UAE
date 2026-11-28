@@ -1,140 +1,126 @@
-<!DOCTYPE html>
-<html lang="{{ current_language or 'ar' }}" dir="{{ 'rtl' if is_rtl else 'ltr' }}">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ settings.company_name_ar or tenant_name_ar or company_name_ar }} - {{ t('Voucher_2') }} {{ t('Expense_3') }} #{{ expense.expense_number }}</title>
-  <link rel="stylesheet" href="{{ dist_url('css/erp-theme-unified.css') }}">
-  <link rel="stylesheet" href="{{ dist_url('css/print-utilities.css') }}">
-  {% include 'partials/print_styles.html' %}
-  <style nonce="{{ csp_nonce() }}">
-    body { font-family: 'Tajawal', 'Arial', sans-serif; background: #95a5a6; }
-    .invoice {
-      width: {{ '210mm' if (not settings or settings.orientation == 'portrait') else '297mm' }};
-      height: {{ '297mm' if (not settings or settings.orientation == 'portrait') else '210mm' }};
-      border-radius: 0; overflow: auto; box-shadow: 0 0 20px rgba(0,0,0,0.3); position: relative;
-    }
-    .header {
-      background: linear-gradient(135deg, {{ settings.header_color if settings else '#e74c3c' }} 0%, {{ settings.accent_color if settings else '#c0392b' }} 100%);
-      color: white; padding: 15px 20px; text-align: center;
-    }
-    .logo { background: white; padding: 8px; border-radius: 8px; display: inline-block; }
-    .company-name { font-size: 9px; font-weight: 700; margin-bottom: 3px; }
-    .company-info { font-size: 8px; opacity: 0.95; }
-    .doc-title {
-      background: #f8f9fa; padding: 10px 15px; text-align: center;
-      border-bottom: 1px solid {{ settings.accent_color if settings else '#c0392b' }};
-    }
-    .doc-title h2 { color: {{ settings.header_color if settings else '#e74c3c' }}; font-size: 14px; margin: 0; }
-    .content { padding: 12px 18px; }
-    .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
-    .info-box {
-      background: #f8f9fa; padding: 8px 12px; border-radius: 6px;
-      border-right: 3px solid {{ settings.accent_color if settings else '#c0392b' }};
-    }
-    .info-box h3 { color: {{ settings.header_color if settings else '#e74c3c' }}; margin-bottom: 6px; font-size: 9px; }
-    .info-box p { margin: 3px 0; color: #555; font-size: 8px; }
-    .details-table { margin: 10px 0; }
-    .details-table th { background: {{ settings.header_color if settings else '#e74c3c' }}; color: white; padding: 8px 12px; font-size: 9px; }
-    .details-table td { padding: 8px 12px; border-bottom: 1px solid #e0e0e0; font-size: 9px; }
-    .amount-box {
-      margin-top: 12px; text-align: left; background: #f8f9fa;
-      padding: 12px 15px; border-radius: 6px; border-right: 3px solid {{ settings.accent_color if settings else '#c0392b' }};
-    }
-    .footer {
-      background: #f8f9fa; padding: 10px 15px; text-align: center;
-      border-top: 2px solid {{ settings.accent_color if settings else '#c0392b' }};
-    }
-  </style>
-</head>
-<body class="invoice-print">
+{% extends 'layouts/base_print.html' %}
+{% from 'macros/print_components.html' import render_header, render_partner_card, render_financial_summary, render_signatures %}
+
 {% set export_url = url_for('printing.print_document_pdf', doc_type='expense', id=expense.id) if expense else none %}
-{% include 'partials/print_action_bar.html' %}
-<div class="erp-watermark" aria-hidden="true"><span>{{ settings.watermark_text if settings is defined and settings and settings.watermark_text else (developer_name or t('Default_Watermark')) }}</span></div>
-  <div class="invoice">
-    <div class="header">
-      {% include 'partials/print_tenant_logo.html' %}
-      <div class="company-name">{{ settings.company_name_ar or tenant_name_ar or company_name_ar }}</div>
-      <div class="company-info">
-        <div>{{ settings.address_ar or tenant_address or '' }}</div>
-        <div><i class="fas fa-phone" aria-hidden="true"></i> {{ settings.phone_1 or tenant_phone or '' }} {% if settings.email %} | <i class="fas fa-envelope" aria-hidden="true"></i> {{ settings.email }}{% endif %}</div>
-        {% if settings and settings.tax_number %}<div>{{ t('الرقم') }} {{ t('الضريبي') }}: {{ settings.tax_number }}</div>{% endif %}
-        {% if expense.branch %}<div><i class="fas fa-building" aria-hidden="true"></i> {{ t('Branch') }}: {{ expense.branch.name }}</div>{% endif %}
-      </div>
-    </div>
 
-    <div class="doc-title">
-      <h2><i class="fas fa-money-bill-wave" aria-hidden="true"></i> {{ t('Voucher_2') }} {{ t('Expense_3') }}</h2>
-      <div class="invoice-number p-fs-9 p-muted p-mt-4">
-        {{ t('رقم') }} {{ t('Voucher') }}: <strong>{{ expense.expense_number }}</strong> |
-        {{ t('Date') }}: <strong>{{ expense.expense_date.strftime('%Y-%m-%d') if expense.expense_date else '' }}</strong>
-      </div>
-    </div>
+{% block title %}{{ settings.company_name_ar or tenant_name_ar or company_name_ar }} - {{ t('Voucher_2') }} {{ t('Expense_3') }} #{{ expense.expense_number }}{% endblock %}
 
-    <div class="content">
-      <div class="info-grid">
-        <div class="info-box">
-          <h3><i class="fas fa-clipboard-list" aria-hidden="true"></i> {{ t('Details') }} {{ t('Expense_2') }}</h3>
-          <p><strong>{{ t('الفئة') }}:</strong> {{ expense.category.name if expense.category else _('غير محدد') }}</p>
-          <p><strong>{{ t('Description') }}:</strong> {{ expense.description }}</p>
-          {% if expense.description_ar %}<p><strong>{{ t('Description') }} {{ t('In Arabic') }}:</strong> {{ expense.description_ar }}</p>{% endif %}
-          <p><strong>{{ t('Name_2') }} {{ t('Supplier') }}/{{ t('الجهة') }}:</strong> {{ expense.supplier_name or '-' }}</p>
-        </div>
-        <div class="info-box">
-          <h3><i class="fas fa-credit-card" aria-hidden="true"></i> {{ t('Amounts') }}</h3>
-          <p><strong>{{ t('Amount') }}:</strong> {{ format_currency(expense.amount, expense.currency) }}</p>
-          <p><strong>{{ t('Price_2') }} {{ t('Exchange') }}:</strong> {{ "{:,.6f}".format(expense.exchange_rate) }}</p>
-          <p><strong>{{ t('Amount') }} بـ{{ tenant_currency_name_ar or tenant_default_currency }}:</strong> <strong style="color:{{ settings.header_color if settings else '#e74c3c' }};">{{ format_currency(expense.base_amount or expense.amount_aed) }}</strong></p>
-          <p><strong>{{ t('طريقة') }} {{ t('Payment_2') }}:</strong> {{ expense.payment_method or '-' }}</p>
-        </div>
-      </div>
+{% block content %}
+{# ── Branding / document identity — resolved from the pinned tenant profile ── #}
+{% set _company_name = (settings.company_name_ar if settings and settings.company_name_ar else none) or tenant_name_ar or company_name_ar or (print_branding.company_name_ar if print_branding is defined and print_branding else none) %}
+{% set _company_meta = {
+  'address': (settings.address_ar if settings and settings.address_ar else none) or tenant_address or '',
+  'phone': (settings.phone_1 if settings and settings.phone_1 else none) or tenant_phone or '',
+  'email': settings.email if settings and settings.email else '',
+  'tax_number': settings.tax_number if settings and settings.tax_number else ''
+} %}
+{% set _logo = none %}
+{% if settings is not defined or settings is none or settings.show_logo != false %}
+  {% set _doc_logo = tenant_document_logo(settings, print_tenant_id|default(none)) %}
+  {% if _doc_logo %}
+    {% set _logo = _doc_logo if _doc_logo.startswith('http') else url_for('static', filename=_doc_logo) %}
+  {% endif %}
+{% endif %}
 
-      <div class="info-grid">
-        <div class="info-box">
-          <h3><i class="fas fa-tag" aria-hidden="true"></i> {{ t('Info_2') }} {{ t('Additional') }}</h3>
-          <p><strong>{{ t('رقم') }} {{ t('المرجع') }}:</strong> {{ expense.reference_number or '-' }}</p>
-          <p><strong>{{ t('رقم') }} {{ t('Cheque') }}:</strong> {{ expense.cheque_number or '-' }}</p>
-        </div>
-        <div class="info-box">
-          <h3><i class="fas fa-university" aria-hidden="true"></i> {{ t('Details') }} {{ t('Bank') }}</h3>
-          <p><strong>{{ t('Name_2') }} {{ t('Bank') }}:</strong> {{ expense.bank_name or '-' }}</p>
-          <p><strong>{{ t('History') }} {{ t('Cheque') }}:</strong> {{ expense.cheque_date.strftime('%Y-%m-%d') if expense.cheque_date else '-' }}</p>
-        </div>
-      </div>
+{% set _currency = expense.currency or tenant_default_currency or 'AED' %}
+{% set _base_currency = tenant_default_currency or tenant_base_currency or _currency %}
+{% set _base_amount = expense.base_amount or expense.amount_aed or expense.amount %}
+{% set _status_raw = expense.status or 'confirmed' %}
+{% set _status_label = {'confirmed': t('Confirmed'), 'draft': t('Draft'), 'cancelled': t('Cancelled')}.get(_status_raw, _status_raw) %}
+{% if expense.is_reversed %}
+  {% set _status_label = t('Cancelled') %}
+{% endif %}
+{% set _paid = paid_amount if paid_amount is defined else (paid if paid is defined else none) %}
+{% set _balance = balance if balance is defined else (balance_due if balance_due is defined else none) %}
 
-      <div class="amount-box">
-        <p class="p-m-0 p-fs-10"><strong>{{ t('Amount') }} {{ t('Total_3') }}:</strong> <span style="font-size:14px;color:{{ settings.header_color if settings else '#e74c3c' }};">{{ format_currency(expense.base_amount or expense.amount_aed) }}</span></p>
-        {% if expense.amount_in_words %}
-        <p class="p-mb-5-0 p-fs-9 p-muted"><strong>{{ t('Amount') }} {{ t('بالحروف') }}:</strong> {{ expense.amount_in_words }}</p>
-        {% endif %}
-      </div>
+{{ render_header(
+  company_name=_company_name,
+  company_meta=_company_meta,
+  document_name=t('Voucher_2') ~ ' ' ~ t('Expense_3'),
+  document_number=expense.expense_number,
+  document_date=expense.expense_date,
+  logo_src=_logo
+) }}
 
-      {% if expense.notes %}
-      <div class="p-notice p-notice-warn">
-        <p class="p-fs-9 p-warn p-m-0"><i class="fas fa-comment" aria-hidden="true"></i> {{ t('Notes') }}: {{ expense.notes }}</p>
-      </div>
-      {% endif %}
+{% set _extra_meta = {
+  t('Details') ~ ' ' ~ t('Expense_2'): expense.category.name if expense.category else t('Not_Available'),
+  t('Description'): expense.description,
+  t('Payment_Method'): expense.payment_method or t('Not_Available'),
+  t('Status'): _status_label,
+  t('Reference'): expense.reference_number or t('Not_Available'),
+  t('Amount') ~ ' ' ~ t('Exchange'): '{:,.6f}'.format(expense.exchange_rate or 0),
+  t('Amount') ~ ' ' ~ _base_currency: format_currency(_base_amount),
+  t('User'): print_user_name or (expense.user.username if expense.user else t('Not_Available'))
+} %}
+{% if expense.description_ar %}
+  {% set _ = _extra_meta.update({t('Description') ~ ' ' ~ t('In Arabic'): expense.description_ar}) %}
+{% endif %}
+{% if expense.branch %}
+  {% set _ = _extra_meta.update({t('Branch'): expense.branch.name}) %}
+{% endif %}
+{% if expense.wht_amount and expense.wht_amount > 0 %}
+  {% set _ = _extra_meta.update({t('Tax'): format_currency(expense.wht_amount, _currency)}) %}
+{% endif %}
+{% if _paid is not none %}
+  {% set _ = _extra_meta.update({t('Paid'): format_currency(_paid, _currency)}) %}
+{% endif %}
+{% if _balance is not none %}
+  {% set _ = _extra_meta.update({t('Balance'): format_currency(_balance, _currency)}) %}
+{% endif %}
+{% if approver_name is defined and approver_name %}
+  {% set _ = _extra_meta.update({t('الاعتماد'): approver_name}) %}
+{% endif %}
 
-      <div class="p-totals-10">
-        <div class="p-center">
-          <div class="p-sig">{{ t('توقيع') }} {{ t('Exchange') }}</div>
-        </div>
-        <div class="p-center">
-          <div class="p-sig">{{ t('توقيع') }} {{ t('المحاسب') }}</div>
-        </div>
-        <div class="p-center">
-          <div class="p-sig">{{ t('الختم') }}</div>
-        </div>
-      </div>
-    </div>
+{{ render_partner_card(
+  partner_label=t('Supplier') ~ '/' ~ t('الجهة'),
+  name=expense.supplier_name or t('Not_Available'),
+  extra_meta=_extra_meta
+) }}
 
-    <div class="footer">
-      <p>{{ t('شكراً') }} {{ t('لتعاملكم') }} {{ t('معنا') }}</p>
-      <p class="p-note-faint">{{ t('User') }}: {{ print_user_name or (expense.user.username if expense.user else '-') }}</p>
-      {% include 'partials/print_developer_footer.html' %}
-    </div>
+{% set _wht = expense.wht_amount or 0 %}
+{{ render_financial_summary(
+  subtotal=expense.amount or 0,
+  discount=0,
+  tax=_wht,
+  shipping=0,
+  total=(expense.amount or 0) - _wht,
+  currency=_currency
+) }}
+
+<div class="print-voucher-amount">
+  <div class="amount-label">{{ t('Amount') }} {{ t('Total_3') }} ({{ _base_currency }})</div>
+  <div class="amount-value amount">{{ format_currency(_base_amount) }}</div>
+</div>
+
+<div class="print-partner-grid">
+  <div class="print-partner-card">
+    <div class="partner-label">{{ t('Details') }} {{ t('Cheque') }}</div>
+    <div class="partner-meta"><strong>{{ t('رقم') }} {{ t('Cheque') }}:</strong> <span class="code">{{ expense.cheque_number or t('Not_Available') }}</span></div>
+    <div class="partner-meta"><strong>{{ t('History') }} {{ t('Cheque') }}:</strong> <span class="date">{{ format_date(expense.cheque_date) if expense.cheque_date else t('Not_Available') }}</span></div>
   </div>
-{% include 'partials/print_meta_line.html' %}
-{% include 'partials/print_handlers.html' %}
-</body>
-</html>
+  <div class="print-partner-card">
+    <div class="partner-label">{{ t('Details') }} {{ t('Bank') }}</div>
+    <div class="partner-meta"><strong>{{ t('Name_2') }} {{ t('Bank') }}:</strong> {{ expense.bank_name or t('Not_Available') }}</div>
+    <div class="partner-meta"><strong>{{ t('Tax_Number') }}:</strong> <span class="code">{{ _company_meta.tax_number or t('Not_Available') }}</span></div>
+  </div>
+</div>
+
+{% if expense.notes %}
+<div class="print-notes-block">
+  <strong>{{ t('Notes') }}:</strong> {{ expense.notes }}
+</div>
+{% endif %}
+
+{# Amount in words is rendered once by the unified QR/words partial. #}
+{% set _words = expense.amount_in_words if expense.amount_in_words is defined and expense.amount_in_words else (number_to_arabic_words(_base_amount, _base_currency) if number_to_arabic_words is defined else none) %}
+{% set amount_in_words = _words %}
+{% include 'partials/print_unified_amount_qr.html' %}
+
+{{ render_signatures([t('توقيع') ~ ' ' ~ t('Exchange'), t('توقيع') ~ ' ' ~ t('المحاسب'), t('الختم')]) }}
+
+<div class="print-footer">
+  <p>{{ t('شكراً') }} {{ t('لتعاملكم') }} {{ t('معنا') }}</p>
+</div>
+
+{% include 'partials/print_developer_footer.html' %}
+{% endblock %}

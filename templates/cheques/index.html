@@ -201,6 +201,33 @@
           <i class="fas fa-bell mr-1" aria-hidden="true"></i>{{ t('Alerts') }}
         </a>
       </div>
+      <form method="GET" action="{{ url_for('cheques.index') }}" class="form-row mt-3 align-items-end">
+        <div class="col-md-3">
+          <label for="chequeTypeFilter">{{ t('النوع') }}</label>
+          <select class="form-control" id="chequeTypeFilter" name="type">
+            <option value="">{{ t('الكل') }}</option>
+            <option value="incoming" {% if request.args.get('type') == 'incoming' %}selected{% endif %}>{{ t('Income_3') }}</option>
+            <option value="outgoing" {% if request.args.get('type') == 'outgoing' %}selected{% endif %}>{{ t('Expense') }}</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label for="chequeStatusFilter">{{ t('Status') }}</label>
+          <select class="form-control" id="chequeStatusFilter" name="status">
+            <option value="">{{ t('الكل') }}</option>
+            {% for status_value, status_label in [('pending', t('Pending')), ('deposited', t('مودع')), ('under_collection', t('تحت التحصيل')), ('cleared', t('تم الصرف')), ('bounced', t('Returned_2')), ('cancelled', t('Cancelled'))] %}
+            <option value="{{ status_value }}" {% if request.args.get('status') == status_value %}selected{% endif %}>{{ status_label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label for="chequeSearchFilter">{{ t('Search_2') }}</label>
+          <input type="search" class="form-control" id="chequeSearchFilter" name="search"
+                 value="{{ request.args.get('search', '') }}" placeholder="{{ t('رقم الشيك أو البنك أو الطرف') }}">
+        </div>
+        <div class="col-md-2">
+          <button type="submit" class="btn btn-primary btn-block">{{ t('تصفية') }}</button>
+        </div>
+      </form>
     </div>
   </div>
 </div>
@@ -218,7 +245,9 @@
             <th><i class="fas fa-user mr-2" aria-hidden="true"></i>{{ t('الطرف') }}</th>
             <th><i class="fas fa-money-bill-wave mr-2" aria-hidden="true"></i>{{ t('Amount') }}</th>
             <th><i class="far fa-calendar mr-2" aria-hidden="true"></i>{{ t('Due') }}</th>
+            {% if show_branch_columns %}
             <th><i class="fas fa-code-branch mr-2" aria-hidden="true"></i>{{ t('Branch') }}</th>
+            {% endif %}
             <th><i class="fas fa-info-circle mr-2" aria-hidden="true"></i>{{ t('Status') }}</th>
             <th class="text-center"><i class="fas fa-cog mr-2" aria-hidden="true"></i>{{ t('الإجراءات') }}</th>
           </tr>
@@ -283,6 +312,7 @@
               {% endif %}
               {% endif %}
             </td>
+            {% if show_branch_columns %}
             <td>
               {% if cheque.branch %}
                 <span class="badge badge-light border">{{ cheque.branch.name }}{% if cheque.branch.code %} ({{ cheque.branch.code }}){% endif %}</span>
@@ -290,10 +320,15 @@
                 <span class="text-muted">-</span>
               {% endif %}
             </td>
+            {% endif %}
             <td>
               {% if cheque.status == 'pending' %}
                 <span class="badge badge-warning">
                   <i class="fas fa-clock mr-1" aria-hidden="true"></i>{{ t('Pending') }}
+                </span>
+              {% elif cheque.status == 'deposited' %}
+                <span class="badge badge-primary">
+                  <i class="fas fa-university mr-1" aria-hidden="true"></i>{{ t('مودع') }} في {{ t('Bank') }}
                 </span>
               {% elif cheque.status == 'cleared' %}
                 <span class="badge badge-success">
@@ -316,21 +351,27 @@
             <td class="text-center">
               <div class="btn-group btn-group-sm">
                 <a href="{{ url_for('cheques.view', id=cheque.id) }}" 
-                   class="btn btn-info" title="{{ t('View') }}">
+                   class="btn btn-info" title="{{ t('View') }}" aria-label="{{ t('عرض الشيك') }} {{ cheque.cheque_bank_number }}">
                   <i class="fas fa-eye" aria-hidden="true"></i>
                 </a>
                 {% if cheque.status == 'pending' %}
                 <a href="{{ url_for('cheques.edit', id=cheque.id) }}" 
-                   class="btn btn-warning" title="{{ t('Edit') }}">
+                   class="btn btn-warning" title="{{ t('Edit') }}" aria-label="{{ t('تعديل الشيك') }} {{ cheque.cheque_bank_number }}">
                   <i class="fas fa-edit" aria-hidden="true"></i>
                 </a>
                 {% endif %}
                 <button type="button" class="btn btn-danger" 
-                        data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|tojson}}" 
-                        title="{{ t('Delete') }}">
+                        data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|tojson|forceescape}}" 
+                        title="{{ t('Delete') }}" aria-label="{{ t('حذف الشيك') }} {{ cheque.cheque_bank_number }}">
                   <i class="fas fa-trash" aria-hidden="true"></i>
                 </button>
               </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="9" class="text-center text-muted py-4">
+              <i class="fas fa-inbox mr-2" aria-hidden="true"></i>{{ t('لا توجد شيكات مطابقة للبحث أو التصفية الحالية') }}
             </td>
           </tr>
           {% endfor %}

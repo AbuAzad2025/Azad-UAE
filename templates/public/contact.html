@@ -202,10 +202,13 @@
     {% set platform_name_en = config.COMPANY_NAME or t('Company_Name') %}
     {% set platform_logo = config.COMPANY_LOGO or 'assets/platform/azad/logos/logo.png' %}
     {% set _company_name = platform_name_ar if not is_en else platform_name_en %}
+    {% set _wa_number = developer_whatsapp_link or config.DEVELOPER_WHATSAPP or '' %}
+    {% set _phone = developer_phone or config.DEVELOPER_PHONE or '' %}
+    {% set _email = developer_email or config.DEVELOPER_EMAIL or '' %}
 
     <div class="ic-1">
 
-        <a href="{{ url_for('language.set_language', lang='en' if session.get('language', 'ar') == 'ar' else 'ar') }}" class="btn ic-2">
+        <a href="{{ url_for('language.set_language', lang='en' if session.get('language', 'ar') == 'ar' else 'ar', next=request.full_path) }}" class="btn ic-2">
 
             <i class="fas fa-globe ml-2" aria-hidden="true"></i>{{ 'English' if session.get('language', 'ar') == 'ar' else 'العربية' }}
 
@@ -258,7 +261,7 @@
 
                 <h3>{{ t('WhatsApp') }}</h3>
 
-                <a href="https://wa.me/{{ developer_whatsapp_link }}" target="_blank" rel="noopener noreferrer">{{ developer_whatsapp or config.DEVELOPER_WHATSAPP or '—' }}</a>
+                {% if _wa_number %}<a href="https://wa.me/{{ _wa_number }}" target="_blank" rel="noopener noreferrer">{{ _wa_number }}</a>{% else %}<span>—</span>{% endif %}
 
                 <p class="ic-3">{{ developer_name_ar or developer_name or t('Company_Name') }}</p>
 
@@ -271,7 +274,7 @@
 
                 <h3>{{ t('Phone') }}</h3>
 
-                <a href="tel:{{ developer_phone or config.DEVELOPER_PHONE }}">{{ developer_phone or config.DEVELOPER_PHONE or '—' }}</a>
+                {% if _phone %}<a href="tel:{{ _phone }}">{{ _phone }}</a>{% else %}<span>—</span>{% endif %}
 
                 <p class="ic-3">{{ t('Available_24_7') }}</p>
 
@@ -284,7 +287,7 @@
 
                 <h3>{{ t('Email') }}</h3>
 
-                <a href="mailto:{{ developer_email or config.DEVELOPER_EMAIL }}">{{ developer_email or config.DEVELOPER_EMAIL or '—' }}</a>
+                {% if _email %}<a href="mailto:{{ _email }}">{{ _email }}</a>{% else %}<span>—</span>{% endif %}
 
                 <p class="ic-3">{{ t('For_Inquiries') }}</p>
 
@@ -308,9 +311,9 @@
 
             <p class="ic-6"><strong>{{ t('Technical_Support') }}:</strong> {{ developer_credit or config.DEVELOPER_CREDIT }}</p>
 
-            <a href="https://wa.me/{{ developer_whatsapp_link }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-light">{{ t('Developer_WhatsApp') }}</a>
+            {% if _wa_number %}<a href="https://wa.me/{{ _wa_number }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-light">{{ t('Developer_WhatsApp') }}</a>{% endif %}
 
-            <a href="mailto:{{ developer_email or config.DEVELOPER_EMAIL }}" class="btn btn-outline-light ml-2">{{ t('Developer_Email') }}</a>
+            {% if _email %}<a href="mailto:{{ _email }}" class="btn btn-outline-light ml-2">{{ t('Developer_Email') }}</a>{% endif %}
 
         </div>
 
@@ -325,17 +328,21 @@
 
             <div class="ic-9">
 
-                <a href="https://wa.me/{{ developer_whatsapp_link }}?text={{ t('WA_Msg_Sales') | urlencode }}" class="ic-10" target="_blank" rel="noopener noreferrer">
+                {% if _wa_number %}
+                <a href="https://wa.me/{{ _wa_number }}?text={{ t('WA_Msg_Sales') | urlencode }}" class="ic-10" target="_blank" rel="noopener noreferrer">
 
                     <i class="fab fa-whatsapp ml-2" aria-hidden="true"></i> {{ t('Buy_Via_WhatsApp') }}
 
                 </a>
+                {% endif %}
 
-                <a href="mailto:{{ developer_email or config.DEVELOPER_EMAIL }}?subject={{ t('Email_Subject_Sales') | urlencode }}" class="ic-11">
+                {% if _email %}
+                <a href="mailto:{{ _email }}?subject={{ t('Email_Subject_Sales') | urlencode }}" class="ic-11">
 
                     <i class="fas fa-envelope ml-2" aria-hidden="true"></i> {{ t('Buy_Code_Or_Customize') }}
 
                 </a>
+                {% endif %}
 
             </div>
 

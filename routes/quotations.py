@@ -1,3 +1,5 @@
+import inspect
+import re
 from decimal import Decimal
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
@@ -10,7 +12,7 @@ from services.quotation_service import QuotationService
 from utils.branching import branch_scope_id
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import safe_error
+from utils.error_messages import ErrorCategory, refuse, safe_error
 from utils.tenanting import get_active_tenant_id
 
 quotations_bp = Blueprint("quotations", __name__, url_prefix="/quotations")
@@ -24,6 +26,30 @@ def index():
     tid = get_active_tenant_id(current_user)
     quotations = QuotationService.list_quotations(tid, filters, branch_id=branch_scope_id())
     return render_template("quotations/index.html", quotations=quotations)
+
+
+def _call_api_view(view, *args):
+    """Run an existing api.py search view without re-applying its decorator.
+
+    The unified search handlers in routes/api.py are guarded by
+    ``view_reports``. A sales/quotation picker is available to everybody who
+    can manage sales, so the alias below owns that permission check and calls
+    the *view body* directly instead of going through its decorator again.
+    ``inspect.unwrap`` follows the ``@wraps`` chain to the undecorated function,
+    so this is the same query/scoping code the reports UI uses — no second
+    search implementation to drift.
+    """
+    return inspect.unwrap(view)(*args)
+
+
+@quotations_bp.route("/api/search")
+@login_required
+@permission_required("manage_sales")
+def api_search_alias():
+    """Unified product/customer search for sales and quotation line pickers."""
+    from routes.api import api_search
+
+    return _call_api_view(api_search)
 
 
 @quotations_bp.route("/create", methods=["GET", "POST"])
@@ -99,7 +125,7 @@ def send(quotation_id):
             QuotationService.send_quotation(q)
         flash(gettext("تم إرسال عرض السعر"), "success")
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        refuse(e, context="quotation send", category=ErrorCategory.BUSINESS)
     return redirect(url_for("quotations.detail", quotation_id=q.id))
 
 
@@ -113,7 +139,7 @@ def accept(quotation_id):
             QuotationService.accept_quotation(q)
         flash(gettext("تم قبول عرض السعر"), "success")
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        refuse(e, context="quotation accept", category=ErrorCategory.BUSINESS)
     return redirect(url_for("quotations.detail", quotation_id=q.id))
 
 
@@ -127,7 +153,7 @@ def reject(quotation_id):
             QuotationService.reject_quotation(q)
         flash(gettext("تم رفض عرض السعر"), "success")
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        refuse(e, context="quotation reject", category=ErrorCategory.BUSINESS)
     return redirect(url_for("quotations.detail", quotation_id=q.id))
 
 
@@ -182,7 +208,7 @@ def convert(quotation_id):
         # second time.
         return redirect(url_for("sales.view", id=sale.id))
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        refuse(e, context="quotation convert", category=ErrorCategory.BUSINESS)
     return redirect(url_for("quotations.detail", quotation_id=q.id))
 
 
@@ -197,14 +223,19 @@ def duplicate(quotation_id):
         flash(gettext("تم نسخ عرض السعر"), "success")
         return redirect(url_for("quotations.detail", quotation_id=new_q.id))
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        refuse(e, context="quotation duplicate", category=ErrorCategory.BUSINESS)
     return redirect(url_for("quotations.detail", quotation_id=q.id))
 
 
 def _parse_quotation_form(form):
+    # Deleting a line renumbers the DOM, but a browser can still submit a form
+    # with a gap (autofill, a restored draft, two tabs). A ``while`` loop that
+    # stops at the first missing index silently dropped every later line, and
+    # the quotation was saved with only its first rows. Collect *all* numeric
+    # suffixes instead, sort them, and keep the original index as sort_order.
+    indexes = sorted({int(match.group(1)) for key in form if (match := re.fullmatch(r"lines-(\d+)-product_id", key))})
     lines = []
-    idx = 0
-    while f"lines-{idx}-product_id" in form:
+    for idx in indexes:
         lines.append(
             {
                 "product_id": form.get(f"lines-{idx}-product_id"),
@@ -216,7 +247,6 @@ def _parse_quotation_form(form):
                 "sort_order": idx,
             }
         )
-        idx += 1
 
     return {
         "customer_id": form.get("customer_id"),

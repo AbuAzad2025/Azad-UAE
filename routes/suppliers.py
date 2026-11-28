@@ -3,6 +3,9 @@
 إدارة الموردين: عرض، إضافة، تعديل، تقارير
 """
 
+import re
+from urllib.parse import urlparse
+
 from flask import (
     Blueprint,
     current_app,
@@ -42,6 +45,21 @@ def safe_float(value, default=0.0):
         return default
 
 
+_WEBSITE_SCHEME_RE = re.compile(r"https?")
+
+
+def _safe_website_url(value: object) -> str:
+    """Keep only http(s) URLs; a javascript:/data: URL is cleared."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not text:
+        return ""
+    try:
+        scheme = urlparse(text).scheme.lower()
+    except ValueError:
+        return ""
+    return text if _WEBSITE_SCHEME_RE.fullmatch(scheme) else ""
+
+
 def _scoped_supplier_query():
     return SupplierService.scoped_suppliers_query(branch_id=branch_scope_id())
 
@@ -78,8 +96,12 @@ def index():
     per_page = request.args.get("per_page", 20, type=int)
     search = request.args.get("search", "", type=str)
     supplier_type = request.args.get("type", "", type=str)
+    verified_filter = request.args.get("verified", "", type=str)
+    include_inactive = request.args.get("include_inactive", "0") in {"1", "true", "yes", "on"}
 
-    query = _scoped_supplier_query().filter_by(is_active=True)
+    query = _scoped_supplier_query()
+    if not include_inactive:
+        query = query.filter_by(is_active=True)
 
     if search:
         search_filter = f"%{search}%"
@@ -94,6 +116,8 @@ def index():
 
     if supplier_type:
         query = query.filter_by(supplier_type=supplier_type)
+    if verified_filter == "verified":
+        query = query.filter_by(is_verified=True)
 
     pagination = query.order_by(Supplier.name).paginate(page=page, per_page=per_page, error_out=False)
 
@@ -115,6 +139,10 @@ def index():
         pagination=pagination,
         stats=stats,
         show_branch_columns=show_branch_columns,
+        search=search,
+        type_filter=supplier_type,
+        verified_filter=verified_filter,
+        include_inactive=include_inactive,
     )
 
 
@@ -172,7 +200,7 @@ def create():
                 phone=normalize_phone_optional(request.form.get("phone")) or "",
                 phone2=normalize_phone_optional(request.form.get("phone2"), field_label="phone2") or "",
                 email=request.form.get("email") or "",
-                website=request.form.get("website") or "",
+                website=_safe_website_url(request.form.get("website")),
                 address=request.form.get("address") or "",
                 city=request.form.get("city") or "",
                 country=request.form.get("country", "PS"),
@@ -296,7 +324,7 @@ def edit(**kwargs):
             supplier.phone = normalize_phone_optional(request.form.get("phone"))
             supplier.phone2 = normalize_phone_optional(request.form.get("phone2"), field_label="phone2")
             supplier.email = request.form.get("email")
-            supplier.website = request.form.get("website")
+            supplier.website = _safe_website_url(request.form.get("website"))
             supplier.address = request.form.get("address")
             supplier.city = request.form.get("city")
             supplier.country = request.form.get("country")
@@ -420,6 +448,12 @@ def statement(**kwargs):
 
     date_from = request.args.get("date_from", type=str)
     date_to = request.args.get("date_to", type=str)
+    if date_from and date_to and date_from > date_to:
+        flash(
+            gettext("⚠️ تاريخ البداية بعد تاريخ النهاية — تم تبديلهما تلقائياً."),
+            "warning",
+        )
+        date_from, date_to = date_to, date_from
 
     tid = get_active_tenant_id(current_user)
     purchases_q = supplier.purchases.filter_by(status="confirmed", tenant_id=tid)
@@ -594,11 +628,17 @@ def statement(**kwargs):
             running_balance += t["debit"] - t["credit"]
         t["balance"] = running_balance
 
+    # KPIs must describe the period actually shown, not the lifetime totals
+    # stored on the supplier row (which ignore both date filters and branch
+    # scope).
+    period_purchases_total = sum(t["debit"] for t in transactions if t["type"] in {"purchase", "maintenance_purchase"})
+
     return render_template(
         "suppliers/statement.html",
         supplier=supplier,
         transactions=transactions,
         final_balance=running_balance,
+        period_purchases_total=period_purchases_total,
         filters={"date_from": date_from or "", "date_to": date_to or ""},
     )
 

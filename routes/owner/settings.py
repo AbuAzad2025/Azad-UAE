@@ -1,6 +1,7 @@
 """Settings, configuration, and communication routes for the owner blueprint."""
 
 import logging
+import re
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -18,6 +19,7 @@ from services.owner_ops_service import OwnerOpsService
 from utils.db_safety import atomic_transaction
 from utils.error_messages import ErrorCategory, ErrorMessages, refuse
 from utils.helpers import save_uploaded_file
+from utils.invoice_profile import safe_website_url as _safe_website_url
 from utils.regional_defaults import FALLBACK_CURRENCY
 
 _ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
@@ -50,6 +52,62 @@ from .common import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Operator-supplied colours land in CSS declarations and websites land in
+# href attributes. Both are validated here, at the write boundary, so a
+# crafted form field can never become a stylesheet or URL on another tenant.
+_HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")
+_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+# Operator-supplied country labels are normalized to the four statutory VAT
+# countries the rest of the system understands. Free text that is not one of
+# these keeps the tenant's existing VAT country instead of becoming a second
+# source of truth for the statutory rate.
+_COUNTRY_ALIASES = {
+    "PS": {"ps", "pal", "pse", "palestine", "palestinian territories"},
+    "IL": {"il", "isr", "israel"},
+    "AE": {"ae", "are", "uae", "united arab emirates"},
+    "SA": {"sa", "sau", "saudi arabia", "kingdom of saudi arabia"},
+}
+
+
+def _normalize_vat_country(value: object, fallback: str = "PS") -> str:
+    raw = str(value or "").strip().upper()[:2]
+    if raw in {"PS", "IL", "AE", "SA"}:
+        return raw
+    label = str(value or "").strip().lower()
+    for code, aliases in _COUNTRY_ALIASES.items():
+        if label in aliases:
+            return code
+    return fallback if fallback in {"PS", "IL", "AE", "SA"} else "PS"
+
+
+def _safe_css_color(value: object, default: str) -> str:
+    """Keep only #RRGGBB/#RRGGBBAA; anything else falls back to ``default``."""
+    text = value.strip() if isinstance(value, str) else ""
+    return text if _HEX_COLOR_RE.fullmatch(text) else default
+
+
+def _mirror_integration_config(service: str, config: dict) -> None:
+    """Mirror a legacy settings page into the config IntegrationService reads.
+
+    The email/SMS/WhatsApp pages used to write SystemSettings columns that no
+    notification code path ever read, while ``IntegrationService`` read a
+    separate ``IntegrationSettings`` row. Writing both from the one form makes
+    the page authoritative without changing the service (which owns the send
+    path). Secrets are written to the config only, never to an audit row.
+    """
+    from datetime import UTC, datetime
+
+    from models.integration_settings import IntegrationSettings
+
+    integration = IntegrationSettings.get_service_config(service)
+    merged = dict(integration.get_config() or {})
+    merged.update(config)
+    integration.enabled = bool(config.get("enabled", getattr(integration, "enabled", False)))
+    integration.set_config(merged)
+    integration.updated_by = current_user.id
+    integration.updated_at = datetime.now(UTC)
 
 
 def _known_template(folder: str, name: str) -> bool:
@@ -88,7 +146,6 @@ def update_integration(service):
     allowed_services = {
         "whatsapp",
         "email",
-        "smtp",
         "redis",
         "currency_api",
         "shipping",
@@ -223,7 +280,11 @@ def update_integration(service):
             )
 
         with atomic_transaction("update_integration"):
-            integration.set_config(config_data)
+            # Editing one field must not erase the other credentials stored
+            # for this service — merge submitted keys into the existing config.
+            from services.integration_service import IntegrationService
+
+            IntegrationService.merge_config(service, config_data)
             integration.updated_by = current_user.id
             integration.updated_at = datetime.now(UTC)
         _invalidate_owner_changes()
@@ -244,6 +305,11 @@ def test_integration(service):
 
     if service not in IntegrationService.TESTABLE_SERVICES:
         abort(404)
+    # A disabled integration must not be testable — the switch is a real
+    # control now, not just a saved field.
+    if not IntegrationService.is_enabled(service, get_active_tenant_id(current_user)):
+        flash(gettext("هذا التكامل معطّل."), "warning")
+        return redirect(url_for("owner.integrations"))
     try:
         if service == "email":
             ok, message = IntegrationService.test_email()
@@ -300,12 +366,25 @@ def company_info():
         abort(404)
 
     if request.method == "POST":
+        slug = (request.form.get("slug") or "").strip().lower()
+        if not _SLUG_RE.fullmatch(slug):
+            flash(gettext("الـ Slug يجب أن يكون أحرفاً لاتينية صغيرة وأرقاماً مع شرطات."), "danger")
+            return redirect(url_for("owner.company_info"))
+        from utils.tenanting import without_tenant_scope
+
+        with without_tenant_scope():
+            clash = Tenant.query.filter(Tenant.slug == slug, Tenant.id != tenant.id).first()
+        if clash is not None:
+            flash(gettext("الـ Slug مستخدم مسبقاً."), "danger")
+            return redirect(url_for("owner.company_info"))
+        country = _normalize_vat_country(request.form.get("country"), tenant.vat_country or "PS")
         try:
             with atomic_transaction("company_info"):
-                tenant.name_ar = request.form.get("name_ar", "").strip()
-                tenant.name_en = request.form.get("name_en", "").strip()
-                tenant.name = tenant.name_en or tenant.name_ar
-                tenant.slug = request.form.get("slug", "").strip()
+                tenant.set_legal_name(
+                    request.form.get("name_ar", "").strip(),
+                    request.form.get("name_en", "").strip(),
+                )
+                tenant.slug = slug
                 from services.industry_service import IndustryService
 
                 business_type = request.form.get("business_type", "general").strip()
@@ -318,12 +397,17 @@ def company_info():
                 tenant.address_ar = request.form.get("address_ar", "").strip()
                 tenant.address_en = request.form.get("address_en", "").strip()
                 tenant.city = request.form.get("city", "").strip()
-                tenant.country = request.form.get("country", "PS")
+                tenant.country = country
                 tenant.phone_1 = request.form.get("phone_1", "").strip()
                 tenant.phone_2 = request.form.get("phone_2", "").strip()
                 tenant.mobile = request.form.get("mobile", "").strip()
                 tenant.email = request.form.get("email", "").strip()
-                tenant.website = request.form.get("website", "").strip()
+                tenant.website = _safe_website_url(request.form.get("website", ""))
+                # The geographic-location input is rendered by the template.
+                # Persist it when the schema carries the column; a deployment
+                # whose migration has not landed keeps the rest of the save.
+                if "location_coords" in request.form and hasattr(tenant, "location_coords"):
+                    tenant.location_coords = (request.form.get("location_coords") or "").strip() or None
 
                 # Legal Info
                 tenant.tax_number = request.form.get("tax_number", "").strip()
@@ -331,10 +415,20 @@ def company_info():
                 tenant.license_number = request.form.get("license_number", "").strip()
 
                 # Branding
-                tenant.brand_color_primary = request.form.get("brand_color_primary", "#007A3D")
-                tenant.brand_color_secondary = request.form.get("brand_color_secondary", "#D4AF37")
+                tenant.brand_color_primary = _safe_css_color(
+                    request.form.get("brand_color_primary", "#007A3D"), "#007A3D"
+                )
+                tenant.brand_color_secondary = _safe_css_color(
+                    request.form.get("brand_color_secondary", "#D4AF37"), "#D4AF37"
+                )
 
                 tenant.updated_by = current_user.id
+            LoggingCore.log_audit(
+                "company_info_saved",
+                "tenants",
+                tenant.id,
+                {"tenant_id": tenant.id, "slug": slug, "country": country},
+            )
             _invalidate_owner_changes()
             flash(gettext("تم حفظ معلومات الشركة بنجاح"), "success")
             return redirect(url_for("owner.company_info"))
@@ -388,6 +482,43 @@ def system_config():
     settings = SystemSettings.get_current()
 
     if request.method == "POST":
+        # Parse every numeric field first and refuse the whole save when any
+        # one is malformed. The old code logged the exception and then flashed
+        # "saved successfully", so a crafted value silently kept the previous
+        # fee while the operator believed it had been changed.
+        errors: list[str] = []
+        parsed: dict[str, Decimal | int] = {}
+
+        def _decimal(name: str, places: str) -> Decimal | None:
+            raw = (request.form.get(name) or "").strip()
+            try:
+                return Decimal(raw or "0").quantize(Decimal(places), rounding=ROUND_HALF_UP)
+            except Exception:
+                errors.append(name)
+                return None
+
+        for name, places in (
+            ("azad_platform_fee_rate", "0.01"),
+            ("subscription_monthly_fee_aed", "0.001"),
+            ("subscription_yearly_fee_aed", "0.001"),
+            ("subscription_perpetual_fee_aed", "0.001"),
+        ):
+            value = _decimal(name, places)
+            if value is not None:
+                parsed[name] = value
+        try:
+            parsed["items_per_page"] = int(request.form.get("items_per_page", 25))
+        except (TypeError, ValueError):
+            errors.append("items_per_page")
+        if errors:
+            refuse(
+                ValueError(gettext(f"قيم غير صالحة: {', '.join(sorted(errors))}")),
+                context="owner system config save",
+                category=ErrorCategory.BUSINESS,
+            )
+            return redirect(url_for("owner.system_config"))
+
+        default_currency = (request.form.get("default_currency") or FALLBACK_CURRENCY).strip().upper()
         try:
             with atomic_transaction("system_config"):
                 settings.enable_sales = request.form.get("enable_sales") == "on"
@@ -407,49 +538,28 @@ def system_config():
                 settings.enable_returns = request.form.get("enable_returns") == "on"
                 settings.enable_ecommerce = request.form.get("enable_ecommerce") == "on"
 
-                # Azad Platform Fees
-                try:
-                    fee_rate = Decimal(str(request.form.get("azad_platform_fee_rate") or "0"))
-                    settings.azad_platform_fee_rate = fee_rate.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-                except Exception:
-                    logger.exception("Failed to parse azad_platform_fee_rate from form data")
-                try:
-                    settings.subscription_monthly_fee_aed = Decimal(
-                        str(request.form.get("subscription_monthly_fee_aed", "0") or "0")
-                    ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-                except Exception:
-                    logger.exception("Failed to parse subscription_monthly_fee_aed from form data")
-                try:
-                    settings.subscription_yearly_fee_aed = Decimal(
-                        str(request.form.get("subscription_yearly_fee_aed", "0") or "0")
-                    ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-                except Exception:
-                    logger.exception("Failed to parse subscription_yearly_fee_aed from form data")
-                try:
-                    settings.subscription_perpetual_fee_aed = Decimal(
-                        str(request.form.get("subscription_perpetual_fee_aed", "0") or "0")
-                    ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-                except Exception:
-                    logger.exception("Failed to parse subscription_perpetual_fee_aed from form data")
-
-                try:
-                    default_currency = request.form.get("default_currency", FALLBACK_CURRENCY)
-                    settings.default_currency = default_currency
-                except Exception:
-                    logger.exception("Failed to parse default_currency from form data")
-                try:
-                    from models import Tenant
-
-                    tenant = Tenant.get_current(user=current_user)
-                    tenant.default_currency = default_currency
-                    tenant.base_currency = default_currency
-                except Exception as exc:
-                    logger.debug("tenant currency sync: %s", exc)
+                # Azad Platform Fees — only validated values reach the row.
+                for name in (
+                    "azad_platform_fee_rate",
+                    "subscription_monthly_fee_aed",
+                    "subscription_yearly_fee_aed",
+                    "subscription_perpetual_fee_aed",
+                ):
+                    setattr(settings, name, parsed[name])
+                # The platform default is not a tenant's base currency. A
+                # tenant owns its own books; changing the global default must
+                # never silently repoint an existing tenant's ledger (P2).
+                settings.default_currency = default_currency
                 settings.default_language = request.form.get("default_language", "ar")
                 settings.timezone = request.form.get("timezone", "Asia/Dubai")
-                settings.items_per_page = int(request.form.get("items_per_page", 25))
-
+                settings.items_per_page = parsed["items_per_page"]
                 settings.updated_by = current_user.id
+            LoggingCore.log_audit(
+                "system_config_saved",
+                "system_settings",
+                getattr(settings, "id", None),
+                {"fields": sorted(parsed) + ["default_currency", "default_language"]},
+            )
             _invalidate_owner_changes()
             flash(gettext("تم حفظ إعدادات النظام بنجاح"), "success")
             return redirect(url_for("owner.system_config"))
@@ -593,6 +703,12 @@ def invoice_settings():
             tenant = db.session.get(Tenant, tid)
             if tenant is None:
                 abort(404)
+            # Only a field that was actually submitted is a request to write it.
+            # An omitted field used to be read as "" and wiped ~15 profile
+            # columns that this particular page never renders (terms, notes,
+            # watermark, social links, …). The template sends hidden inputs for
+            # the fields the operator is intentionally allowed to clear; every
+            # other value survives a partial save.
             data = {
                 key: request.form.get(key, "").strip()
                 for key in (
@@ -634,7 +750,19 @@ def invoice_settings():
                     "instagram_url",
                     "whatsapp_number",
                 )
+                if key in request.form
             }
+            # These values are interpolated into CSS/URLs by print templates.
+            # Validate at the write boundary; an old row or a crafted form
+            # value cannot smuggle a declaration or a javascript: URL.
+            if "website" in data:
+                data["website"] = _safe_website_url(data["website"])
+            if "header_color" in data:
+                data["header_color"] = _safe_css_color(data["header_color"], "#667eea")
+            if "accent_color" in data:
+                data["accent_color"] = _safe_css_color(data["accent_color"], "#764ba2")
+            if "text_color" in data:
+                data["text_color"] = _safe_css_color(data["text_color"], "#333333")
             decimal_opacity = request.form.get("watermark_opacity")
             if decimal_opacity is not None:
                 data["watermark_opacity"] = Decimal(str(decimal_opacity))
@@ -647,13 +775,18 @@ def invoice_settings():
                 "enable_qr_code",
                 "enable_watermark",
             ):
-                data[key] = request.form.get(key) == "on"
-            data["paper_size"] = request.form.get("paper_size", "A4")
-            data["orientation"] = request.form.get("orientation", "portrait")
+                if key in request.form:
+                    data[key] = request.form.get(key) == "on"
+            if "paper_size" in request.form:
+                data["paper_size"] = request.form.get("paper_size", "A4")
+            if "orientation" in request.form:
+                data["orientation"] = request.form.get("orientation", "portrait")
 
             uploaded = {}
+            upload_rejected = False
 
             def _save_upload(field, directory, prefix):
+                nonlocal upload_rejected
                 file = request.files.get(field) if field in request.files else None
                 if not (file and file.filename):
                     return None
@@ -664,8 +797,8 @@ def invoice_settings():
                 try:
                     return save_uploaded_file(file, f"uploads/{directory}", _ALLOWED_IMAGE_EXTENSIONS)
                 except ValueError:
+                    upload_rejected = True
                     current_app.logger.warning("Rejected unsafe upload for %s", field)
-                    flash(gettext("❌ نوع الملف غير مسموح أو حجمه كبير."), "danger")
                     return None
 
             if path := _save_upload("company_logo", "logos", "logo"):
@@ -674,8 +807,27 @@ def invoice_settings():
                 uploaded["watermark_image_path"] = path
             with atomic_transaction("invoice_settings"):
                 save_print_profile(tenant, data, allow_files=uploaded)
+            # Audit the management write, never the values: the profile carries
+            # bank/IBAN and operator-supplied free text. Field names plus the
+            # tenant identity are enough to reconstruct who changed what.
+            LoggingCore.log_audit(
+                "invoice_profile_saved",
+                "tenants",
+                tenant.id,
+                {
+                    "tenant_id": tenant.id,
+                    "fields": sorted(data),
+                    "files": sorted(uploaded),
+                },
+            )
             _invalidate_owner_changes()
-            flash(gettext("تم حفظ إعدادات الترويسات بنجاح"), "success")
+            # The two flashes used to both appear for one upload: a rejection
+            # was immediately followed by "saved successfully". Report one
+            # outcome only — the non-file profile fields still get persisted.
+            if upload_rejected:
+                flash(gettext("❌ نوع الملف غير مسموح أو حجمه كبير. بقية الإعدادات تم حفظها."), "danger")
+            else:
+                flash(gettext("تم حفظ إعدادات الترويسات بنجاح"), "success")
             return redirect(url_for("owner.invoice_settings"))
         except HTTPException:
             raise  # abort(404) for a missing tenant must stay a 404, not a flashed 200
@@ -979,10 +1131,9 @@ def tax_settings():
                     tenant.wht_services_rate = wht_value
                 tenant.enable_import_duties = request.form.get("enable_import_duties") == "on"
                 tenant.enable_tax_categories = request.form.get("enable_tax_categories") == "on"
+                # Clearing a secret is a separate confirmed POST to
+                # clear_tax_secret; saving this form only writes new values.
                 for secret_name in ("zatca_private_key", "zatca_certificate", "zatca_csid", "ita_oauth_token"):
-                    clear = request.form.get("clear_secret")
-                    if clear == secret_name:
-                        TenantSecretsService.delete(tenant.id, secret_name)
                     value = (request.form.get(f"secret_{secret_name}") or "").strip()
                     if value:
                         TenantSecretsService.set(tenant.id, secret_name, value, user_id=current_user.id)
@@ -996,6 +1147,28 @@ def tax_settings():
         except ValueError as exc:
             refuse(exc, context="tenant compliance settings save")
             return redirect(url_for("owner.tax_settings"))
+        LoggingCore.log_audit(
+            "tenant_compliance_saved",
+            "tenants",
+            tenant.id,
+            {
+                "tenant_id": tenant.id,
+                "flags": [
+                    name
+                    for name in (
+                        "enable_einvoice",
+                        "enable_einvoice_credit_notes",
+                        "zatca_phase2_enabled",
+                        "enable_ita_allocation",
+                        "enable_il_pension",
+                        "enable_zakat",
+                        "enable_import_duties",
+                        "enable_tax_categories",
+                    )
+                    if getattr(tenant, name, False)
+                ],
+            },
+        )
         _invalidate_owner_changes()
         flash(gettext("✅ تم تحديث إعدادات الامتثال والفواتير الإلكترونية"), "success")
         return redirect(url_for("owner.tax_settings"))
@@ -1004,7 +1177,7 @@ def tax_settings():
         try:
             with atomic_transaction("tax_settings"):
                 tenant.enable_tax = request.form.get("enable_tax") == "on"
-                tenant.vat_country = (request.form.get("vat_country") or "PS").strip().upper()[:2]
+                tenant.vat_country = _normalize_vat_country(request.form.get("vat_country"), tenant.vat_country or "PS")
                 # No free "playing" with rates: when tax is on, the stored
                 # rate must be the country's statutory rate
                 # (utils/country_tax.py). Anything else is refused so the
@@ -1026,6 +1199,17 @@ def tax_settings():
         except Exception as e:
             refuse(e, context="owner tax settings save")
             return redirect(url_for("owner.tax_settings"))
+        LoggingCore.log_audit(
+            "tenant_vat_settings_saved",
+            "tenants",
+            tenant.id,
+            {
+                "tenant_id": tenant.id,
+                "enable_tax": bool(tenant.enable_tax),
+                "vat_country": tenant.vat_country,
+                "prices_include_vat": bool(tenant.prices_include_vat),
+            },
+        )
         _invalidate_owner_changes()
         flash(gettext("✅ تم تحديث إعدادات الضرائب للشركة الحالية"), "success")
         return redirect(url_for("owner.tax_settings"))
@@ -1039,6 +1223,33 @@ def tax_settings():
     )
 
 
+@owner_bp.route("/tax-settings/<secret_name>/clear", methods=["POST"])
+@owner_required
+def clear_tax_secret(secret_name):
+    """Delete one encrypted compliance secret, with its own CSRF-protected POST.
+
+    The compliance form used to carry ``clear_secret`` buttons that submitted
+    the whole form — a stale POST could wipe a credential as a side effect of
+    saving an unrelated toggle. The UI now confirms and posts here instead.
+    """
+    allowed = ("zatca_private_key", "zatca_certificate", "zatca_csid", "ita_oauth_token")
+    if secret_name not in allowed:
+        abort(404)
+    tenant = Tenant.get_current(user=current_user)
+    if not tenant:
+        flash(gettext("لا توجد شركة نشطة."), "danger")
+        return redirect(url_for("owner.dashboard"))
+
+    from services.tenant_secrets_service import TenantSecretsService
+
+    with atomic_transaction("clear_tax_secret"):
+        TenantSecretsService.delete(tenant.id, secret_name)
+    LoggingCore.log_audit("platform_tax_secret_cleared", "tenants", tenant.id, {"secret": secret_name})
+    _invalidate_owner_changes()
+    flash(gettext("✅ تم مسح السر المخزن."), "success")
+    return redirect(url_for("owner.tax_settings"))
+
+
 @owner_bp.route("/currency-settings", methods=["GET", "POST"])
 @owner_required
 def currency_settings():
@@ -1050,19 +1261,19 @@ def currency_settings():
                 settings = SystemSettings.get_current()
 
                 default_currency = request.form.get("default_currency", FALLBACK_CURRENCY)
+                # A tenant's base currency belongs to that tenant, not to the
+                # platform-wide default (P2). No tenant row is written here.
                 settings.default_currency = default_currency
-                try:
-                    from models import Tenant
-
-                    tenant = Tenant.get_current(user=current_user)
-                    tenant.default_currency = default_currency
-                    tenant.base_currency = default_currency
-                except Exception as exc:
-                    logger.debug("tenant currency settings sync: %s", exc)
                 settings.auto_update_rates = request.form.get("auto_update_rates") == "on"
         except Exception as e:
             refuse(e, context="owner currency settings save")
             return redirect(url_for("owner.currency_settings"))
+        LoggingCore.log_audit(
+            "currency_settings_saved",
+            "system_settings",
+            getattr(settings, "id", None),
+            {"fields": ["default_currency", "auto_update_rates"]},
+        )
         _invalidate_owner_changes()
         flash(gettext("✅ تم تحديث إعدادات العملات"), "success")
         return redirect(url_for("owner.currency_settings"))
@@ -1090,7 +1301,10 @@ def exchange_rates():
     from services.exchange_rate_service import ExchangeRateService
 
     today = date.today().isoformat()
-    tenant_id = getattr(current_user, "tenant_id", None)
+    # Owner sessions carry tenant_id=NULL: one active-tenant resolution is the
+    # scope for the GET list, the save and the delete. Using the raw column for
+    # reads/deletes made an owner see (and remove) records from the wrong scope.
+    tenant_id = get_active_tenant_id(current_user)
 
     if request.method == "POST":
         action = request.form.get("action", "save")
@@ -1105,9 +1319,7 @@ def exchange_rates():
                         from_currency=from_currency,
                         to_currency=to_currency,
                         rate=rate_val,
-                        # owner_required users have tenant_id=NULL; the active
-                        # tenant is the one carried in the session.
-                        tenant_id=get_active_tenant_id(current_user),
+                        tenant_id=tenant_id,
                         created_by=current_user.id,
                     )
                 if result.get("ok"):
@@ -1162,12 +1374,25 @@ def payment_gateways():
         _invalidate_owner_changes()
 
     if request.method == "POST":
+        gateway_fields = (
+            "stripe_publishable_key",
+            "stripe_secret_key",
+            "paypal_client_id",
+            "paypal_client_secret",
+            "nowpayments_api_key",
+        )
         with atomic_transaction("payment_gateway_update"):
-            vault.stripe_publishable_key = request.form.get("stripe_publishable_key")
-            vault.stripe_secret_key = request.form.get("stripe_secret_key")
-            vault.paypal_client_id = request.form.get("paypal_client_id")
-            vault.paypal_client_secret = request.form.get("paypal_client_secret")
-            vault.nowpayments_api_key = request.form.get("nowpayments_api_key")
+            for field in gateway_fields:
+                if field in request.form:
+                    setattr(vault, field, request.form.get(field))
+        # Never put a credential in the audit row — record only which fields
+        # were submitted and whether a value was supplied for each.
+        LoggingCore.log_audit(
+            "payment_gateways_saved",
+            "payment_vault",
+            vault.id,
+            {"submitted": sorted(f for f in gateway_fields if f in request.form)},
+        )
         _invalidate_owner_changes()
         flash(gettext("✅ تم تحديث إعدادات بوابات الدفع"), "success")
         return redirect(url_for("owner.payment_gateways"))
@@ -1189,6 +1414,20 @@ def email_settings():
                 settings.smtp_password = request.form.get("smtp_password")
                 settings.smtp_use_tls = request.form.get("smtp_use_tls") == "on"
                 settings.email_from = request.form.get("email_from")
+                encryption = "tls" if settings.smtp_use_tls else "none"
+                _mirror_integration_config(
+                    "email",
+                    {
+                        "smtp_host": settings.smtp_server,
+                        "smtp_port": str(settings.smtp_port or "587"),
+                        "smtp_user": settings.smtp_username,
+                        "smtp_password": settings.smtp_password,
+                        "smtp_encryption": encryption,
+                        "smtp_use_tls": settings.smtp_use_tls,
+                        "from_email": settings.email_from or settings.smtp_username,
+                        "from_name": settings.email_from or "",
+                    },
+                )
         except Exception as e:
             refuse(e, context="owner email settings save")
             return redirect(url_for("owner.email_settings"))
@@ -1214,6 +1453,15 @@ def sms_settings():
                 settings.sms_api_key = request.form.get("sms_api_key")
                 settings.sms_sender_name = request.form.get("sms_sender_name")
                 settings.sms_enabled = request.form.get("sms_enabled") == "on"
+                _mirror_integration_config(
+                    "sms",
+                    {
+                        "provider": settings.sms_provider,
+                        "api_key": settings.sms_api_key,
+                        "sender_name": settings.sms_sender_name,
+                        "enabled": settings.sms_enabled,
+                    },
+                )
         except Exception as e:
             refuse(e, context="owner sms settings save")
             return redirect(url_for("owner.sms_settings"))
@@ -1238,6 +1486,15 @@ def whatsapp_settings():
                 settings.whatsapp_api_key = request.form.get("whatsapp_api_key")
                 settings.whatsapp_phone_number = request.form.get("whatsapp_phone_number")
                 settings.whatsapp_enabled = request.form.get("whatsapp_enabled") == "on"
+                _mirror_integration_config(
+                    "whatsapp",
+                    {
+                        "api_url": settings.whatsapp_api_url,
+                        "api_key": settings.whatsapp_api_key,
+                        "phone_number": settings.whatsapp_phone_number,
+                        "enabled": settings.whatsapp_enabled,
+                    },
+                )
         except Exception as e:
             refuse(e, context="owner whatsapp settings save")
             return redirect(url_for("owner.whatsapp_settings"))
@@ -1317,7 +1574,13 @@ def api_update_tenant_settings():
                         "on",
                     }
                 elif field == "logo_url":  # pragma: no cover - validated above, unreachable else
-                    tenant.logo_url = str(value).strip()
+                    # One canonical value: the profile path follows the URL, so
+                    # the print resolver cannot keep showing a stale asset.
+                    from utils.invoice_profile import canonical_logo_value
+
+                    canonical = canonical_logo_value(value)
+                    tenant.logo_url = canonical
+                    tenant.logo_path = canonical
                 tenant.updated_at = datetime.now(UTC)
         _invalidate_owner_changes()
         _audit_owner_db_action("api_update_tenant_settings", {"field": field, "tenant_id": tenant.id})

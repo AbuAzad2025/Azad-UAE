@@ -74,7 +74,7 @@ class NotificationManager {
             .toast-container {
                 position: fixed;
                 top: 80px;
-                left: 20px;
+                inset-inline-start: 20px;
                 z-index: 99999;
                 pointer-events: none;
             }
@@ -93,14 +93,14 @@ class NotificationManager {
                 display: flex;
                 align-items: center;
                 gap: 12px;
-                border-right: 5px solid;
+                border-inline-end: 5px solid;
                 font-family: 'Tajawal', sans-serif;
             }
 
-            .toast.toast-success { border-right-color: #28a745; }
-            .toast.toast-error { border-right-color: #dc3545; }
-            .toast.toast-warning { border-right-color: #ffc107; }
-            .toast.toast-info { border-right-color: #17a2b8; }
+            .toast.toast-success { border-inline-end-color: #28a745; }
+            .toast.toast-error { border-inline-end-color: #dc3545; }
+            .toast.toast-warning { border-inline-end-color: #ffc107; }
+            .toast.toast-info { border-inline-end-color: #17a2b8; }
 
             .toast-icon {
                 font-size: 24px;
@@ -174,7 +174,7 @@ class NotificationManager {
             .toast-progress {
                 position: absolute;
                 bottom: 0;
-                right: 0;
+                inset-inline-end: 0;
                 height: 3px;
                 background: currentColor;
                 border-bottom-left-radius: 12px;
@@ -285,9 +285,16 @@ class NotificationManager {
 		// Play sound (only after user interaction to comply with browser policies)
 		if (sound && this.sounds[type]) {
 			this.sounds[type].volume = 0.3;
-			this.sounds[type].play().catch(() => {
-				// Silently fail if autoplay is blocked
-			});
+			try {
+				const playing = this.sounds[type].play();
+				if (playing && typeof playing.catch === "function") {
+					playing.catch(() => {
+						// Silently fail if autoplay is blocked
+					});
+				}
+			} catch (_) {
+				// A blocked/unsupported audio backend must never break a toast.
+			}
 		}
 
 		// Vibrate (only if user has interacted with the page)
@@ -332,15 +339,43 @@ class NotificationManager {
 	}
 }
 
+// One callable object for both call styles:
+//   notify(message, type)  and  notify.show({ type, message, title })
+// The base shell installs a small Swal-free fallback before deferred scripts
+// run; this replaces it with the full manager using the identical contract.
+function createNotifier() {
+	// A previous init may have left a manager whose container was removed when
+	// the host page re-rendered its body. Rebuild it so toasts are always
+	// appended to a live container.
+	let manager = window.azNotifyManager;
+	if (!manager || !manager.container || !manager.container.isConnected) {
+		manager = new NotificationManager();
+		window.azNotifyManager = manager;
+	}
+	const notify = function (message, type = "info", title = "") {
+		return manager.show({ type: type || "info", message: message || "", title: title || "" });
+	};
+	notify.show = (options) => manager.show(options || {});
+	["success", "error", "warning", "info"].forEach((level) => {
+		notify[level] = (message, title) => manager[level](message, title);
+	});
+	notify.manager = manager;
+	return notify;
+}
+
 // Expose for tests + explicit init; classic scripts auto-create the global.
 if (typeof window !== "undefined") {
 	window.NotificationManager = NotificationManager;
+	window.createNotifier = createNotifier;
 	window.initNotifications = () => {
-		window.notify = new NotificationManager();
-		return window.notify;
+		window.notify = createNotifier();
+		// Return the manager itself: existing callers use .container/.sounds/
+		// .userHasInteracted/.show() while window.notify keeps the callable
+		// function contract with .show/.success/etc.
+		return window.azNotifyManager;
 	};
 	if (window.document) {
-		window.notify = new NotificationManager();
+		window.notify = createNotifier();
 	}
 }
 

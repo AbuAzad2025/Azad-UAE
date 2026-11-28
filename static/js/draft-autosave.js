@@ -112,7 +112,14 @@ const DraftAutosave = (() => {
 		form.addEventListener("input", scheduleSave);
 		form.addEventListener("change", scheduleSave);
 
-		form.addEventListener("submit", () => clear(formId));
+		// A saved draft is a work-in-progress, never a submitted document.
+		// Clear it on submit and let the native POST proceed untouched; the
+		// enhanced sales form calls form.submit() directly (no submit event),
+		// so it also calls DraftAutosave.clear() immediately before that call.
+		function clearDraftOnSubmit() {
+			clear(formId);
+		}
+		form.addEventListener("submit", clearDraftOnSubmit);
 
 		window.addEventListener("beforeunload", () => save(formId, form));
 	}

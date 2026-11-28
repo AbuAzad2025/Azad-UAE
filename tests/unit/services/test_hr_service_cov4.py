@@ -256,8 +256,10 @@ class TestLeaveBalanceRealDb:
     def test_accrue_leave_updates_balance(self, db_session, sample_tenant, sample_user):
         lt = self._leave_type(db_session, sample_tenant, days_per_year=21, max_carry_forward=0, suffix="A")
         bal = LeaveBalanceService.accrue_leave(sample_user.id, lt.id, 2026, 3, tenant_id=sample_tenant.id)
-        assert bal.taken_days == 3
-        assert bal.remaining_days == 18
+        # Accrual is an entitlement credit, never a consumption debit.
+        assert bal.entitled_days == Decimal("24")
+        assert bal.taken_days == 0
+        assert bal.remaining_days == 24
 
     def test_carry_forward_leave_caps_at_max(self, db_session, sample_tenant, sample_user):
         lt = self._leave_type(db_session, sample_tenant, days_per_year=21, max_carry_forward=10, suffix="CF")
@@ -270,7 +272,11 @@ class TestLeaveBalanceRealDb:
         lt = self._leave_type(db_session, sample_tenant, days_per_year=21, max_carry_forward=None, suffix="NC")
         LeaveBalanceService.accrue_leave(sample_user.id, lt.id, 2024, 2, tenant_id=sample_tenant.id)
         new_bal = LeaveBalanceService.carry_forward_leave(sample_user.id, lt.id, 2024, tenant_id=sample_tenant.id)
-        assert new_bal.carried_forward == 19
+        # Without a cap the whole remaining entitlement moves, and the source
+        # balance is reduced by exactly the same amount.
+        assert new_bal.carried_forward == 23
+        old_bal = LeaveBalanceService.get_balance(sample_user.id, lt.id, 2024, tenant_id=sample_tenant.id)
+        assert old_bal.entitled_days == 0
 
     def test_get_balance_found(self, db_session, sample_tenant, sample_user):
         lt = self._leave_type(db_session, sample_tenant, suffix="G")
@@ -294,21 +300,39 @@ class TestOvertimeRealDb:
         data.update(overrides)
         return data
 
-    def test_create_approve_reject_list(self, db_session, sample_tenant, sample_user, sample_branch):
-        from models import OvertimeEntry
+    def test_create_approve_reject_list(self, db_session, sample_tenant, sample_user, sample_branch, sample_role):
+        import uuid
+
+        from models import OvertimeEntry, User
+
+        # Self-approval is forbidden: a different reviewer must decide.
+        reviewer = User(
+            username=f"reviewer-{uuid.uuid4().hex[:8]}",
+            email=f"reviewer-{uuid.uuid4().hex[:8]}@example.com",
+            full_name="Reviewer",
+            tenant_id=sample_tenant.id,
+            role_id=sample_role.id,
+            branch_id=sample_branch.id,
+        )
+        reviewer.set_password("password123")
+        db_session.add(reviewer)
+        db_session.commit()
 
         entry = OvertimeService.create_entry(self._entry_data(sample_user, sample_branch), sample_user)
         assert entry.status == "pending"
         assert isinstance(entry, OvertimeEntry)
 
-        approved = OvertimeService.approve_entry(entry, sample_user)
+        with pytest.raises(ValueError):
+            OvertimeService.approve_entry(entry, sample_user)
+
+        approved = OvertimeService.approve_entry(entry, reviewer)
         assert approved.status == "approved"
-        assert approved.approved_by == sample_user.id
+        assert approved.approved_by == reviewer.id
 
         entry2 = OvertimeService.create_entry(
             self._entry_data(sample_user, sample_branch, overtime_date=date(2026, 3, 8)), sample_user
         )
-        rejected = OvertimeService.reject_entry(entry2, sample_user, "not needed")
+        rejected = OvertimeService.reject_entry(entry2, reviewer, "not needed")
         assert rejected.status == "rejected"
         assert rejected.rejected_reason == "not needed"
 

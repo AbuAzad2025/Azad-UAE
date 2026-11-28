@@ -75,3 +75,23 @@ class ProductWarehouseCost(db.Model):
     @property
     def is_empty(self):
         return (self.total_quantity or 0) <= 0
+
+    def has_consistent_valuation(self):
+        """Sanity-check the MWAC triple before it is mutated further.
+
+        ``total_value`` is the signed book value of ``total_quantity`` units,
+        so the two must share a sign (free goods are the one zero-value
+        exception) and an empty shelf must carry exactly zero value. A broken
+        triple — typically a phantom 0.001 left by an earlier issue — poisons
+        every later average cost and the inventory GL, so callers should at
+        least log it and refuse to build further valuation on it.
+        """
+        from decimal import Decimal
+
+        qty = Decimal(str(self.total_quantity or 0))
+        value = Decimal(str(self.total_value or 0))
+        if qty == 0:
+            return value == 0
+        if value == 0:
+            return True
+        return (qty > 0) == (value > 0)

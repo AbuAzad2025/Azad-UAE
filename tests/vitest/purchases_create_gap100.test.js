@@ -86,6 +86,18 @@ function makeStubJQuery() {
       hasClass(cls) {
         return list.some((el) => el.classList?.contains(cls));
       },
+      is(sel) {
+        return list.some((el) => {
+          if (typeof el.matches === 'function') {
+            try {
+              return el.matches(sel);
+            } catch {
+              return false;
+            }
+          }
+          return false;
+        });
+      },
       show() {
         list.forEach((el) => {
           el.style.display = 'block';

@@ -20,6 +20,7 @@ from models.gl_account_registry import (
 )
 from services.gl_service import GLService
 from utils.db_safety import atomic_transaction
+from utils.gl_tenant import assert_caller_tenant
 
 
 @dataclass
@@ -57,6 +58,10 @@ class GLProvisioningService:
                 on code and repairs name, type, parent, header, level and the
                 contra flag, so there is nothing for a "force" to add.
         """
+        # Provisioning writes an entire chart into one tenant. A caller whose
+        # active tenant differs from the requested one must be refused before
+        # any row is inserted.
+        tenant_id = assert_caller_tenant(tenant_id)
         result = ProvisionResult(tenant_id=tenant_id)
         tenant = db.session.get(Tenant, tenant_id)
         if not tenant:

@@ -190,13 +190,28 @@ def api_get_sale_lines():
         return error_response(message="Missing sale_id", status_code=400)
 
     sale = tenant_get_or_404(Sale, sale_id)
+    # The picker reveals product names, prices and returnable quantities, so
+    # it must apply the same tenant/branch/seller rule as creating the return.
+    try:
+        ReturnService._validate_sale_access(sale, current_user)
+    except ValueError:
+        return error_response(message=gettext("الفاتورة خارج نطاق صلاحيتك."), status_code=403)
 
     lines = []
     for line in sale.lines:
         # Calculate available quantity (sold - already returned)
-        returned_qty = sum(
-            rl.quantity for r in sale.returns for rl in r.lines if rl.line_id == line.id and r.status == "approved"
-        )
+        returned_qty = 0
+        for r in sale.returns:
+            if r.status not in ("approved", "completed"):
+                continue
+            for rl in r.lines:
+                line_ref = getattr(rl, "sale_line_id", None)
+                # The ORM column is sale_line_id (an int). Legacy doubles may
+                # still expose the old line_id alias; prefer the real column.
+                if not isinstance(line_ref, int):
+                    line_ref = getattr(rl, "line_id", None)
+                if line_ref == line.id:
+                    returned_qty += rl.quantity or 0
         available = (line.quantity or 0) - returned_qty
         if available <= 0:
             continue

@@ -29,10 +29,31 @@
     </div>
   </div>
   {% if stats.campaign.status == 'draft' %}
-  <form method="POST" action="{{ url_for('email_marketing.send_campaign', campaign_id=stats.campaign.id) }}">
+  <div class="card border-primary mb-3">
+    <div class="card-header bg-primary text-white"><h5 class="mb-0"><i class="fas fa-clipboard-check mr-1" aria-hidden="true"></i> {{ t('Review') }} {{ t('Send_Now') }}</h5></div>
+    <div class="card-body">
+      {% if review %}
+      <dl class="row mb-2">
+        <dt class="col-sm-3">{{ t('Email_List') }}</dt><dd class="col-sm-9">{{ review.list_name or '-' }}</dd>
+        <dt class="col-sm-3">{{ t('Recipients') }}</dt><dd class="col-sm-9">{{ review.recipient_count }}</dd>
+        <dt class="col-sm-3">{{ t('Subject') }}</dt><dd class="col-sm-9">{{ review.subject }}</dd>
+      </dl>
+      <div class="alert alert-warning">
+        <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i> {{ t('إرسال الحملة نهائي ولا يمكن التراجع عنه.') }}
+      </div>
+      <form method="POST" action="{{ url_for('email_marketing.send_campaign', campaign_id=stats.campaign.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane" aria-hidden="true"></i> {{ t('Send_Now') }}</button>
-  </form>
+        <div class="form-check mb-2">
+          <input type="checkbox" class="form-check-input" id="confirm_send" name="confirm_send" value="1" required>
+          <label class="form-check-label" for="confirm_send">{{ t('أؤكد أنني راجعت المستلمين والموضوع وأريد الإرسال الآن') }}</label>
+        </div>
+        <button type="submit" class="btn btn-primary" {% if not review.recipient_count %}disabled{% endif %}><i class="fas fa-paper-plane" aria-hidden="true"></i> {{ t('Send_Now') }}</button>
+      </form>
+      {% else %}
+      <div class="alert alert-danger mb-0">{{ t('تعذر تحميل بيانات المراجعة لهذه الحملة.') }}</div>
+      {% endif %}
+    </div>
+  </div>
   {% endif %}
   <div class="card mt-3">
     <div class="card-header"><h5>{{ t('Send_Log') }}</h5></div>

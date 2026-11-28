@@ -25,7 +25,10 @@ def get_tenant_ai_level(tenant_id: int | None, default: str = "execute") -> str:
         if raw in ("basic", "advanced", "execute"):
             return raw
     except Exception:
+        # P2 fail-closed: an unreadable settings row must never silently grant
+        # the most capable level. Degrade to the least capable tier.
         logger.debug("Failed to resolve tenant AI level for tenant %s", tenant_id, exc_info=True)
+        return "basic"
     return level
 
 
@@ -45,12 +48,14 @@ def get_ai_access_state(user=None) -> dict:
     user = user or current_user
     state: dict[str, Any] = {
         "allowed": False,
-        "global_enabled": True,
+        # P2 fail-closed: start from the restrictive state and only open it
+        # after the settings row has actually been read successfully.
+        "global_enabled": False,
         "tenant_enabled": None,
         "tenant_id": None,
         "reason": None,
         "is_platform_user": False,
-        "ai_level": "execute",
+        "ai_level": "basic",
     }
 
     if not user or not getattr(user, "is_authenticated", False):
@@ -61,13 +66,17 @@ def get_ai_access_state(user=None) -> dict:
         settings = SystemSettings.get_current()
         state["global_enabled"] = bool(getattr(settings, "enable_ai_assistant", True))
     except Exception:
-        state["global_enabled"] = True
+        # P2 fail-closed: a settings lookup failure disables the assistant
+        # rather than leaving the previous permissive default in place.
+        logger.debug("AI global settings lookup failed", exc_info=True)
+        state["global_enabled"] = False
 
     state["is_platform_user"] = is_global_owner_user(user)
     if state["is_platform_user"]:
         # Platform owner/developer can access AI management surfaces
         # even when tenant/global AI is disabled.
         state["allowed"] = True
+        state["global_enabled"] = True
         state["ai_level"] = "execute"
         return state
 

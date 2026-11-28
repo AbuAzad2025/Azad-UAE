@@ -8,8 +8,8 @@
 {% block document_css_vars %}
 <style nonce="{{ csp_nonce() }}">
   :root {
-    --header-color: {{ settings.header_color or '#2c3e50' }};
-    --accent-color: {{ settings.accent_color or '#34495e' }};
+    --header-color: {{ (settings.header_color or '#2c3e50') | hex_color }};
+    --accent-color: {{ (settings.accent_color or '#34495e') | hex_color }};
     --font-family: 'Amiri', 'Times New Roman', serif;
     --font-size-base: 9px;
   }

@@ -3,9 +3,8 @@
 # The count is what makes the gate stable under edits above a call and
 # still able to fail on a newly added one. Drop a line as you fix it.
 # Regenerate with: python scripts/lint/check_txn_boundaries.py --write-baseline
-services/ai_executor.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=8
 services/archive_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1
-services/auto_approval_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=2
+services/auto_approval_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1
 services/azad_platform_fee_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=2
 services/depreciation_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1
 services/donation_gl_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1

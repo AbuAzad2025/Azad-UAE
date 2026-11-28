@@ -100,7 +100,7 @@
 
             <strong>{{ format_currency(item.amount, item.currency) }}</strong>
 
-            {% if item.currency != tenant_default_currency %}
+            {% if item.currency != tenant_default_currency and item.base_amount is not none %}
 
               <br><small class="text-muted">{{ format_currency(item.base_amount) }}</small>
 
@@ -166,7 +166,7 @@
 
             {% else %}
 
-              <span class="badge badge-secondary">{{ item.source_type }}</span>
+              <span class="badge badge-secondary">{% if item.source_type == 'manual' %}{{ _('سند يدوي') }}{% elif item.source_type == 'cheque' %}{{ _('شيك') }}{% else %}{{ item.source_type }}{% endif %}</span>
 
             {% endif %}
 

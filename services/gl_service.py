@@ -23,6 +23,7 @@ from services.gl_account_resolver import (
 )
 from services.gl_tree_builder import GLTreeBuilder
 from utils.currency_utils import resolve_tenant_base_currency
+from utils.gl_tenant import assert_caller_tenant
 from utils.logger import log_financial
 
 logger = logging.getLogger(__name__)
@@ -266,7 +267,7 @@ class GLService:
                 # concept gets the tenant's mapping; a caller that names only
                 # an account gets that account.
 
-        # ---- Dynamic mapping disabled: try resolve (will return None) ----
+        # ---- Dynamic mapping explicitly disabled: refuse, never bypass ----
         if concept_code:
             account = resolve_gl_account(
                 tenant_id=tenant_id,
@@ -275,8 +276,20 @@ class GLService:
             )
             if account is not None:
                 return account
+            # A concept was named but mapping is off: falling through to the
+            # hardcoded account would post the money to an account the tenant
+            # never approved. Refuse loudly so the misconfiguration is visible.
+            raise GLMappingError(
+                tenant_id=tenant_id,
+                concept_code=concept_code,
+                branch_id=branch_id,
+                issue=(
+                    "ENABLE_DYNAMIC_GL_MAPPING is disabled; refusing to resolve GL concept "
+                    "through the legacy hardcoded-account fallback."
+                ),
+            )
 
-        # ---- Legacy fallback (no concept, or dynamic mapping disabled) ----
+        # ---- Legacy fallback: only for lines that name an account code, no concept ----
         if not account_code:
             # Reachable in both modes: a line that names neither an account
             # nor a concept that resolves to one. The old text ("...when
@@ -355,7 +368,10 @@ class GLService:
     ):
         """Standardized GL Entry Creation"""
 
-        tenant_id = tenant_id or gl_helpers.resolve_tenant_id(branch_id=branch_id, user_id=user_id)
+        tenant_id = tenant_id or gl_helpers.resolve_posting_tenant_id(branch_id=branch_id, user_id=user_id)
+        # A caller-supplied tenant must match the tenant of the authenticated
+        # request; a mismatch is a cross-tenant posting attempt, not a fallback.
+        assert_caller_tenant(tenant_id)
 
         # An entry with no lines is not a balanced entry - it is not an entry.
         # post_or_fail has always refused this, but create_manual_entry reaches the
@@ -518,7 +534,8 @@ class GLService:
                   إضافة استعلامات إضافية.
         """
         if tenant_id is None:
-            tenant_id = gl_helpers.resolve_tenant_id()
+            # Boot/seed caller: explicit opt-in to the sole-tenant auto-pick.
+            tenant_id = gl_helpers.resolve_tenant_id(strict=False)
 
         # استخدام GLTreeBuilder للبناء أو تصحيح الشجرة
         audit_report = GLTreeBuilder.build(tenant_id, cleanup_extra=cleanup_extra)
@@ -553,7 +570,8 @@ class GLService:
             return {"created_mappings": 0, "skipped_mappings": 0}
 
         if tenant_id is None:
-            tenant_id = gl_helpers.resolve_tenant_id()
+            # Boot/seed caller: explicit opt-in to the sole-tenant auto-pick.
+            tenant_id = gl_helpers.resolve_tenant_id(strict=False)
 
         tenant = db.session.get(Tenant, tenant_id)
         if not tenant:
@@ -581,7 +599,8 @@ class GLService:
     def validate_account_tree(tenant_id=None):
         """التحقق من سلامة شجرة الحسابات"""
         if tenant_id is None:
-            tenant_id = gl_helpers.resolve_tenant_id()
+            # Provisioning/boot caller: explicit opt-in to the auto-pick.
+            tenant_id = gl_helpers.resolve_tenant_id(strict=False)
 
         return GLTreeBuilder.validate_tree(tenant_id)
 
@@ -602,6 +621,8 @@ class GLService:
         """
         Wrapper for create_journal_entry: converts amounts to tenant base currency and creates balanced entry.
         """
+        if tenant_id is not None:
+            assert_caller_tenant(tenant_id)
         if not currency:
             currency = resolve_tenant_base_currency(tenant_id=tenant_id)
         # Keep an explicit zero: a foreign-currency entry with rate 0 must be
@@ -737,7 +758,51 @@ class GLService:
         result["vat_output"] = float(vat_output)
         result["vat_input"] = float(vat_input)
         result["net_vat"] = float(vat_output - vat_input)
+        result["settlements"] = GLService.vat_settlements_by_period(
+            date_from=date_from,
+            date_to=date_to,
+            branch_id=branch_id,
+            tenant_id=tenant_id,
+        )
         return result
+
+    @staticmethod
+    def vat_settlements_by_period(date_from=None, date_to=None, branch_id=None, tenant_id=None):
+        """VAT settlements already posted, keyed by the period they settle.
+
+        A settlement is a journal entry tagged ``VAT_SETTLEMENT|YYYY-MM`` in
+        its notes. Reporting it per period — rather than folding it into the
+        lifetime VAT control balance — makes it possible to tell which months
+        have actually been remitted to the tax authority. This is a read-only
+        disclosure; it never creates or changes a posting.
+        """
+        import re
+
+        from sqlalchemy import func
+
+        tenant_id = tenant_id or gl_helpers.resolve_tenant_id(branch_id=branch_id)
+        query = GLJournalEntry.query.filter(
+            GLJournalEntry.status == "posted",
+            GLJournalEntry.notes.like("%VAT_SETTLEMENT|%"),
+        )
+        if tenant_id is not None:
+            query = query.filter(GLJournalEntry.tenant_id == int(tenant_id))
+        if branch_id:
+            query = query.filter(GLJournalEntry.branch_id == branch_id)
+        if date_from:
+            query = query.filter(func.date(GLJournalEntry.entry_date) >= date_from)
+        if date_to:
+            query = query.filter(func.date(GLJournalEntry.entry_date) <= date_to)
+
+        settlements = {}
+        for entry in query.all():
+            marker = re.search(r"VAT_SETTLEMENT\|(\d{4}-\d{2})\|", entry.notes or "")
+            if not marker:
+                continue
+            amount = Decimal(str(entry.total_debit or 0)) - Decimal(str(entry.total_credit or 0))
+            period = marker.group(1)
+            settlements[period] = settlements.get(period, Decimal("0")) + amount
+        return {period: float(amount) for period, amount in settlements.items()}
 
     @staticmethod
     def reverse_entry(reference_type=None, reference_id=None, description=None, tenant_id=None):
@@ -753,9 +818,9 @@ class GLService:
             GLJournalEntry.is_reversed.is_(False),
         )
         if tenant_id is None:
-            tenant_id = gl_helpers.resolve_tenant_id()
-        if tenant_id is not None:
-            query = query.filter_by(tenant_id=int(tenant_id))
+            tenant_id = gl_helpers.resolve_posting_tenant_id()
+        assert_caller_tenant(tenant_id)
+        query = query.filter_by(tenant_id=int(tenant_id))
         entries = query.order_by(GLJournalEntry.id.desc()).all()
         for entry in entries:
             entry.reverse_entry(description=description)
@@ -932,6 +997,7 @@ class GLService:
         currency=None,
         exchange_rate=1.0,
         branch_id=None,
+        tenant_id=None,
     ):
         """إنشاء قيد يدوي — يستخدم post_entry بعد التحقق من الحسابات."""
         from flask_login import current_user
@@ -951,7 +1017,8 @@ class GLService:
         user_id = created_by or (
             current_user.id if hasattr(current_user, "is_authenticated") and current_user.is_authenticated else None
         )
-        tenant_id = gl_helpers.resolve_tenant_id(branch_id=branch_id, user_id=user_id)
+        tenant_id = tenant_id or gl_helpers.resolve_posting_tenant_id(branch_id=branch_id, user_id=user_id)
+        assert_caller_tenant(tenant_id)
 
         for line_data in lines:
             account_code = line_data.get("account_code") or line_data.get("account")
@@ -1307,14 +1374,18 @@ class GLService:
         """ميزان المراجعة - يستخدم استعلاماً مجمعاً لتحسين الأداء."""
         from decimal import Decimal
 
-        from sqlalchemy import func
+        from sqlalchemy import func, or_
 
         tenant_id = tenant_id or gl_helpers.resolve_tenant_id(branch_id=branch_id)
 
-        # استعلام مجمع واحد لكل الحسابات
+        # One aggregate query, now split by the branch dimension carried on
+        # every journal line. A branch-filtered caller still sees one row per
+        # account; an unfiltered caller sees the account's branches separately
+        # instead of a single mixed number that cannot be reconciled.
         agg_query = (
             db.session.query(
                 GLJournalLine.account_id,
+                GLJournalLine.branch_id,
                 func.sum(GLJournalLine.debit).label("total_debit"),
                 func.sum(GLJournalLine.credit).label("total_credit"),
             )
@@ -1322,25 +1393,33 @@ class GLService:
             .filter(GLJournalEntry.status == "posted")
         )
         if tenant_id is not None:
-            agg_query = agg_query.filter(GLJournalEntry.tenant_id == int(tenant_id))
+            agg_query = agg_query.filter(
+                GLJournalEntry.tenant_id == int(tenant_id),
+                GLJournalLine.tenant_id == int(tenant_id),
+            )
         if branch_id:
             agg_query = agg_query.filter(GLJournalEntry.branch_id == branch_id)
         if date_from:
             agg_query = agg_query.filter(func.date(GLJournalEntry.entry_date) >= date_from)
         if date_to:
             agg_query = agg_query.filter(func.date(GLJournalEntry.entry_date) <= date_to)
-        agg_query = agg_query.group_by(GLJournalLine.account_id)
+        agg_query = agg_query.group_by(GLJournalLine.account_id, GLJournalLine.branch_id)
 
         account_totals = {}
         for row in agg_query.all():
-            account_totals[row.account_id] = (
+            account_totals[(row.account_id, row.branch_id)] = (
                 Decimal(str(row.total_debit or 0)),
                 Decimal(str(row.total_credit or 0)),
             )
 
-        accounts_query = GLAccount.query.filter_by(is_active=True)
+        posted_account_ids = {account_id for account_id, _branch in account_totals}
+        accounts_query = GLAccount.query.filter(
+            or_(GLAccount.is_active.is_(True), GLAccount.id.in_(posted_account_ids))
+            if posted_account_ids
+            else GLAccount.is_active.is_(True)
+        )
         if tenant_id is not None:
-            accounts_query = accounts_query.filter_by(tenant_id=int(tenant_id))
+            accounts_query = accounts_query.filter(GLAccount.tenant_id == int(tenant_id))
         accounts = accounts_query.order_by(GLAccount.code).all()
 
         result = []
@@ -1358,31 +1437,45 @@ class GLService:
                         "credit": 0,
                         "balance": 0,
                         "level": account.level,
+                        "branch_id": branch_id,
+                        "is_active": account.is_active,
                     }
                 )
                 continue
 
-            debit_sum, credit_sum = account_totals.get(account.id, (Decimal("0"), Decimal("0")))
+            for (account_id, line_branch), (debit_sum, credit_sum) in account_totals.items():
+                if account_id != account.id:
+                    continue
+                if branch_id is not None and line_branch != branch_id:
+                    continue
 
-            if debit_sum == 0 and credit_sum == 0:
-                continue
+                if debit_sum == 0 and credit_sum == 0:
+                    continue
 
-            balance = debit_sum - credit_sum
+                balance = debit_sum - credit_sum
 
-            total_debit += debit_sum
-            total_credit += credit_sum
+                total_debit += debit_sum
+                total_credit += credit_sum
 
-            result.append(
-                {
-                    "code": account.code,
-                    "name": account.full_name,
-                    "type": "account",
-                    "debit": float(debit_sum),
-                    "credit": float(credit_sum),
-                    "balance": float(balance),
-                    "level": account.level,
-                }
-            )
+                result.append(
+                    {
+                        "code": account.code,
+                        "name": account.full_name,
+                        "type": "account",
+                        "debit": float(debit_sum),
+                        "credit": float(credit_sum),
+                        "balance": float(balance),
+                        "level": account.level,
+                        "branch_id": line_branch,
+                        "is_active": account.is_active,
+                    }
+                )
+
+        # A trial balance that does not balance is not a report to render — it
+        # is evidence of a posting defect. Refuse it instead of showing totals
+        # that look plausible while the ledger is broken.
+        if abs(total_debit - total_credit) > Decimal("0.001"):
+            raise ValueError(gettext(f"ميزان المراجعة غير متوازن: مدين {total_debit} ≠ دائن {total_credit}."))
 
         return {
             "lines": result,
@@ -1400,7 +1493,7 @@ class GLService:
         """
         from collections import defaultdict
 
-        from sqlalchemy import func
+        from sqlalchemy import func, or_
 
         tenant_id = tenant_id or gl_helpers.resolve_tenant_id(branch_id=branch_id)
         end = end_date or as_of_date
@@ -1439,9 +1532,16 @@ class GLService:
             raw_balance[acct_id] = d - c
 
         # ── 3. Fetch all accounts, build parent→children map ───────────────
-        accounts_q = GLAccount.query.filter_by(is_active=True)
+        # An account deactivated after it was used still carries history; the
+        # balance sheet must not silently drop postings made while it was live.
+        posted_ids = set(debit_credit)
+        accounts_q = GLAccount.query.filter(
+            or_(GLAccount.is_active.is_(True), GLAccount.id.in_(posted_ids))
+            if posted_ids
+            else GLAccount.is_active.is_(True)
+        )
         if tenant_id is not None:
-            accounts_q = accounts_q.filter_by(tenant_id=int(tenant_id))
+            accounts_q = accounts_q.filter(GLAccount.tenant_id == int(tenant_id))
         all_accounts = accounts_q.all()
 
         children_map = defaultdict(list)
@@ -1582,23 +1682,46 @@ class GLService:
 
         tenant_id = tenant_id or gl_helpers.resolve_tenant_id(branch_id=branch_id)
 
-        gl_ar = abs(GLService._reconciliation_concept_balance("AR", tenant_id=tenant_id, branch_id=branch_id))
-        gl_ap = abs(GLService._reconciliation_concept_balance("AP", tenant_id=tenant_id, branch_id=branch_id))
+        # Signed on both sides. Taking abs() here hid the sign of a debit-balance
+        # customer (a prepayment) and of a credit-balance supplier, so a real
+        # divergence could present as a match.
+        gl_ar = GLService._reconciliation_concept_balance("AR", tenant_id=tenant_id, branch_id=branch_id)
+        gl_ap = GLService._reconciliation_concept_balance("AP", tenant_id=tenant_id, branch_id=branch_id)
 
-        from models import Customer, Supplier
+        from models import Customer, Purchase, Sale, Supplier
 
         customers = (
             Customer.query.filter_by(is_active=True)
             if not tenant_id
             else Customer.query.filter_by(tenant_id=int(tenant_id), is_active=True)
         )
-        total_customer_balance = sum(Decimal(str(c.balance or 0)) for c in customers.all())
+        if branch_id:
+            # Customer rows carry no branch column: scope the sub-ledger by the
+            # documents that created the receivable in the requested branch.
+            customer_ids = Sale.query.filter(Sale.branch_id == branch_id)
+            if tenant_id is not None:
+                customer_ids = customer_ids.filter(Sale.tenant_id == int(tenant_id))
+            customers = customers.filter(
+                Customer.id.in_([row[0] for row in customer_ids.with_entities(Sale.customer_id).distinct().all()])
+            )
+        # Customer.balance is credit-positive (a prepayment); GL AR is
+        # debit-positive. Convert the sub-ledger to the GL sign before comparing.
+        total_customer_balance = -sum(Decimal(str(c.balance or 0)) for c in customers.all())
         suppliers = (
             Supplier.query.filter_by(is_active=True)
             if not tenant_id
             else Supplier.query.filter_by(tenant_id=int(tenant_id), is_active=True)
         )
-        total_supplier_balance = sum(Decimal(str(s.get_balance_base())) for s in suppliers.all())
+        if branch_id:
+            supplier_ids = Purchase.query.filter(Purchase.branch_id == branch_id)
+            if tenant_id is not None:
+                supplier_ids = supplier_ids.filter(Purchase.tenant_id == int(tenant_id))
+            suppliers = suppliers.filter(
+                Supplier.id.in_([row[0] for row in supplier_ids.with_entities(Purchase.supplier_id).distinct().all()])
+            )
+        # Supplier.get_balance_base() is the amount owed (credit-positive),
+        # while GL AP is debit-minus-credit; put both on the same signed axis.
+        total_supplier_balance = -sum(Decimal(str(s.get_balance_base())) for s in suppliers.all())
 
         return {
             "tenant_id": tenant_id,
@@ -2059,7 +2182,7 @@ class FiscalYearService:
             bal = acct.get_balance(
                 start_date=start_date,
                 end_date=end_date,
-                exclude_reference_types=("closing",),
+                exclude_reference_types=("closing", "closing_reversal"),
             )
             if bal == 0:
                 continue
@@ -2072,11 +2195,19 @@ class FiscalYearService:
                 }
             )
             if acct.type == "revenue":
-                total_revenue += abs(bal)
+                total_revenue += bal
             else:
-                total_expense += abs(bal)
+                total_expense += bal
 
-        net_income = total_revenue - total_expense
+        # Both totals use the signed balance from get_balance() (normal credit
+        # for revenue, normal debit for expense), never abs(): a revenue account
+        # with a debit balance is a negative contribution to income, not extra
+        # income. The closing legs below carry the opposite sign, so
+        # net_income is the negated sum of those signed closing balances.
+        signed_closing_balances = [
+            -item["balance"] if item["account_type"] == "revenue" else item["balance"] for item in lines
+        ]
+        net_income = -sum(signed_closing_balances, Decimal("0"))
         return {
             "fiscal_year": fiscal_year,
             "start_date": start_date,
@@ -2132,41 +2263,62 @@ class FiscalYearService:
             1,
             tzinfo=UTC,
         )
-        retained_code = FiscalYearService.RETAINED_EARNINGS_CODE
+        # The retained-earnings account comes from the tenant's GL mapping,
+        # not from a hardcoded chart code. A close without a configured mapping
+        # is a configuration error: the legacy account-code fallback would post
+        # to an account the tenant never approved.
+        try:
+            retained_code = GLService.get_account_code_for_concept(
+                "RETAINED_EARNINGS",
+                tenant_id=tenant_id,
+            )
+        except GLMappingError as exc:
+            raise ValueError(
+                gettext(
+                    "إغلاق السنة المالية يتطلب ENABLE_DYNAMIC_GL_MAPPING وتعيين حساب أرباح المرحلة "
+                    "(RETAINED_EARNINGS) في دليل الحسابات. "
+                )
+            ) from exc
         retained_acct = GLAccount.query.filter_by(tenant_id=int(tenant_id), code=retained_code).first()
         if not retained_acct:
-            raise ValueError(gettext(f"حساب أرباح مرحلة ({retained_code}) غير موجود في دليل الحسابات."))
+            raise ValueError(gettext(f"حساب أرباح المرحلة ({retained_code}) غير موجود في دليل الحسابات."))
 
         gl_lines = []
+        closing_checks = []
         for item in pl["lines"]:
             bal = item["balance"]
             acct_code = item["account_code"]
             if item["account_type"] == "revenue":
-                # Revenue has normal credit balance; close by debiting it
-                gl_lines.append(
-                    {
-                        "account": acct_code,
-                        "concept_code": "REVENUE_CLOSING",
-                        "explicit_account_allowed": True,
-                        "debit": abs(bal),
-                        "credit": Decimal("0"),
-                        "description": f"إقفال إيرادات - {fiscal_year}",
-                    }
-                )
+                # Signed balance, not abs(): a debit-balance revenue account
+                # must be CREDITED to bring it back to zero.
+                debit = max(bal, Decimal("0"))
+                credit = max(-bal, Decimal("0"))
+                concept = "REVENUE_CLOSING"
+                description = f"إقفال إيرادات - {fiscal_year}"
             else:
-                # Expense has normal debit balance; close by crediting it
-                gl_lines.append(
-                    {
-                        "account": acct_code,
-                        "concept_code": "EXPENSE_CLOSING",
-                        "explicit_account_allowed": True,
-                        "debit": Decimal("0"),
-                        "credit": abs(bal),
-                        "description": f"إقفال مصروفات - {fiscal_year}",
-                    }
-                )
+                # Expense has normal debit balance; a credit-balance expense
+                # is closed with a debit instead.
+                debit = max(-bal, Decimal("0"))
+                credit = max(bal, Decimal("0"))
+                concept = "EXPENSE_CLOSING"
+                description = f"إقفال مصروفات - {fiscal_year}"
+            if debit == 0 and credit == 0:
+                continue
+            closing_checks.append((acct_code, bal, item["account_type"], debit, credit))
+            gl_lines.append(
+                {
+                    "account": acct_code,
+                    "concept_code": concept,
+                    "explicit_account_allowed": True,
+                    "debit": debit,
+                    "credit": credit,
+                    "description": description,
+                }
+            )
 
-        # Balanced plug to Retained Earnings
+        # Balanced plug to Retained Earnings: the P&L closing legs contribute
+        # net_income of debits, so the retained-earnings leg contributes the
+        # opposite side of the same amount.
         net = pl["net_income"]
         if net >= 0:
             gl_lines.append(
@@ -2174,7 +2326,7 @@ class FiscalYearService:
                     "account": retained_acct.code,
                     "concept_code": "RETAINED_EARNINGS",
                     "debit": Decimal("0"),
-                    "credit": abs(net),
+                    "credit": net,
                     "description": f"أرباح المرحلة - {fiscal_year}",
                 }
             )
@@ -2183,11 +2335,15 @@ class FiscalYearService:
                 {
                     "account": retained_acct.code,
                     "concept_code": "RETAINED_EARNINGS",
-                    "debit": abs(net),
+                    "debit": -net,
                     "credit": Decimal("0"),
                     "description": f"خسائر المرحلة - {fiscal_year}",
                 }
             )
+
+        # The closing month belongs to the NEW fiscal year. It must be open —
+        # posting into a locked period is what allow_closed_period used to hide.
+        gl_helpers.assert_period_open(closing_date, tenant_id)
 
         closing_entry = post_or_fail(
             gl_lines,
@@ -2197,8 +2353,16 @@ class FiscalYearService:
             date=closing_date,
             user_id=user_id,
             tenant_id=tenant_id,
-            allow_closed_period=True,
+            idempotency_key=f"fy-close:{tenant_id}:{fiscal_year}",
         )
+
+        # Every P&L account closed above must now carry a zero balance. Check
+        # the legs that were actually posted: an unbalanced close is a broken
+        # close even when the entry itself passed the posting gateway.
+        for check_code, bal, account_type, debit, credit in closing_checks:
+            remaining = bal - debit + credit if account_type == "revenue" else bal + debit - credit
+            if abs(remaining) > Decimal("0.001"):
+                raise ValueError(gettext(f"إقفال السنة المالية لم يُصفر حساب {check_code}: المتبقي {remaining}."))
 
         # Lock all periods for the fiscal year (redundant safety)
         months = FiscalYearService.get_fiscal_year_months(tenant_id, fiscal_year)
@@ -2211,3 +2375,22 @@ class FiscalYearService:
         db.session.flush()
 
         return closing_entry
+
+    @staticmethod
+    def has_posted_closing_entry(tenant_id, fiscal_year):
+        """Whether a posted year-end closing entry exists for this FY.
+
+        A closing reversal carries its own reference type, so it is not
+        confused with the original close here.
+        """
+        entry = (
+            GLJournalEntry.query.filter_by(
+                tenant_id=int(tenant_id),
+                reference_type="closing",
+                reference_id=int(fiscal_year),
+                status="posted",
+            )
+            .filter(GLJournalEntry.is_reversed.is_(False))
+            .first()
+        )
+        return isinstance(entry, GLJournalEntry)

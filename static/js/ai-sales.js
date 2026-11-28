@@ -20,6 +20,37 @@ $(document).ready(() => {
 			.replace(/'/g, "&#39;");
 	}
 
+	// Server/AI numbers are untrusted: toFixed() on a string or null used to
+	// throw and kill the whole sales form. Render a placeholder instead.
+	function fmt(value, digits) {
+		const n = Number(value);
+		return Number.isFinite(n) ? n.toFixed(digits) : "—";
+	}
+
+	function aiErrorText(xhr) {
+		const status = xhr && xhr.status;
+		if (status === 403) return "لا تملك صلاحية لهذه الميزة — راجع صلاحياتك أو تواصل مع المدير";
+		if (status === 408 || status === 504) return "انتهت مهلة الطلب — حاول مرة أخرى";
+		if (status === 429) return "طلبات كثيرة جداً — انتظر قليلاً ثم حاول";
+		if (status === 422) return "البيانات المرسلة غير صالحة — راجع الاختيارات";
+		return "تعذر إكمال الطلب — حاول مرة أخرى";
+	}
+
+	function setBusy(elementId, busy) {
+		const el = document.getElementById(elementId);
+		if (!el) return;
+		if (busy) el.setAttribute("aria-busy", "true");
+		else el.removeAttribute("aria-busy");
+	}
+
+	function showAiAlert($target, kind, text) {
+		$target.html(`<div class="alert alert-${kind} alert-sm mt-2" role="status">${esc(text)}</div>`);
+	}
+
+	function spinnerHtml(text) {
+		return `<div class="alert alert-light alert-sm mt-2" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ${esc(text)}</div>`;
+	}
+
 	// توصية السعر عند اختيار منتج وعميل
 	function checkPriceRecommendation(productId, customerId, lineIndex) {
 		if (!productId || !customerId) return;
@@ -33,26 +64,36 @@ $(document).ready(() => {
 				product_id: productId,
 				customer_id: customerId,
 			}),
+			beforeSend: () => {
+				const priceInput = $(`#unit_price_${lineIndex}`);
+				priceInput.parent().find(".ai-recommendation").remove();
+				priceInput.after(
+					`<span class="badge badge-light ai-recommendation" role="status" aria-busy="true"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ${esc("جاري حساب التوصية...")}</span>`,
+				);
+				setBusy(`unit_price_${lineIndex}`, true);
+			},
 			success: (response) => {
 				// ZERO FRONTEND PRICE CALC: recommended_price from backend API only
 				// Client does NOT parse or compute price; only renders server response
 				const priceInput = $(`#unit_price_${lineIndex}`);
+				setBusy(`unit_price_${lineIndex}`, false);
+				priceInput.parent().find(".ai-recommendation").remove();
 
 				// ZERO FRONTEND PRICE CALC: rely solely on backend recommended_price
-				if (response.recommended_price > 0) {
+				if (response && Number(response.recommended_price) > 0) {
 					// Display recommendation badge without client-side price comparison/computation
 					// إظهار توصية — event delegation بدل onclick (متوافق مع nonce-CSP)
 					const btnId = `aiApplyPrice_${lineIndex}`;
+					const priceText = fmt(response.recommended_price, 2);
 					const badge = `
                         <span class="badge badge-info ai-recommendation" style="margin-right: 5px;">
-                            <i class="fas fa-robot"></i> موصى به: ${response.recommended_price.toFixed(2)}
-                            <button type="button" id="${btnId}" class="btn btn-xs btn-light ml-1" data-price="${response.recommended_price.toFixed(2)}">
+                            <i class="fas fa-robot" aria-hidden="true"></i> موصى به: ${esc(priceText)}
+                            <button type="button" id="${btnId}" class="btn btn-xs btn-light ml-1" data-price="${esc(priceText)}">
                                 تطبيق
                             </button>
                         </span>
-                    `;
+                     `;
 
-					priceInput.parent().find(".ai-recommendation").remove();
 					priceInput.after(badge);
 					document.getElementById(btnId)?.addEventListener("click", () => {
 						// ZERO FRONTEND PRICE CALC: apply backend-recommended price directly
@@ -62,12 +103,20 @@ $(document).ready(() => {
 					});
 				}
 			},
-			error: () => {},
+			error: (xhr) => {
+				const priceInput = $(`#unit_price_${lineIndex}`);
+				setBusy(`unit_price_${lineIndex}`, false);
+				priceInput.parent().find(".ai-recommendation").remove();
+				priceInput.after(
+					`<span class="badge badge-warning ai-recommendation" role="status">${esc(aiErrorText(xhr))}</span>`,
+				);
+			},
 		});
 	}
 
 	// فحص المخزون (callers guarantee productId/quantity — guarded at the change handler)
 	function checkStockAlert(productId, quantity, lineIndex) {
+		const alertId = `stock_alert_${lineIndex}`;
 		$.ajax({
 			url: "/ai/check-stock",
 			method: "POST",
@@ -77,23 +126,32 @@ $(document).ready(() => {
 				product_id: productId,
 				quantity: quantity,
 			}),
+			beforeSend: () => {
+				setBusy(alertId, true);
+				$(`#${alertId}`).html(spinnerHtml("جاري فحص المخزون..."));
+			},
 			success: (response) => {
-				const alertContainer = $(`#stock_alert_${lineIndex}`);
+				const alertContainer = $(`#${alertId}`);
+				setBusy(alertId, false);
 				alertContainer.empty();
 
-				if (response.type === "error") {
+				if (response && response.type === "error") {
 					alertContainer.html(`
                         <div class="alert alert-danger alert-sm mt-2">
-                            <i class="fas fa-exclamation-triangle"></i> ${esc(response.message)}
+                            <i class="fas fa-exclamation-triangle" aria-hidden="true"></i> ${esc(response.message)}
                         </div>
-                    `);
-				} else if (response.type === "warning") {
+                     `);
+				} else if (response && response.type === "warning") {
 					alertContainer.html(`
                         <div class="alert alert-warning alert-sm mt-2">
-                            <i class="fas fa-exclamation-circle"></i> ${esc(response.message)}
+                            <i class="fas fa-exclamation-circle" aria-hidden="true"></i> ${esc(response.message)}
                         </div>
-                    `);
+                     `);
 				}
+			},
+			error: (xhr) => {
+				setBusy(alertId, false);
+				showAiAlert($(`#${alertId}`), "warning", aiErrorText(xhr));
 			},
 		});
 	}
@@ -105,23 +163,31 @@ $(document).ready(() => {
 		$.ajax({
 			url: `/ai/analyze-customer/${customerId}`,
 			method: "GET",
+			beforeSend: () => {
+				setBusy("customer_analysis", true);
+				$("#customer_analysis").html(spinnerHtml("جاري تحليل العميل..."));
+			},
 			success: (analysis) => {
+				setBusy("customer_analysis", false);
 				let riskClass = "info";
-				if (analysis.risk_level === "high") riskClass = "danger";
-				else if (analysis.risk_level === "medium") riskClass = "warning";
+				if (analysis && analysis.risk_level === "high") riskClass = "danger";
+				else if (analysis && analysis.risk_level === "medium") riskClass = "warning";
 
 				const analysisHtml = `
                     <div class="alert alert-${riskClass} mt-3">
-                        <h5><i class="fas fa-chart-line"></i> تحليل العميل</h5>
-                        <p><strong>الرصيد الحالي:</strong> ${analysis.current_balance.toFixed(2)} ${window._CURRENCY_SYMBOL || "₪"}</p>
-                        <p><strong>متوسط تأخير الدفع:</strong> ${analysis.avg_payment_delay_days} يوم</p>
-                        <p><strong>التوصية:</strong> ${esc(analysis.recommendation)}</p>
+                        <h5><i class="fas fa-chart-line" aria-hidden="true"></i> تحليل العميل</h5>
+                        <p><strong>الرصيد الحالي:</strong> ${esc(fmt(analysis && analysis.current_balance, 2))} ${esc(window._CURRENCY_SYMBOL || "₪")}</p>
+                        <p><strong>متوسط تأخير الدفع:</strong> ${esc(analysis && analysis.avg_payment_delay_days)} يوم</p>
+                        <p><strong>التوصية:</strong> ${esc(analysis && analysis.recommendation)}</p>
                     </div>
-                `;
+                 `;
 
 				$("#customer_analysis").html(analysisHtml);
 			},
-			error: () => {},
+			error: (xhr) => {
+				setBusy("customer_analysis", false);
+				showAiAlert($("#customer_analysis"), "warning", aiErrorText(xhr));
+			},
 		});
 	}
 
@@ -136,56 +202,80 @@ $(document).ready(() => {
 		$.ajax({
 			url: `/ai/exchange-rate/${currency}`,
 			method: "GET",
-			success: (suggestion) => {
+			beforeSend: () => {
+				setBusy("exchange_rate", true);
 				const $exchangeRate = $("#exchange_rate");
-				$exchangeRate.val(suggestion.suggested_rate.toFixed(6));
+				$exchangeRate.parent().find("small").remove();
+				$exchangeRate.after(spinnerHtml("جاري جلب سعر الصرف..."));
+			},
+			success: (suggestion) => {
+				setBusy("exchange_rate", false);
+				const $exchangeRate = $("#exchange_rate");
+				$exchangeRate.val(fmt(suggestion && suggestion.suggested_rate, 6));
 
 				const sourceInfo = `
                     <small class="text-muted d-block mt-1">
-                        <i class="fas fa-info-circle"></i> ${esc(suggestion.source)}
-                        ${suggestion.count > 0 ? `(بناءً على ${suggestion.count} معاملات)` : ""}
+                        <i class="fas fa-info-circle" aria-hidden="true"></i> ${esc(suggestion && suggestion.source)}
+                        ${suggestion && suggestion.count > 0 ? `(بناءً على ${esc(suggestion.count)} معاملات)` : ""}
                     </small>
-                `;
+                 `;
 
 				$exchangeRate.parent().find("small").remove();
 				$exchangeRate.after(sourceInfo);
+			},
+			error: (xhr) => {
+				setBusy("exchange_rate", false);
+				const $exchangeRate = $("#exchange_rate");
+				$exchangeRate.parent().find("small").remove();
+				$exchangeRate.after(
+					`<small class="text-muted d-block mt-1" role="status">${esc(aiErrorText(xhr))}</small>`,
+				);
 			},
 		});
 	}
 
 	// البحث في الأسواق العالمية (productId guarded truthy by the change handler)
 	function searchGlobalMarket(productId, lineIndex) {
+		const marketId = `market_info_${lineIndex}`;
 		$.ajax({
 			url: `/ai/search-market-price/${productId}`,
 			method: "GET",
+			beforeSend: () => {
+				setBusy(marketId, true);
+				$(`#${marketId}`).html(spinnerHtml("جاري البحث في الأسواق..."));
+			},
 			success: (result) => {
-				if (result.found && result.suggested_price_aed) {
+				setBusy(marketId, false);
+				if (result && result.found && result.suggested_price_aed) {
 					const btnId = `aiApplyMarket_${lineIndex}`;
 					const marketInfo = `
                         <div class="alert alert-success alert-sm mt-2">
                             <strong>💰 سعر السوق العالمي:</strong><br>
-                            <span class="badge badge-primary">${result.average_price_usd} USD</span>
-                            <span class="badge badge-info">${result.suggested_price_aed.toFixed(2)} ${window._FX_FALLBACK_BASE || "ILS"}</span><br>
+                            <span class="badge badge-primary">${esc(fmt(result.average_price_usd, 2))} USD</span>
+                            <span class="badge badge-info">${esc(fmt(result.suggested_price_aed, 2))} ${esc(window._FX_FALLBACK_BASE || "ILS")}</span><br>
                             <small>${esc(result.notes || "")}</small>
                             ${result.markets ? `<br><small>الأسواق: ${result.markets.map(esc).join(", ")}</small>` : ""}
-                            <button type="button" id="${btnId}" class="btn btn-xs btn-success mt-1" data-price="${result.suggested_price_aed.toFixed(2)}">
+                            <button type="button" id="${btnId}" class="btn btn-xs btn-success mt-1" data-price="${esc(fmt(result.suggested_price_aed, 2))}">
                                 تطبيق السعر
                             </button>
                         </div>
-                    `;
-					$(`#market_info_${lineIndex}`).html(marketInfo);
+                     `;
+					$(`#${marketId}`).html(marketInfo);
 					document.getElementById(btnId)?.addEventListener("click", () => {
 						const p = parseFloat(document.getElementById(btnId)?.getAttribute("data-price")) || 0;
 						window._applyMarketPrice(lineIndex, p);
 					});
-				} else if (result.message) {
+				} else if (result && result.message) {
 					// Backend is honest about the feature state (e.g. قيد التطوير) — surface it as-is.
-					$(`#market_info_${lineIndex}`).html(
-						`<div class="alert alert-info alert-sm mt-2"><i class="fas fa-info-circle"></i> ${esc(result.message)}</div>`,
+					$(`#${marketId}`).html(
+						`<div class="alert alert-info alert-sm mt-2"><i class="fas fa-info-circle" aria-hidden="true"></i> ${esc(result.message)}</div>`,
 					);
 				}
 			},
-			error: () => {},
+			error: (xhr) => {
+				setBusy(marketId, false);
+				showAiAlert($(`#${marketId}`), "warning", aiErrorText(xhr));
+			},
 		});
 	}
 
@@ -194,10 +284,15 @@ $(document).ready(() => {
 		$.ajax({
 			url: `/ai/find-compatible/${productId}`,
 			method: "GET",
+			beforeSend: () => {
+				setBusy("compatible_vehicles", true);
+				$("#compatible_vehicles").html(spinnerHtml("جاري البحث عن المركبات المتوافقة..."));
+			},
 			success: (result) => {
-				if (result.found && result.vehicles && result.vehicles.length > 0) {
+				setBusy("compatible_vehicles", false);
+				if (result && result.found && result.vehicles && result.vehicles.length > 0) {
 					let vehiclesHtml =
-						'<div class="alert alert-info mt-2"><h6><i class="fas fa-car"></i> متوافقة مع:</h6><ul class="mb-0">';
+						'<div class="alert alert-info mt-2"><h6><i class="fas fa-car" aria-hidden="true"></i> متوافقة مع:</h6><ul class="mb-0">';
 
 					result.vehicles.slice(0, 5).forEach((v) => {
 						vehiclesHtml += `<li><strong>${esc(v.brand)}</strong>: ${v.models.map(esc).join(", ")} (${esc(v.years)})`;
@@ -206,7 +301,7 @@ $(document).ready(() => {
 					});
 
 					if (result.total_count > 5) {
-						vehiclesHtml += `<li class="text-muted">...و ${result.total_count - 5} أخرى</li>`;
+						vehiclesHtml += `<li class="text-muted">...و ${esc(result.total_count - 5)} أخرى</li>`;
 					}
 
 					vehiclesHtml += "</ul>";
@@ -215,18 +310,21 @@ $(document).ready(() => {
 					vehiclesHtml += "</div>";
 
 					$("#compatible_vehicles").html(vehiclesHtml);
-				} else if (result.message) {
+				} else if (result && result.message) {
 					// Backend is honest about the feature state (e.g. قيد التطوير) — surface it as-is.
 					$("#compatible_vehicles").html(
-						`<div class="alert alert-info mt-2"><i class="fas fa-info-circle"></i> ${esc(result.message)}</div>`,
+						`<div class="alert alert-info mt-2"><i class="fas fa-info-circle" aria-hidden="true"></i> ${esc(result.message)}</div>`,
 					);
-				} else if (result.raw_response) {
+				} else if (result && result.raw_response) {
 					$("#compatible_vehicles").html(
 						`<div class="alert alert-info mt-2">${esc(result.raw_response)}</div>`,
 					);
 				}
 			},
-			error: () => {},
+			error: (xhr) => {
+				setBusy("compatible_vehicles", false);
+				showAiAlert($("#compatible_vehicles"), "warning", aiErrorText(xhr));
+			},
 		});
 	}
 
@@ -282,12 +380,38 @@ $(document).ready(() => {
 			suggestExchangeRate(initialCurrency);
 		}
 	}
+
+	// Opt-in unsaved-changes guard for long owner forms (tenant create/edit).
+	// The form is marked with data-unsaved-guard; a normal submit disables the
+	// prompt so it never fires on the navigation the user just requested.
+	$("form[data-unsaved-guard]").each(function () {
+		const form = this;
+		let submitted = false;
+		const snapshot = () => {
+			const data = new FormData(form);
+			return Array.from(data.entries())
+				.map(([key, value]) => `${key}=${value}`)
+				.sort()
+				.join("|");
+		};
+		const initial = snapshot();
+		form.addEventListener("submit", () => {
+			submitted = true;
+		});
+		window.addEventListener("beforeunload", (e) => {
+			if (submitted || snapshot() === initial) return;
+			e.preventDefault();
+			e.returnValue = "";
+		});
+	});
 });
 
 // تطبيق السعر الموصى به
 function _applyRecommendedPrice(lineIndex, price) {
 	const $unitPrice = $(`#unit_price_${lineIndex}`);
-	$unitPrice.val(price.toFixed(2));
+	const n = Number(price);
+	if (!Number.isFinite(n)) return;
+	$unitPrice.val(n.toFixed(2));
 	$unitPrice.trigger("change");
 	$(`.ai-recommendation`).fadeOut();
 }
@@ -295,7 +419,9 @@ function _applyRecommendedPrice(lineIndex, price) {
 // تطبيق سعر السوق العالمي
 function _applyMarketPrice(lineIndex, price) {
 	const $unitPrice = $(`#unit_price_${lineIndex}`);
-	$unitPrice.val(price.toFixed(2));
+	const n = Number(price);
+	if (!Number.isFinite(n)) return;
+	$unitPrice.val(n.toFixed(2));
 	$unitPrice.trigger("change");
 	$(`#market_info_${lineIndex}`).fadeOut();
 }

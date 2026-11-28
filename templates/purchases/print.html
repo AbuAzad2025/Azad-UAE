@@ -3,156 +3,147 @@
 
 {% block title %}{{ settings.company_name_ar or tenant_name_ar or company_name_ar }} - {{ t('Purchase_Invoice') }} #{{ purchase.purchase_number }}{% endblock %}
 
-{% block extra_css %}
-<style nonce="{{ csp_nonce() }}">
-  :root {
-    --header-color: {{ settings.header_color if settings else '#2c3e50' }};
-    --accent-color: {{ settings.accent_color if settings else '#34495e' }};
-  }
-  .purchase-header {
-    background: linear-gradient(135deg, var(--header-color) 0%, var(--accent-color) 100%);
-    color: white;
-    padding: 14px 18px;
-    text-align: center;
-    border-radius: 8px 8px 0 0;
-  }
-  .purchase-header .company-name { font-size: 11px; font-weight: 700; margin-bottom: 3px; }
-  .purchase-header .company-info { font-size: 8px; opacity: 0.95; }
-  .doc-title-bar {
-    background: #f8f9fa;
-    padding: 10px 15px;
-    text-align: center;
-    border-bottom: 1px solid var(--accent-color);
-  }
-  .doc-title-bar h2 { color: var(--header-color); font-size: 14px; margin: 0; }
-  .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
-  .info-box {
-    background: #f8f9fa;
-    padding: 8px 12px;
-    border-radius: 6px;
-    border-inline-start: 3px solid var(--accent-color);
-  }
-  .info-box h3 { color: var(--header-color); margin-bottom: 6px; font-size: 9px; }
-  .info-box p { margin: 3px 0; color: #555; font-size: 8px; }
-  .purchase-table { width: 100%; border-collapse: collapse; font-size: 8px; margin: 10px 0; }
-  .purchase-table thead { background: linear-gradient(135deg, var(--header-color) 0%, var(--accent-color) 100%); color: white; }
-  .purchase-table th, .purchase-table td { padding: 6px 8px; border-bottom: 1px solid #e0e0e0; text-align: right; }
-  .purchase-table tbody tr:nth-child(even) { background: #f8f9fa; }
-  .total-section {
-    margin-top: 10px;
-    text-align: end;
-    background: #f8f9fa;
-    padding: 10px 15px;
-    border-radius: 6px;
-    font-size: 9px;
-  }
-  .total-row { display: flex; justify-content: space-between; padding: 4px 0; }
-  .total-row.final { border-top: 2px solid var(--header-color); color: var(--header-color); font-weight: 700; margin-top: 4px; padding-top: 8px; }
-  .footer-block {
-    margin-top: 16px;
-    padding-top: 10px;
-    border-top: 2px solid var(--accent-color);
-    text-align: center;
-    font-size: 8px;
-    color: #666;
-  }
-  @media print {
-    .purchase-header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  }
-</style>
-{% endblock %}
-
 {% block content %}
-  <div class="purchase-header">
-    {% include 'partials/print_tenant_logo.html' %}
-    <div class="company-name">{{ settings.company_name_ar or tenant_name_ar or company_name_ar }}</div>
-    <div class="company-info">
-      <div>{{ settings.address_ar or tenant_address or '' }}</div>
-      <div>📞 {{ settings.phone_1 or tenant_phone or '' }} {% if settings.email %} | 📧 {{ settings.email }}{% endif %}</div>
-      {% if settings and settings.tax_number %}<div>{{ t('Tax_Number') }}: {{ settings.tax_number }}</div>{% endif %}
-      {% if purchase.branch %}<div>🏢 {{ t('Branch') }}: {{ purchase.branch.name }}{% if purchase.branch.code %} ({{ purchase.branch.code }}){% endif %}</div>{% endif %}
-    </div>
-  </div>
-
-  <div class="doc-title-bar">
-    <h2>🧾 {{ t('Purchase_Invoice') }}</h2>
-    <div style="font-size:8px;color:#666;margin-top:4px;">
-      {{ t('Invoice_Number') }}: <strong>{{ purchase.purchase_number }}</strong> |
-      {{ t('Date') }}: <strong>{{ format_date(purchase.purchase_date) if purchase.purchase_date else '' }}</strong>
-    </div>
-  </div>
-
-  <div class="info-grid">
-    <div class="info-box">
-      <h3>🏢 {{ t('Supplier_Data') }}</h3>
-      <p><strong>{{ t('Supplier') }}:</strong> {{ purchase.supplier.name if purchase.supplier else purchase.supplier_name }}</p>
-      {% if purchase.supplier and purchase.supplier.phone %}<p><strong>{{ t('Phone') }}:</strong> {{ purchase.supplier.phone }}</p>{% endif %}
-      {% if purchase.supplier and purchase.supplier.address %}<p><strong>{{ t('Address') }}:</strong> {{ purchase.supplier.address }}</p>{% endif %}
-    </div>
-    <div class="info-box">
-      <h3>📅 {{ t('Invoice_Info') }}</h3>
-      <p><strong>{{ t('User') }}:</strong> {{ print_user_name or (purchase.user.full_name if purchase.user else '-') }}</p>
-      <p><strong>{{ t('Status') }}:</strong> {{ t('Confirmed') }}</p>
-    </div>
-  </div>
-
-  <table class="purchase-table">
-    <thead>
-      <tr>
-        <th>#</th>
-        <th>{{ t('Product') }}</th>
-        <th>{{ t('Quantity') }}</th>
-        <th>{{ t('Unit_Price') }}</th>
-        <th>{{ t('Total') }}</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for line in purchase.lines %}
-      <tr>
-        <td>{{ loop.index }}</td>
-        <td>{{ line.product.name if line.product else '-' }}</td>
-        <td class="amount-cell">{{ format_number(line.quantity, 3) }}</td>
-        <td class="amount-cell">{{ format_currency(line.unit_cost) }}</td>
-        <td class="amount-cell">{{ format_currency(line.line_total) }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-
-  <div class="total-section">
-    <div class="total-row"><span>{{ t('Total') }}:</span> <strong class="amount">{{ format_currency(purchase.subtotal) }}</strong></div>
-    {% if purchase.tax_amount and purchase.tax_amount > 0 %}
-    <div class="total-row"><span>{{ t('Tax') }}:</span> <strong class="amount">{{ format_currency(purchase.tax_amount) }}</strong></div>
-    {% endif %}
-    {% if purchase.discount_amount and purchase.discount_amount > 0 %}
-    <div class="total-row"><span>{{ t('Discount') }}:</span> <strong class="amount" style="color:#15803d;">-{{ format_currency(purchase.discount_amount) }}</strong></div>
-    {% endif %}
-    <div class="total-row final">
-      <span>{{ t('Final') }}:</span>
-      <strong class="amount">{{ format_currency(purchase.total_amount) }}</strong>
-    </div>
-  </div>
-
-  {% if purchase.notes %}
-  <div class="print-notes-block">
-    💬 {{ purchase.notes }}
-  </div>
+{# ── Branding / document identity — resolved from the pinned tenant profile ── #}
+{% set _company_name = (settings.company_name_ar if settings and settings.company_name_ar else none) or tenant_name_ar or company_name_ar or (print_branding.company_name_ar if print_branding is defined and print_branding else none) %}
+{% set _company_meta = {
+  'address': (settings.address_ar if settings and settings.address_ar else none) or tenant_address or '',
+  'phone': (settings.phone_1 if settings and settings.phone_1 else none) or tenant_phone or '',
+  'email': settings.email if settings and settings.email else '',
+  'tax_number': settings.tax_number if settings and settings.tax_number else ''
+} %}
+{% set _logo = none %}
+{% if settings is not defined or settings is none or settings.show_logo != false %}
+  {% set _doc_logo = tenant_document_logo(settings, print_tenant_id|default(none)) %}
+  {% if _doc_logo %}
+    {% set _logo = _doc_logo if _doc_logo.startswith('http') else url_for('static', filename=_doc_logo) %}
   {% endif %}
+{% endif %}
 
-  {% include 'partials/print_unified_amount_qr.html' %}
+{% set _currency = purchase.currency or tenant_default_currency or 'AED' %}
+{% set _status_raw = purchase.status or 'confirmed' %}
+{% set _status_label = {'confirmed': t('Confirmed'), 'draft': t('Draft'), 'cancelled': t('Cancelled')}.get(_status_raw, _status_raw) %}
+{% set _shipping = purchase.total_landed_cost or 0 %}
+{% set _supplier = purchase.supplier %}
+{% set _supplier_name = (_supplier.name_ar if _supplier and _supplier.name_ar else none) or (_supplier.name if _supplier and _supplier.name else none) or purchase.supplier_name or t('Not_Available') %}
+{% set _paid = paid_amount if paid_amount is defined else (paid if paid is defined else none) %}
+{% set _balance = balance if balance is defined else (balance_due if balance_due is defined else none) %}
+{% set _payment_method = payment_method if payment_method is defined else none %}
 
-  {{ render_signatures([t('المستلم'), t('المورد')]) }}
+{{ render_header(
+  company_name=_company_name,
+  company_meta=_company_meta,
+  document_name=t('Purchase_Invoice'),
+  document_number=purchase.purchase_number,
+  document_date=purchase.purchase_date,
+  logo_src=_logo
+) }}
 
-  <div class="footer-block">
-    <p>{{ t('Thank_You_For_Your_Business') }}</p>
-    {% if settings and settings.bank_name %}
-    <div style="margin-top:5px;">
-      <strong>🏦 {{ settings.bank_name }}</strong> |
-      IBAN: {{ settings.iban or '-' }} |
-      SWIFT: {{ settings.swift_code or '-' }}
-    </div>
-    {% endif %}
-  </div>
+{% set _extra_meta = {
+  t('User'): print_user_name or (purchase.user.full_name if purchase.user else t('Not_Available')),
+  t('Status'): _status_label,
+  t('Invoice_Number'): purchase.purchase_number,
+  t('Branch'): (purchase.branch.name if purchase.branch else t('Not_Available'))
+} %}
+{% if _supplier and _supplier.commercial_registration %}
+  {% set _ = _extra_meta.update({t('CR_Number'): _supplier.commercial_registration}) %}
+{% endif %}
+{% if _supplier and _supplier.email %}
+  {% set _ = _extra_meta.update({t('Email'): _supplier.email}) %}
+{% endif %}
+{% if _payment_method %}
+  {% set _ = _extra_meta.update({t('Payment_Method'): _payment_method}) %}
+{% endif %}
+{% if _paid is not none %}
+  {% set _ = _extra_meta.update({t('Paid'): format_currency(_paid, _currency)}) %}
+{% endif %}
+{% if _balance is not none %}
+  {% set _ = _extra_meta.update({t('Balance'): format_currency(_balance, _currency)}) %}
+{% endif %}
 
-  {% include 'partials/print_developer_footer.html' %}
+{{ render_partner_card(
+  partner_label=t('Supplier_Data'),
+  name=_supplier_name,
+  phone=(_supplier.phone if _supplier and _supplier.phone else none) or purchase.supplier_phone,
+  address=_supplier.address if _supplier and _supplier.address else none,
+  code=_supplier.tax_number if _supplier and _supplier.tax_number else none,
+  extra_meta=_extra_meta
+) }}
+
+<table class="print-table">
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>{{ t('Product') }}</th>
+      <th class="amount-cell">{{ t('Quantity') }}</th>
+      <th class="amount-cell">{{ t('Unit_Price') }}</th>
+      <th class="amount-cell">{{ t('Discount') }} %</th>
+      <th>{{ t('Tax') }}</th>
+      <th class="amount-cell">{{ t('Total') }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for line in purchase.lines %}
+    <tr>
+      <td class="code">{{ loop.index }}</td>
+      <td>{{ (line.product.name_ar if line.product and line.product.name_ar else none) or (line.product.name if line.product and line.product.name else none) or t('Not_Available') }}</td>
+      <td class="amount-cell"><span class="number">{{ format_number(line.quantity, 3) }}</span></td>
+      <td class="amount-cell"><span class="amount">{{ format_currency(line.unit_cost, _currency) }}</span></td>
+      <td class="amount-cell"><span class="number">{{ format_number(line.discount_percent or 0, 2) }}</span></td>
+      <td>{{ line.tax_category or t('Not_Available') }}</td>
+      <td class="amount-cell"><span class="amount">{{ format_currency(line.line_total, _currency) }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{{ render_financial_summary(
+  subtotal=purchase.subtotal or 0,
+  discount=purchase.discount_amount or 0,
+  tax=purchase.tax_amount or 0,
+  shipping=_shipping,
+  total=purchase.total_amount or 0,
+  currency=_currency
+) }}
+
+{# Landed-cost components stay visible: they are part of the posted cost. #}
+{% if purchase.freight or purchase.insurance or purchase.customs_duty or purchase.excise_amount or purchase.other_landed_cost %}
+<div class="print-partner-card">
+  <div class="partner-label">{{ t('Details') }} {{ t('Shipping') }}</div>
+  {% if purchase.freight %}<div class="partner-meta">{{ t('Shipping') }}: <span class="amount">{{ format_currency(purchase.freight, _currency) }}</span></div>{% endif %}
+  {% if purchase.insurance %}<div class="partner-meta">{{ t('Insurance') }}: <span class="amount">{{ format_currency(purchase.insurance, _currency) }}</span></div>{% endif %}
+  {% if purchase.customs_duty %}<div class="partner-meta">{{ t('Customs') }}: <span class="amount">{{ format_currency(purchase.customs_duty, _currency) }}</span></div>{% endif %}
+  {% if purchase.excise_amount %}<div class="partner-meta">{{ t('الرسوم') }}: <span class="amount">{{ format_currency(purchase.excise_amount, _currency) }}</span></div>{% endif %}
+  {% if purchase.other_landed_cost %}<div class="partner-meta">{{ t('Other') }}: <span class="amount">{{ format_currency(purchase.other_landed_cost, _currency) }}</span></div>{% endif %}
+</div>
+{% endif %}
+
+{% if purchase.notes %}
+<div class="print-notes-block">
+  <strong>{{ t('Notes') }}:</strong> {{ purchase.notes }}
+</div>
+{% endif %}
+
+{# Amount in words is rendered once by the unified QR/words partial. #}
+{% set _words = amount_in_words if amount_in_words is defined and amount_in_words else (number_to_arabic_words(purchase.total_amount, _currency) if number_to_arabic_words is defined else none) %}
+{% set amount_in_words = _words %}
+{% include 'partials/print_unified_amount_qr.html' %}
+
+{{ render_signatures([t('المستلم'), t('المورد'), t('الاعتماد')]) }}
+{% if approver_name is defined and approver_name %}
+<p class="text-center">{{ t('الاعتماد') }}: {{ approver_name }}</p>
+{% endif %}
+
+<div class="print-footer">
+  <p>{{ t('Thank_You_For_Your_Business') }}</p>
+  {% if settings and settings.bank_name %}
+  <p>
+    <strong>{{ t('Bank') }}:</strong> {{ settings.bank_name }} |
+    IBAN: <span class="code">{{ settings.iban or '-' }}</span> |
+    SWIFT: <span class="code">{{ settings.swift_code or '-' }}</span>
+  </p>
+  {% endif %}
+</div>
+
+{% include 'partials/print_developer_footer.html' %}
 {% endblock %}

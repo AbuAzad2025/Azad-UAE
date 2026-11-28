@@ -18,13 +18,20 @@
   <div class="card-header">
     <div class="d-flex justify-content-between align-items-center">
       <h3 class="card-title mb-0"><i class="fas fa-list mr-2" aria-hidden="true"></i>{{ _('قائمة الشركاء') }}</h3>
-      <div class="btn-group">
-        <a href="{{ url_for('partners.index') }}" class="btn btn-outline-secondary {% if not request.args.get('scope') %}active{% endif %}">{{ _('الكل') }}</a>
-        <a href="{{ url_for('partners.index', scope='company') }}" class="btn btn-outline-secondary {% if request.args.get('scope') == 'company' %}active{% endif %}">{{ _('الشركة') }}</a>
-        <a href="{{ url_for('partners.index', scope='branch') }}" class="btn btn-outline-secondary {% if request.args.get('scope') == 'branch' %}active{% endif %}">{{ _('الفرع') }}</a>
-        <a href="{{ url_for('partners.index', scope='warehouse') }}" class="btn btn-outline-secondary {% if request.args.get('scope') == 'warehouse' %}active{% endif %}">{{ _('المستودع') }}</a>
+      <div class="btn-group" role="group" aria-label="{{ _('مستوى الشراكة') }}">
+        <a href="{{ url_for('partners.index', search=request.args.get('search', '')) }}" class="btn btn-outline-secondary {% if not request.args.get('scope') %}active{% endif %}" {% if not request.args.get('scope') %}aria-current="page"{% endif %}>{{ _('الكل') }}</a>
+        <a href="{{ url_for('partners.index', scope='company', search=request.args.get('search', '')) }}" class="btn btn-outline-secondary {% if request.args.get('scope') == 'company' %}active{% endif %}" {% if request.args.get('scope') == 'company' %}aria-current="page"{% endif %}>{{ _('الشركة') }}</a>
+        <a href="{{ url_for('partners.index', scope='branch', search=request.args.get('search', '')) }}" class="btn btn-outline-secondary {% if request.args.get('scope') == 'branch' %}active{% endif %}" {% if request.args.get('scope') == 'branch' %}aria-current="page"{% endif %}>{{ _('الفرع') }}</a>
+        <a href="{{ url_for('partners.index', scope='warehouse', search=request.args.get('search', '')) }}" class="btn btn-outline-secondary {% if request.args.get('scope') == 'warehouse' %}active{% endif %}" {% if request.args.get('scope') == 'warehouse' %}aria-current="page"{% endif %}>{{ _('المستودع') }}</a>
       </div>
     </div>
+    <form class="form-inline flex-wrap mt-3" method="get">
+      <input type="hidden" name="scope" value="{{ request.args.get('scope', '') }}">
+      <label for="partner_search" class="sr-only">{{ _('البحث') }}</label>
+      <input type="text" name="search" id="partner_search" class="form-control form-control-sm mr-2 mb-2" value="{{ request.args.get('search', '') }}" placeholder="{{ _('بحث') }} {{ _('الشريك') }}">
+      <button type="submit" class="btn btn-primary btn-sm mb-2">{{ _('عرض') }}</button>
+      <a href="{{ url_for('partners.index', scope=request.args.get('scope', '')) }}" class="btn btn-outline-secondary btn-sm ml-1 mb-2">{{ _('مسح') }}</a>
+    </form>
   </div>
   <div class="card-body p-0">
     <div class="table-responsive">
@@ -67,11 +74,11 @@
               {% endif %}
             </td>
             <td class="text-center">
-              <a href="{{ url_for('partners.view', id=p.id) }}" class="btn btn-info" title="{{ _('عرض') }}">
+              <a href="{{ url_for('partners.view', id=p.id) }}" class="btn btn-info" title="{{ _('عرض') }}" aria-label="{{ _('عرض') }}">
                 <i class="fas fa-eye" aria-hidden="true"></i>
               </a>
               {% if current_user.has_permission('manage_users') %}
-              <a href="{{ url_for('partners.edit', id=p.id) }}" class="btn btn-warning" title="{{ _('تعديل') }}">
+              <a href="{{ url_for('partners.edit', id=p.id) }}" class="btn btn-warning" title="{{ _('تعديل') }}" aria-label="{{ _('تعديل') }}">
                 <i class="fas fa-edit" aria-hidden="true"></i>
               </a>
               {% endif %}
@@ -83,6 +90,8 @@
         </tbody>
       </table>
     </div>
+    {% set endpoint = 'partners.index' %}
+    {% include 'partials/flask_pagination.html' %}
   </div>
 </div>
 {% endblock %}

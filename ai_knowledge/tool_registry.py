@@ -102,6 +102,12 @@ def get_tool_registry() -> dict[str, dict[str, Any]]:
             "confirm_required": bool(meta.get("confirm_required")),
             "source": "dispatcher",
         }
+    # P2: a profit summary exposes product cost prices and margins. The ERP
+    # permission for the action is only view_reports; the cost figures need the
+    # stricter view_costs grant. Layer 1 must not offer the tool to a user who
+    # cannot pass the Layer 2 check inside the implementation.
+    if "profit_summary" in registry:
+        registry["profit_summary"]["permission"] = "view_costs"
     registry.update(_STANDALONE_TOOLS)
     return registry
 

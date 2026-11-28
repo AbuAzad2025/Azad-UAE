@@ -148,11 +148,11 @@
                             </div>
                             <div class="feature-item">
                                 <i class="fas fa-clock" aria-hidden="true"></i>
-                                <strong>{{ _('Auto Lock') }}:</strong> {{ _('Auto lock after 30 minutes') }}
+                                <strong>{{ _('Auto Lock') }}:</strong> {{ _('Auto lock after') }} {{ vault_auto_lock_minutes }} {{ _('min') }}
                             </div>
                             <div class="feature-item">
                                 <i class="fas fa-ban" aria-hidden="true"></i>
-                                <strong>{{ _('Duplicate Protection') }}:</strong> {{ _('Lock after 3 failed attempts') }}
+                                <strong>{{ _('Duplicate Protection') }}:</strong> {{ _('Lock after') }} {{ vault_max_failed_attempts }} {{ _('failed attempts') }}
                             </div>
                             <div class="feature-item">
                                 <i class="fas fa-history" aria-hidden="true"></i>
@@ -211,9 +211,7 @@
         <div class="alert alert-warning mt-4">
             <h5><i class="fas fa-exclamation-triangle mr-2" aria-hidden="true"></i>{{ _('Security Alert') }}</h5>
             <p class="mb-0">
-                <strong>{{ _('Vault Password') }}:</strong> {{ _('It is your Bitcoin wallet address') }}
-                <br>
-                <strong>{{ _('Example') }}:</strong> bc1qyourbtcaddresshere
+                {{ _('The vault password is a generated secret, not a Bitcoin address. Create the vault explicitly on the unlock page and save the generated password.') }}
             </p>
         </div>
 {% endblock %}

@@ -1069,7 +1069,28 @@ class TestShopReorderInvoiceTrack:
         assert resp.status_code == 200
 
     def test_order_track_found(self, shop_client):
+        from services.store_checkout_service import StoreCheckoutService
+
         sale = MagicMock()
+        sale.id = 600
+        sale.status = "shipped"
+        # An order number alone is not a credential: tracking needs the signed
+        # token minted at checkout (or the owning authenticated account).
+        with shop_client.application.app_context():
+            token = StoreCheckoutService.make_order_token(sale.id, 1)
+        sq = MagicMock()
+        sq.filter_by.return_value.first.return_value = sale
+        with (
+            patch("models.sale.Sale.query", sq),
+            patch("routes.shop.StoreOrderService.status_label", return_value="Shipped"),
+        ):
+            resp = shop_client.get(f"{BASE}/track?order=ORD-001&token={token}")
+        assert resp.status_code == 200
+
+    def test_order_track_anonymous_without_token_404(self, shop_client):
+        """Guessing an order number must not expose another customer's order."""
+        sale = MagicMock()
+        sale.id = 601
         sale.status = "shipped"
         sq = MagicMock()
         sq.filter_by.return_value.first.return_value = sale
@@ -1077,7 +1098,26 @@ class TestShopReorderInvoiceTrack:
             patch("models.sale.Sale.query", sq),
             patch("routes.shop.StoreOrderService.status_label", return_value="Shipped"),
         ):
-            resp = shop_client.get(f"{BASE}/track?order=ORD-001")
+            resp = shop_client.get(f"{BASE}/track?order=ORD-002")
+        assert resp.status_code == 404
+
+    def test_order_track_owner_account_allowed(self, shop_client):
+        account = _mock_account(customer_id=20)
+        sale = MagicMock()
+        sale.id = 602
+        sale.customer_id = 20
+        sale.status = "shipped"
+        sq = MagicMock()
+        sq.filter_by.return_value.first.return_value = sale
+        with (
+            patch("models.sale.Sale.query", sq),
+            patch(
+                "routes.shop.ShopCustomerAuthService.get_logged_in_account",
+                return_value=account,
+            ),
+            patch("routes.shop.StoreOrderService.status_label", return_value="Shipped"),
+        ):
+            resp = shop_client.get(f"{BASE}/track?order=ORD-003")
         assert resp.status_code == 200
 
     def test_order_track_not_found(self, shop_client):

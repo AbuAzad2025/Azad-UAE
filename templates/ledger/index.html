@@ -64,7 +64,7 @@
               {{ account.code }} - {{ account.name_ar if account.name_ar else account.name }}
             </a>
             <span class="badge badge-success badge-pill">{{ account.type }}</span>
-          </li>{%- endfor %}
+          </li>{%- else %}<li class="list-group-item text-muted">{{ t('No_items_found') }}</li>{%- endfor %}
         </ul>
 
         <h5><i class="fas fa-file-invoice-dollar text-danger" aria-hidden="true"></i> {{ t('Liabilities') }}</h5>
@@ -74,7 +74,7 @@
               {{ account.code }} - {{ account.name_ar if account.name_ar else account.name }}
             </a>
             <span class="badge badge-danger badge-pill">{{ account.type }}</span>
-          </li>{%- endfor %}
+          </li>{%- else %}<li class="list-group-item text-muted">{{ t('No_items_found') }}</li>{%- endfor %}
         </ul>
       </div>
 
@@ -86,7 +86,7 @@
               {{ account.code }} - {{ account.name_ar if account.name_ar else account.name }}
             </a>
             <span class="badge badge-primary badge-pill">{{ account.type }}</span>
-          </li>{%- endfor %}
+          </li>{%- else %}<li class="list-group-item text-muted">{{ t('No_items_found') }}</li>{%- endfor %}
         </ul>
 
         <h5><i class="fas fa-receipt text-warning" aria-hidden="true"></i> {{ t('Expenses') }}</h5>
@@ -96,7 +96,7 @@
               {{ account.code }} - {{ account.name_ar if account.name_ar else account.name }}
             </a>
             <span class="badge badge-warning badge-pill">{{ account.type }}</span>
-          </li>{%- endfor %}
+          </li>{%- else %}<li class="list-group-item text-muted">{{ t('No_items_found') }}</li>{%- endfor %}
         </ul>
       </div>
     </div>

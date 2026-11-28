@@ -91,8 +91,8 @@
             <tr>
               <td>{{ line.product.name if line.product else '-' }}</td>
               <td>{{ line.quantity }}</td>
-              <td>{{ format_currency(line.unit_price or 0) }}</td>
-              <td>{{ format_currency(line.line_total or 0) }}</td>
+              <td>{{ format_currency(line.unit_price or 0, product_return.currency) }}</td>
+              <td>{{ format_currency(line.line_total or 0, product_return.currency) }}</td>
               <td>{{ line.condition or '-' }}</td>
               <td>{{ (line.notes or '-') | e }}</td>
             </tr>
@@ -117,7 +117,16 @@
           <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}">{{ "{:,.6f}".format(product_return.exchange_rate or 1) }}</dd>
 
           <dt class="col-6">{{ t('base_currency_amount') }}:</dt>
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}">{{ format_currency(product_return.base_amount or 0) }}</dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}">{{ format_currency(product_return.base_amount or 0, product_return.base_currency_display) }}</dd>
+
+          {% if product_return.refund_amount %}
+          <dt class="col-6">{{ t('Refunded') }}:</dt>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}">{{ format_currency(product_return.refund_amount, product_return.currency) }}</dd>
+          {% endif %}
+          {% if product_return.return_reason %}
+          <dt class="col-6">{{ t('Reason') }}:</dt>
+          <dd class="col-6">{{ product_return.return_reason }}</dd>
+          {% endif %}
         </dl>
       </div>
     </div>

@@ -68,7 +68,7 @@
 
                                     {% for i in range(1, 13) %}
 
-                                    <option value="{{ i }}" {% if i == today.month %}selected{% endif %}>{{ i }}</option>
+                                    <option value="{{ i }}" {% if i == ((form_data or request.form).get('month', today.month)|int) %}selected{% endif %}>{{ i }}</option>
 
                                     {% endfor %}
 
@@ -84,7 +84,7 @@
 
                                 <label for="input_year_bulk">{{ _('السنة') }}</label>
 
-                                <input type="number" name="year" class="form-control" value="{{ today.year }}" id="input_year_bulk" aria-label="{{ _('السنة') }}">
+                                <input type="number" name="year" class="form-control" min="2000" max="2100" value="{{ (form_data or request.form).get('year') or today.year }}" id="input_year_bulk" aria-label="{{ _('السنة') }}">
 
                             </div>
 
@@ -102,6 +102,13 @@
 
                         </div>
 
+                    </div>
+
+                    <div class="form-group">
+                        <div class="form-check">
+                            <input type="checkbox" class="form-check-input" id="confirm_branch" name="confirm_payroll" value="1" required>
+                            <label class="form-check-label" for="confirm_branch">{{ _('أراجعت المعاينة وأؤكد توليد الرواتب لهذه الفترة') }}</label>
+                        </div>
                     </div>
 
                     <div class="alert alert-warning mt-2">
@@ -158,7 +165,7 @@
 
                                     {% for emp in employees %}
 
-                                    <option value="{{ emp.id }}">{{ emp.name }} ({{ emp.employment_type }})</option>
+                                    <option value="{{ emp.id }}" {% if ((form_data or request.form).get('employee_id') or '')|string == emp.id|string %}selected{% endif %}>{{ emp.name }} ({{ emp.employment_type }})</option>
 
                                     {% endfor %}
 
@@ -178,7 +185,7 @@
 
                                     {% for i in range(1, 13) %}
 
-                                    <option value="{{ i }}" {% if i == today.month %}selected{% endif %}>{{ i }}</option>
+                                    <option value="{{ i }}" {% if i == ((form_data or request.form).get('month', today.month)|int) %}selected{% endif %}>{{ i }}</option>
 
                                     {% endfor %}
 
@@ -194,7 +201,7 @@
 
                                 <label for="input_year_individual">{{ _('السنة') }}</label>
 
-                                <input type="number" name="year" class="form-control" value="{{ today.year }}" id="input_year_individual" aria-label="{{ _('السنة') }}">
+                                <input type="number" name="year" class="form-control" min="2000" max="2100" value="{{ (form_data or request.form).get('year') or today.year }}" id="input_year_individual" aria-label="{{ _('السنة') }}">
 
                             </div>
 
@@ -206,7 +213,7 @@
 
                                 <label for="input_days_worked">{{ _('أيام العمل (للمياومة)') }}</label>
 
-                                <input type="number" name="days_worked" class="form-control" value="0" id="input_days_worked" aria-label="days worked">
+                                <input type="number" name="days_worked" class="form-control" value="{{ (form_data or request.form).get('days_worked', '0') }}" min="0" step="0.5" id="input_days_worked" aria-label="days worked">
 
                             </div>
 
@@ -224,7 +231,7 @@
 
                                 <label for="input_allowances">{{ _('بدلات / إضافي') }}</label>
 
-                                <input type="number" step="0.01" name="allowances" class="form-control" value="0" id="input_allowances" aria-label="allowances">
+                                <input type="number" step="0.01" name="allowances" class="form-control" value="{{ (form_data or request.form).get('allowances', '0') }}" min="0" id="input_allowances" aria-label="allowances">
 
                             </div>
 
@@ -236,7 +243,21 @@
 
                                 <label for="input_deductions">{{ _('خصومات') }}</label>
 
-                                <input type="number" step="0.01" name="deductions" class="form-control" value="0" id="input_deductions" aria-label="deductions">
+                                <input type="number" step="0.01" name="deductions" class="form-control" value="{{ (form_data or request.form).get('deductions', '0') }}" min="0" id="input_deductions" aria-label="deductions">
+
+                            </div>
+
+                        </div>
+
+                        <div class="col-md-3">
+
+                            <div class="form-group">
+
+                                <label for="input_housing_allowance">{{ _('بدل السكن (أساس GOSI)') }}</label>
+
+                                <input type="number" step="0.01" name="housing_allowance" class="form-control" value="{{ (form_data or request.form).get('housing_allowance', '0') }}" min="0" id="input_housing_allowance" aria-label="housing allowance">
+
+                                <small class="text-muted">{{ _('يُضاف للراتب الأساسي فقط عند حساب التأمينات في السعودية.') }}</small>
 
                             </div>
 
@@ -256,6 +277,48 @@
 
                     
 
+                    <div class="alert alert-info">
+                        <i class="fas fa-info-circle" aria-hidden="true"></i> {{ _('المعاينة محسوبة لشهر') }} {{ preview_month }}/{{ preview_year }}. {{ _('للموظفين اليوميين أدخل أيام العمل قبل الصرف.') }}
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered">
+                            <thead><tr>
+                                <th>{{ _('الموظف') }}</th>
+                                <th>{{ _('الإجمالي') }}</th>
+                                <th>{{ _('خصومات') }}</th>
+                                <th>{{ _('الاستقطاعات القانونية') }}</th>
+                                <th>{{ _('السلف') }}</th>
+                                <th>{{ _('الصافي المتوقع') }}</th>
+                                <th>{{ _('الحالة') }}</th>
+                            </tr></thead>
+                            <tbody>
+                                {% for row in preview_rows %}
+                                <tr>
+                                    <td>{{ row.employee.name }}</td>
+                                    <td>{{ '%.3f'|format(row.gross|float) }}</td>
+                                    <td>{{ '%.3f'|format(row.deductions|float) }}</td>
+                                    <td>{{ '%.3f'|format(row.withholding|float) }}</td>
+                                    <td>{{ '%.3f'|format(row.advances|float) }}</td>
+                                    <td class="font-weight-bold">{{ '%.3f'|format(row.net|float) }}</td>
+                                    <td>{% if row.unpayable %}<span class="badge badge-danger">{{ _('الاستقطاعات تتجاوز الراتب') }}</span>{% elif row.already_processed %}<span class="badge badge-danger">{{ _('تمت معالجة هذه الفترة مسبقاً') }}</span>{% else %}<span class="badge badge-success">{{ _('جاهز') }}</span>{% endif %}</td>
+                                </tr>
+                                {% else %}
+                                <tr><td colspan="7" class="text-center text-muted py-3">{{ _('لا يوجد موظفون لعرض المعاينة') }}</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% if preview_rows|selectattr('already_processed')|list %}
+                    <div class="alert alert-warning">
+                        <i class="fas fa-exclamation-triangle" aria-hidden="true"></i> {{ _('تحذير: بعض الموظفين تمت معالجة رواتبهم لهذه الفترة بالفعل.') }}
+                    </div>
+                    {% endif %}
+                    <div class="form-group">
+                        <div class="form-check">
+                            <input type="checkbox" class="form-check-input" id="confirm_payroll" name="confirm_payroll" value="1" required>
+                            <label class="form-check-label" for="confirm_payroll">{{ _('أراجعت الصافي المتوقع وأؤكد صرف الراتب وإدخال القيود') }}</label>
+                        </div>
+                    </div>
                     <button type="submit" class="btn btn-success">{{ _('اعتماد وصرف') }}</button>
 
                 </form>
@@ -269,6 +332,77 @@
   </div>
 
   
+
+  <div class="row mt-3">
+
+    <div class="col-md-12">
+
+        <div class="card collapsed-card">
+
+            <div class="card-header">
+
+                <h3 class="card-title"><i class="fas fa-landmark" aria-hidden="true"></i> {{ _('تحويل الاستقطاعات القانونية') }}</h3>
+
+                <div class="card-tools">
+
+                    <button type="button" class="btn btn-tool" data-card-widget="collapse" title="{{ _('إضافة') }}"><i class="fas fa-plus" aria-hidden="true"></i></button>
+
+                </div>
+
+            </div>
+
+            <div class="card-body">
+
+                {% if remit_result and not remit_result.skipped %}
+                <div class="alert alert-success"><i class="fas fa-check-circle" aria-hidden="true"></i> {{ _('تم تحويل استقطاعات الفترة') }} {{ remit_result.period }}</div>
+                {% endif %}
+
+                <form method="post">
+
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+
+                    <input type="hidden" name="remit_liabilities" value="1" aria-label="remit liabilities">
+
+                    <div class="row">
+
+                        <div class="col-md-3">
+                            <div class="form-group">
+                                <label for="f_remit_month">{{ _('الشهر') }}</label>
+                                <select name="month" class="form-control" aria-label="{{ _('الشهر') }}" id="f_remit_month">
+                                    {% for i in range(1, 13) %}
+                                    <option value="{{ i }}" {% if i == preview_month|int %}selected{% endif %}>{{ i }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="col-md-3">
+                            <div class="form-group">
+                                <label for="input_remit_year">{{ _('السنة') }}</label>
+                                <input type="number" name="year" class="form-control" min="2000" max="2100" value="{{ preview_year }}" id="input_remit_year" aria-label="{{ _('السنة') }}">
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group form-check mt-4">
+                                <input type="checkbox" class="form-check-input" id="confirm_remit" name="confirm_remit" value="1" required>
+                                <label class="form-check-label" for="confirm_remit">{{ _('أؤكد تحويل الاستقطاعات لهذه الفترة مرة واحدة') }}</label>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <button type="submit" class="btn btn-primary">{{ _('تحويل الاستقطاعات') }}</button>
+
+                </form>
+
+            </div>
+
+        </div>
+
+    </div>
+
+  </div>
 
   <div class="row mt-3">
 
@@ -342,6 +476,8 @@
 
                           </tr>
 
+                          {% else %}
+                          <tr><td colspan="9" class="text-center text-muted py-4">{{ _('لا توجد رواتب مصروفة بعد') }}</td></tr>
                           {% endfor %}
 
                       </tbody>

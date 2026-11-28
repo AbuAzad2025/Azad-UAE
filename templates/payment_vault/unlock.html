@@ -94,7 +94,7 @@
     border: 1px solid rgba(255,255,255,0.2);
 }
 
-.bitcoin-address {
+.generated-password {
     background: rgba(0,0,0,0.3);
     padding: 15px;
     border-radius: 8px;
@@ -122,6 +122,7 @@
                     {{ _('Enter vault password to access Payment Management') }}
                 </p>
                 
+                {% if vault_exists %}
                 <form class="needs-validation" method="POST" action="{{ url_for('payment_vault.unlock_vault', next=request.args.get('next')) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
                     <div class="form-group">
@@ -133,7 +134,7 @@
                                id="vault_password" 
                                name="vault_password" 
                                placeholder="{{ _('Enter vault password') }}"
-                               required minlength="6">
+                               required minlength="8">
                     </div>
                     
                     <button type="submit" class="btn btn-vault-unlock">
@@ -145,19 +146,56 @@
                 <div class="security-info">
                     <h6><i class="fas fa-info-circle mr-2" aria-hidden="true"></i>{{ _('Security Info') }}</h6>
                     <p class="mb-2">
-                        <strong>{{ _('Vault Password') }}:</strong> {{ _('It is your Bitcoin wallet address') }}
+                        <i class="fas fa-clock mr-1" aria-hidden="true"></i>
+                        {{ _('Auto lock after') }} {{ vault_auto_lock_minutes }} {{ _('min') }}
                     </p>
-                    <p class="mb-2">
-                        <strong>{{ _('Example') }}:</strong>
-                    </p>
-                    <div class="bitcoin-address">
-                        bc1qyourbtcaddresshere
-                    </div>
                     <p class="mt-2 mb-0 text-warning">
                         <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>
-                        <strong>{{ _('Warning') }}:</strong> {{ _('After 3 failed attempts the vault will be locked') }}
+                        <strong>{{ _('Warning') }}:</strong>
+                        {{ _('after') }} {{ vault_max_failed_attempts }} {{ _('failed attempts the vault will be locked') }}
                     </p>
                 </div>
+                {% else %}
+                <div class="security-info">
+                    <h6><i class="fas fa-info-circle mr-2" aria-hidden="true"></i>{{ _('Create the Vault') }}</h6>
+                    <p class="mb-2">{{ _('No vault exists yet. Unlocking never creates one — create it explicitly below.') }}</p>
+                    <p class="mb-2">
+                        <strong>{{ _('Generated password') }}:</strong>
+                    </p>
+                    <details>
+                        <summary class="text-warning">{{ _('Show generated password') }}</summary>
+                        <div class="generated-password">{{ suggested_password }}</div>
+                    </details>
+                    <p class="mt-2 mb-2 text-warning">
+                        <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>
+                        {{ _('Save this password in a safe place. It cannot be recovered.') }}
+                    </p>
+                    <form class="needs-validation" method="POST" action="{{ url_for('payment_vault.create_vault', next=request.args.get('next')) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                        <div class="form-group">
+                            <label for="new_vault_password" class="form-label">
+                                <i class="fas fa-key mr-2" aria-hidden="true"></i>{{ _('Vault Password') }}
+                            </label>
+                            <input type="password"
+                                   class="form-control form-control-vault"
+                                   id="new_vault_password"
+                                   name="vault_password"
+                                   value="{{ suggested_password }}"
+                                   required minlength="8">
+                        </div>
+                        <div class="form-check mb-3">
+                            <input type="checkbox" class="form-check-input" id="confirm_create" name="confirm_create" value="1" required>
+                            <label class="form-check-label" for="confirm_create">
+                                {{ _('I have saved the generated password and want to create the vault') }}
+                            </label>
+                        </div>
+                        <button type="submit" class="btn btn-vault-unlock">
+                            <i class="fas fa-plus mr-2" aria-hidden="true"></i>
+                            {{ _('Create Vault') }}
+                        </button>
+                    </form>
+                </div>
+                {% endif %}
             </div>
         </div>
 

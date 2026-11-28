@@ -62,6 +62,11 @@
 			delete: (id) => `/warehouse/${id}/delete`,
 			restore: null,
 		},
+		leads: {
+			method: "POST",
+			delete: (id) => `/crm/leads/${id}/delete`,
+			restore: (id) => `/crm/leads/${id}/restore`,
+		},
 	};
 
 	function normalizeType(itemType) {
@@ -82,6 +87,7 @@
 			cheque: "cheques",
 			user: "users",
 			warehouse: "warehouses",
+			lead: "leads",
 		};
 		return singularToPlural[raw] || raw;
 	}
@@ -90,6 +96,29 @@
 		return (
 			$('input[name="csrf_token"]').val() || $('meta[name="csrf-token"]').attr("content") || ""
 		);
+	}
+
+	// SweetAlert2 is lazy-loaded on the click that opens the dialog. Wait for
+	// it so a fresh page load does not throw `Swal is not defined`.
+	function ensureSwal() {
+		if (window.Swal || globalThis.Swal) return Promise.resolve();
+		if (window.lazyLoad && typeof window.lazyLoad.sweetalert2 === "function") {
+			// The click listener in partials/scripts.html may already have
+			// claimed the load, so poll for the global instead of trusting a
+			// second call to loadScript() to wait for the same tag.
+			window.lazyLoad.sweetalert2();
+		}
+		return new Promise((resolve) => {
+			let attempts = 0;
+			const check = () => {
+				if (window.Swal || globalThis.Swal || attempts++ >= 100) {
+					resolve();
+					return;
+				}
+				setTimeout(check, 20);
+			};
+			check();
+		});
 	}
 
 	function isSupportedAction(itemType, action) {
@@ -124,8 +153,19 @@
 	// =====================================
 	// حذف عنصر عام
 	// =====================================
-	window.deleteItem = (itemType, itemId, itemName) => {
+	function deleteItemInternal(itemType, itemId, itemName, redirectUrl) {
+		const escapeHtml = (value) =>
+			typeof window.AzadUtils?.escapeHtml === "function"
+				? window.AzadUtils.escapeHtml(value)
+				: String(value == null ? "" : value)
+						.replace(/&/g, "&amp;")
+						.replace(/</g, "&lt;")
+						.replace(/>/g, "&gt;")
+						.replace(/"/g, "&quot;")
+						.replace(/'/g, "&#39;");
+		const safeItemName = escapeHtml(itemName);
 		const normalizedType = normalizeType(itemType);
+		const safeRedirect = getSafeRedirectUrl(redirectUrl);
 		const deleteUrl = resolveActionUrl(normalizedType, itemId, "delete");
 		if (!deleteUrl) {
 			Swal.fire({
@@ -181,6 +221,10 @@
 				title: "حذف مستودع",
 				text: "تنبيه: سيتم إيقاف المستودع إذا كان يحتوي على حركات مخزنية، أو حذفه نهائياً إذا كان فارغاً.",
 			},
+			leads: {
+				title: "حذف عميل متوقع",
+				text: "سيتم إخفاء العميل المتوقع من القائمة، وتبقى سجلاته محفوظة.",
+			},
 		};
 
 		const msg = messages[normalizedType] || {
@@ -191,7 +235,7 @@
 		Swal.fire({
 			title: msg.title,
 			html: `
-        <p><strong>${itemName}</strong></p>
+        <p><strong>${safeItemName}</strong></p>
         <p class="text-muted">${msg.text}</p>
       `,
 			icon: "warning",
@@ -213,6 +257,16 @@
 				csrfInput.value = csrfToken();
 				form.appendChild(csrfInput);
 
+				// The POST navigates away, so carry the caller's redirect to the
+				// next page load instead of ignoring the 4th argument.
+				if (safeRedirect) {
+					try {
+						sessionStorage.setItem("azadDeleteRedirect", safeRedirect);
+					} catch (_e) {
+						/* storage disabled — stay on the default redirect */
+					}
+				}
+
 				document.body.appendChild(form);
 				form.submit();
 
@@ -220,6 +274,17 @@
 			},
 			allowOutsideClick: () => !Swal.isLoading(),
 		});
+	}
+
+	window.deleteItem = (itemType, itemId, itemName, redirectUrl) => {
+		// When SweetAlert2 is already loaded (the common case), open the dialog
+		// synchronously so the caller's click gesture is preserved. Only defer
+		// when the library genuinely has to be loaded first.
+		if (window.Swal || globalThis.Swal) {
+			deleteItemInternal(itemType, itemId, itemName, redirectUrl);
+			return;
+		}
+		ensureSwal().then(() => deleteItemInternal(itemType, itemId, itemName, redirectUrl));
 	};
 
 	// =====================================
@@ -408,4 +473,17 @@
 
 		restoreItem(itemId, itemType, itemName);
 	});
+
+	// Consume a redirect requested by deleteItem() before the form POST.
+	(function applyDeleteRedirect() {
+		try {
+			const target = sessionStorage.getItem("azadDeleteRedirect");
+			if (target) {
+				sessionStorage.removeItem("azadDeleteRedirect");
+				window.location.replace(target);
+			}
+		} catch (_e) {
+			/* storage disabled */
+		}
+	})();
 })(jQuery);

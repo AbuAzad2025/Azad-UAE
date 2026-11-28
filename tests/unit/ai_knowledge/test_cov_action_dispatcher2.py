@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from ai_knowledge.action_dispatcher import ActionDispatcher
+from tests.ai_confirmation import ai_confirmation
 
 
 def _owner_ctx():
@@ -27,36 +28,40 @@ def _owner_ctx():
 
 
 class TestCovTransferStockTenantGuard:
-    def test_no_tenant_returns_guard_line443(self):
+    def test_no_tenant_returns_guard_line443(self, app):
         owner, perm = _owner_ctx()
         with (
+            ai_confirmation(app) as confirmed,
             owner,
             perm,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=None),
         ):
             result = ActionDispatcher().dispatch(
                 "transfer_stock",
-                {
-                    "product_name": "Widget",
-                    "from_warehouse_id": 1,
-                    "to_warehouse_id": 2,
-                    "quantity": 1,
-                    "confirmed": True,
-                },
+                confirmed(
+                    "transfer_stock",
+                    {
+                        "product_name": "Widget",
+                        "from_warehouse_id": 1,
+                        "to_warehouse_id": 2,
+                        "quantity": 1,
+                    },
+                ),
             )
         assert result.success is False
         assert "تينانت" in result.message
 
 
 class TestCovCancelSaleTenantGuard:
-    def test_no_tenant_returns_guard_line574(self):
+    def test_no_tenant_returns_guard_line574(self, app):
         owner, perm = _owner_ctx()
         with (
+            ai_confirmation(app) as confirmed,
             owner,
             perm,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=None),
         ):
-            result = ActionDispatcher().dispatch("cancel_sale", {"sale_id": 5, "confirmed": True})
+            result = ActionDispatcher().dispatch("cancel_sale", confirmed("cancel_sale", {"sale_id": 5}))
         assert result.success is False
         assert "تينانت" in result.message
 
@@ -93,10 +98,11 @@ class TestCovParseChatPackFailure:
 
 
 class TestCovAddExpenseCategoryFallthrough:
-    def test_category_object_without_int_id_falls_through_arc651_656(self):
+    def test_category_object_without_int_id_falls_through_arc651_656(self, app):
         owner, perm = _owner_ctx()
         weird_category = SimpleNamespace(id="not-an-int")
         with (
+            ai_confirmation(app) as confirmed,
             owner,
             perm,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
@@ -113,7 +119,7 @@ class TestCovAddExpenseCategoryFallthrough:
             expense_model.return_value = SimpleNamespace(id=42)
             result = ActionDispatcher().dispatch(
                 "add_expense",
-                {"description": "fuel", "amount": 50, "category": "Travel", "confirmed": True},
+                confirmed("add_expense", {"description": "fuel", "amount": 50, "category": "Travel"}),
             )
         assert result.success is True
         assert result.data == {"expense_id": 42}

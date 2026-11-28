@@ -341,27 +341,13 @@ document.addEventListener('click', (e) => {
 });
 
 function exportLogs() {
-    Swal.fire({
-        title: i18n.export_confirm_title,
-        text: i18n.export_confirm_text,
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: i18n.yes_export,
-        cancelButtonText: i18n.cancel,
-        confirmButtonColor: '#28a745'
-    }).then((result) => {
-        if (result.isConfirmed) {
-            Swal.fire({
-                title: i18n.exporting,
-                text: i18n.preparing_file,
-                icon: 'info',
-                showConfirmButton: false,
-                timer: 2000
-            }).then(() => {
-                Swal.fire(i18n.done, i18n.export_success, 'success');
-            });
-        }
+    let url = {{ url_for('owner.export_business_audit_logs')|tojson }};
+    const params = new URLSearchParams(window.location.search);
+    ['action', 'from_date', 'to_date', 'tenant_id'].forEach((key) => {
+        const value = params.get(key);
+        if (value) url += (url.includes('?') ? '&' : '?') + key + '=' + encodeURIComponent(value);
     });
+    window.location.href = url;
 }
 </script>
 {% endblock %}

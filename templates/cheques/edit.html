@@ -19,6 +19,14 @@
 </div>
 {% endblock %}
 
+{% block extra_css %}
+<style nonce="{{ csp_nonce() }}">
+/* Bootstrap's .d-none is !important, so jQuery slideUp/slideDown cannot reveal
+   these fields; toggle a plain modifier class instead. */
+.party-fields.is-hidden { display: none; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="card">
   <div class="card-header bg-warning">
@@ -129,7 +137,7 @@
       </div>
 
       
-      <div id="incomingFields" class="{% if cheque.cheque_type == 'incoming' %}d-block{% else %}d-none{% endif %}">
+      <div id="incomingFields" class="party-fields{% if cheque.cheque_type != 'incoming' %} is-hidden{% endif %}">
         <div class="alert alert-success">
           <i class="fas fa-arrow-down mr-2" aria-hidden="true"></i><strong>{{ t('شيك وارد (من عميل)') }}</strong>
         </div>
@@ -165,7 +173,7 @@
         </div>
       </div>
 
-      <div id="outgoingFields" class="{% if cheque.cheque_type == 'outgoing' %}d-block{% else %}d-none{% endif %}">
+      <div id="outgoingFields" class="party-fields{% if cheque.cheque_type != 'outgoing' %} is-hidden{% endif %}">
         <div class="alert alert-danger">
           <i class="fas fa-arrow-up mr-2" aria-hidden="true"></i><strong>{{ t('شيك صادر (لمورد أو مستفيد)') }}</strong>
         </div>
@@ -219,16 +227,14 @@
 {% include 'partials/select2_assets.html' %}
 <script nonce="{{ csp_nonce() }}">
 // {{ t('Change') }} {{ t('الحقول') }} {{ t('حسب') }} {{ t('نوع') }} {{ t('Cheque') }}
-$('#cheque_type').change(function() {
-  const type = $(this).val();
-  
-  if (type === 'incoming') {
-    $('#incomingFields').slideDown();
-    $('#outgoingFields').slideUp();
-  } else if (type === 'outgoing') {
-    $('#outgoingFields').slideDown();
-    $('#incomingFields').slideUp();
-  }
+function showPartyFields(type) {
+  const incoming = document.getElementById('incomingFields');
+  const outgoing = document.getElementById('outgoingFields');
+  if (incoming) incoming.classList.toggle('is-hidden', type !== 'incoming');
+  if (outgoing) outgoing.classList.toggle('is-hidden', type !== 'outgoing');
+}
+$('#cheque_type').on('change', function() {
+  showPartyFields($(this).val());
 });
 
 // Select2 {{ t('للعملاء') }} {{ t('and Suppliers') }}

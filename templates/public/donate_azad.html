@@ -8,8 +8,25 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='fonts/amiri/amiri.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='fonts/rubik/rubik.css') }}">
   <link rel="stylesheet" href="{{ dist_url('css/azad-donation-palestine.css') }}">
+  <style nonce="{{ csp_nonce() }}">
+    .az-donate-flash-stack { width: min(100%, 640px); margin: 0 auto 18px; display: grid; gap: 8px; }
+    .azad-flash-item { padding: 12px 16px; border-radius: 10px; border: 1px solid currentColor; background: rgba(255,255,255,.92); color: #7a2020; line-height: 1.7; white-space: pre-line; }
+    .azad-flash-item--success { color: #14663f; }
+    .azad-flash-item--warning { color: #8a5a00; }
+  </style>
 </head>
 <body class="az-donate {{ _('dir_ltr') }}">
+  {% set _form = form_data if form_data is defined and form_data else {} %}
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="az-donate-flash-stack" aria-live="polite">
+      {% for category, message in messages %}
+      {% set alert_class = 'danger' if category in ('error', 'danger') else ('success' if category == 'success' else 'warning') %}
+      <div class="azad-flash-item azad-flash-item--{{ alert_class }}" role="alert">{{ message }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endwith %}
   <div class="az-donate-bg">
     <div class="az-tatreez-top"></div>
     <div class="az-wrap">
@@ -18,25 +35,26 @@
       <p class="az-intro">{{ vault.donation_intro_ar if not is_en else vault.donation_intro_en }}</p>
 
       <div class="az-card">
+        {% set _pm = _form.get('payment_method') if _form else '' %}
         <form class="needs-validation" method="post" action="{{ url_for('public.donate_azad_submit') }}" id="donate-form">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
 
           <div class="az-field">
             <label for="input_amount">{{ t('Amount_USD') }}</label>
-            <input type="number" name="amount" min="{{ vault.min_donation_amount or 10 }}" max="{{ vault.max_donation_amount or 10000 }}" step="0.01" required id="input_amount" aria-label="amount">
+            <input type="number" name="amount" value="{{ _form.get('amount', '') }}" min="{{ vault.min_donation_amount or 10 }}" max="{{ vault.max_donation_amount or 10000 }}" step="0.01" required id="input_amount" aria-label="amount">
           </div>
 
           <div class="az-field">
             <label>{{ t('Payment_Method') }}</label>
             <div class="az-methods">
               {% if vault.bitcoin_address or vault.nowpayments_api_key %}
-              <label class="az-method" for="f_payment_method"><input type="radio" name="payment_method" value="crypto" checked aria-label="payment method" id="f_payment_method"> <i class="fab fa-bitcoin" aria-hidden="true"></i> Crypto</label>
+              <label class="az-method" for="f_payment_method"><input type="radio" name="payment_method" value="crypto" {% if _pm == 'crypto' or (not _pm and vault.bitcoin_address) %}checked{% endif %} aria-label="payment method" id="f_payment_method"> <i class="fab fa-bitcoin" aria-hidden="true"></i> Crypto</label>
               {% endif %}
               {% if vault.bank_iban or vault.bank_account_number %}
-              <label class="az-method" for="f_payment_method_2"><input type="radio" name="payment_method" value="bank_transfer" {% if not vault.bitcoin_address %}checked{% endif %} aria-label="payment method" id="f_payment_method_2"> <i class="fas fa-university" aria-hidden="true"></i> {{ t('Bank_Transfer') }}</label>
+              <label class="az-method" for="f_payment_method_2"><input type="radio" name="payment_method" value="bank_transfer" {% if _pm == 'bank_transfer' or (not _pm and not vault.bitcoin_address) %}checked{% endif %} aria-label="payment method" id="f_payment_method_2"> <i class="fas fa-university" aria-hidden="true"></i> {{ t('Bank_Transfer') }}</label>
               {% endif %}
               {% if vault.paypal_business_email %}
-              <label class="az-method" for="f_payment_method_3"><input type="radio" name="payment_method" value="paypal" aria-label="payment method" id="f_payment_method_3"> <i class="fab fa-paypal" aria-hidden="true"></i> PayPal</label>
+              <label class="az-method" for="f_payment_method_3"><input type="radio" name="payment_method" value="paypal" {% if _pm == 'paypal' %}checked{% endif %} aria-label="payment method" id="f_payment_method_3"> <i class="fab fa-paypal" aria-hidden="true"></i> PayPal</label>
               {% endif %}
             </div>
           </div>
@@ -51,15 +69,15 @@
 
           <div class="az-field">
             <label for="input_donor_name">{{ t('Name') }}</label>
-            <input type="text" name="donor_name" required id="input_donor_name" aria-label="donor name" minlength="2" maxlength="100">
+            <input type="text" name="donor_name" value="{{ _form.get('donor_name', '') }}" required id="input_donor_name" aria-label="donor name" minlength="2" maxlength="100">
           </div>
           <div class="az-field">
             <label for="input_donor_email">Email</label>
-            <input type="email" name="donor_email" dir="ltr" id="input_donor_email" aria-label="donor email">
+            <input type="email" name="donor_email" value="{{ _form.get('donor_email', '') }}" dir="ltr" id="input_donor_email" aria-label="donor email">
           </div>
           <div class="az-field">
             <label for="f_donor_message">{{ t('Message_Optional') }}</label>
-            <textarea name="donor_message" rows="3" aria-label="donor message" id="f_donor_message"></textarea>
+            <textarea name="donor_message" rows="3" aria-label="donor message" id="f_donor_message">{{ _form.get('donor_message', '') }}</textarea>
           </div>
 
           <button type="submit" class="az-btn">

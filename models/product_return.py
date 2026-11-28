@@ -96,7 +96,10 @@ class ProductReturn(db.Model):
         """Calculate return totals with proper decimal precision."""
         self.total_amount = sum((Decimal(str(line.line_total)) for line in self.lines), Decimal("0"))
         exchange_rate_decimal = Decimal(str(self.exchange_rate)) if self.exchange_rate else Decimal("1")
-        refund = Decimal(str(self.refund_amount or self.total_amount or 0))
+        # An explicit zero refund is a real refund decision (e.g. a full
+        # manual write-off); only a missing value falls back to the lines.
+        refund_value = self.refund_amount if self.refund_amount is not None else self.total_amount
+        refund = Decimal(str(refund_value if refund_value is not None else 0))
         from utils.currency_utils import resolve_tenant_base_currency
 
         base_currency = self.base_currency or resolve_tenant_base_currency(tenant_id=self.tenant_id)

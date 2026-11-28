@@ -23,15 +23,13 @@
 {% endif %}
 
 {# ── Compute statement KPIs ── #}
-{% set ns = namespace(opening=0, total_debit=0, total_credit=0) %}
-{% for t_row in transactions %}
-  {% if t_row.type == 'opening' %}
-    {% set ns.opening = t_row.balance | default(0, true) | float %}
-  {% else %}
-    {% set ns.total_debit = ns.total_debit + (t_row.debit | default(0, true) | float) %}
-    {% set ns.total_credit = ns.total_credit + (t_row.credit | default(0, true) | float) %}
-  {% endif %}
-{% endfor %}
+{# Use the service's all-movement totals: filtering the displayed rows must not
+   change the KPI band or break opening + debits - credits = closing. #}
+{% set ns = namespace(
+  opening=(transactions|selectattr('type', 'equalto', 'opening')|first).balance | default(0, true) | float,
+  total_debit=all_debit | default(0, true) | float,
+  total_credit=all_credit | default(0, true) | float
+) %}
 
 {# ── Header ── #}
 {{ render_header(

@@ -62,6 +62,17 @@ class IdempotencyService:
     """Flush-only service; the route owns the transaction boundary."""
 
     @staticmethod
+    def namespaced_key(api_key_id: int | str, user_key: str) -> str:
+        """Namespace a client key by the credential that presented it.
+
+        Two API keys may legitimately reuse the same Idempotency-Key value.
+        Without the prefix the second key would replay the first key's stored
+        response (or be refused with a hash mismatch) across the shared
+        ``(tenant_id, endpoint, key)`` ledger.
+        """
+        return f"{api_key_id}:{user_key}"
+
+    @staticmethod
     def _scoped_query(tenant_id: int, endpoint: str, key: str):
         return IdempotencyKey.query.filter_by(
             tenant_id=int(tenant_id),

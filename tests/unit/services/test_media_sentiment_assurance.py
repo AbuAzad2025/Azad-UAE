@@ -2,30 +2,39 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from unittest.mock import MagicMock
+
+from werkzeug.datastructures import FileStorage
 
 
 class TestProductImageService:
     """ProductImageService — upload path, query, soft delete."""
 
     def test_upload_image_saves_and_registers(self, app, mocker):
+        from services.product_image_service import IMAGE_EXTENSIONS, ProductImageService
+
         product = MagicMock(id=10, tenant_id=2)
-        file_obj = MagicMock(filename="photo.PNG")
-        mocker.patch("services.product_image_service.os.makedirs")
+        # A real upload: the hardened path validates size, extension, content
+        # signature and secure_filename before writing anything to disk.
+        file_obj = FileStorage(
+            stream=BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 48),
+            filename="photo.PNG",
+        )
+        safe_path = "uploads/tenants/2/products/photo_ab12cd34.png"
+        save = mocker.patch("services.product_image_service.save_uploaded_file", return_value=safe_path)
         mocker.patch("services.product_image_service.db.session")
         mocker.patch(
             "models.product_image.ProductImage",
             side_effect=lambda **kw: MagicMock(**kw),
         )
 
-        from services.product_image_service import ProductImageService
-
         with app.app_context():
-            app.root_path = "/app"
             image = ProductImageService.upload_image(product, file_obj, "main", "ع", "en")
 
         assert image.tenant_id == 2
-        file_obj.save.assert_called_once()
+        assert image.image_url == f"/static/{safe_path}"
+        save.assert_called_once_with(file_obj, "uploads/tenants/2/products", IMAGE_EXTENSIONS)
 
     def test_get_images_for_product_filters_type(self, mocker):
         from models.product_image import ProductImage

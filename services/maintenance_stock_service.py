@@ -177,6 +177,10 @@ class MaintenanceStockService:
             elif consumed_qty > 0:
                 unit_cost = (consumed_value / qty).quantize(_COST_QUANTUM, rounding=ROUND_HALF_UP)
 
+        # MWAC and every cost on ProductWarehouseCost are carried in the
+        # tenant's BASE currency. This total is therefore already a
+        # base-currency amount (``cost_aed``): the GL leg must post it at
+        # rate 1 and never convert it by the order's foreign-currency rate.
         total_cost = (unit_cost * qty).quantize(_MONEY_QUANTUM, rounding=ROUND_HALF_UP)
 
         MaintenanceStockService._apply_mwac_outflow(

@@ -9,6 +9,13 @@ window.TENANT_CURRENCY_SYMBOL = TENANT_CURRENCY_SYMBOL;
 var PURCHASE_LABELS = window.PURCHASE_LABELS || window._PURCHASE_LABELS || {};
 window.PURCHASE_LABELS = PURCHASE_LABELS;
 
+// Server-injected translations (static/js/i18n.js). Fall back to the current
+// Arabic copy when a key has not been translated yet.
+function purchaseT(key, fallback) {
+	const value = typeof window.t === "function" ? window.t(key) : key;
+	return value && value !== key ? value : fallback;
+}
+
 // Toastr is not bundled in this project — fall back to a blocking alert.
 function notify(kind, message) {
 	if (window.toastr && typeof window.toastr[kind] === "function") {
@@ -50,7 +57,7 @@ function addLine() {
 
         <div class="col-md-4">
 
-          <label class="small" for="line_${purchaseLineIndex}_product_id"><i class="fas fa-box"></i> المنتج</label>
+          <label class="small" for="line_${purchaseLineIndex}_product_id"><i class="fas fa-box"></i> ${purchaseT("Product", "المنتج")}</label>
 
           <select name="lines[${purchaseLineIndex}][product_id]" 
 
@@ -60,7 +67,7 @@ function addLine() {
 
                   data-line="${purchaseLineIndex}" required aria-label="lines[${purchaseLineIndex}][product id]">
 
-            <option value="">بلا</option>
+            <option value="">${purchaseT("None", "بلا")}</option>
 
           </select>
 
@@ -72,7 +79,7 @@ function addLine() {
 
         <div class="col-md-2">
 
-          <label class="small" for="line_${purchaseLineIndex}_quantity"><i class="fas fa-sort-numeric-up"></i> الكمية</label>
+          <label class="small" for="line_${purchaseLineIndex}_quantity"><i class="fas fa-sort-numeric-up"></i> ${purchaseT("Quantity", "الكمية")}</label>
 
           <input type="number" name="lines[${purchaseLineIndex}][quantity]" 
 
@@ -80,7 +87,7 @@ function addLine() {
 
                  class="form-control line-quantity" data-line="${purchaseLineIndex}"
 
-                 placeholder="${PURCHASE_LABELS.quantity || "الكمية"}" value="1" step="0.01" min="0.01" required>
+                 placeholder="${PURCHASE_LABELS.quantity || purchaseT("Quantity", "الكمية")}" value="1" step="0.01" min="0.01" required>
 
         </div>
 
@@ -90,7 +97,7 @@ function addLine() {
 
         <div class="col-md-2">
 
-          <label class="small" for="line_${purchaseLineIndex}_unit_cost"><i class="fas fa-dollar-sign"></i> التكلفة</label>
+          <label class="small" for="line_${purchaseLineIndex}_unit_cost"><i class="fas fa-dollar-sign"></i> ${purchaseT("Cost", "التكلفة")}</label>
 
           <input type="number" name="lines[${purchaseLineIndex}][unit_cost]" 
 
@@ -108,7 +115,7 @@ function addLine() {
 
         <div class="col-md-2">
 
-          <label class="small" for="line_${purchaseLineIndex}_discount"><i class="fas fa-percentage"></i> خصم%</label>
+          <label class="small" for="line_${purchaseLineIndex}_discount"><i class="fas fa-percentage"></i> ${purchaseT("Discount", "الخصم")}%</label>
 
           <input type="number" name="lines[${purchaseLineIndex}][discount_percent]" 
 
@@ -126,7 +133,7 @@ function addLine() {
 
         <div class="col-md-1">
 
-          <label class="small" for="line_total_${purchaseLineIndex}"><i class="fas fa-equals"></i> المجموع</label>
+          <label class="small" for="line_total_${purchaseLineIndex}"><i class="fas fa-equals"></i> ${purchaseT("Total", "المجموع")}</label>
 
           <input type="text" class="form-control line-total bg-light" 
 
@@ -142,7 +149,7 @@ function addLine() {
 
           <button type="button" class="btn btn-danger btn-block" 
 
-                  data-purchase-remove data-index="${purchaseLineIndex}" title="${PURCHASE_LABELS.delete || "حذف"}">
+                  data-purchase-remove data-index="${purchaseLineIndex}" title="${PURCHASE_LABELS.delete || purchaseT("Delete", "حذف")}" aria-label="${PURCHASE_LABELS.delete || purchaseT("Delete", "حذف")}">
 
             <i class="fas fa-trash"></i>
 
@@ -377,38 +384,55 @@ async function _purchaseClientSideFallback() {
 	await calculateTotalsClientSide();
 }
 
+// One payload for both the live preview and the retry fallback. The backend
+// derives the tax category and excise rate from each product_id, so omitting
+// it made the preview disagree with the posted document.
+function _rawNumberValue(selector) {
+	const raw = $(selector).val();
+	return raw === undefined || raw === null ? "" : String(raw);
+}
+
+function _purchaseCalculationPayload() {
+	const lines = [];
+
+	$(".product-line").each(function () {
+		const lineId = $(this).attr("id") || "";
+
+		const lineNumber = lineId.split("_")[1];
+
+		const qty = parseFloat($(`.line-quantity[data-line="${lineNumber}"]`).val()) || 0;
+
+		const cost = parseFloat($(`.line-cost[data-line="${lineNumber}"]`).val()) || 0;
+
+		const discount = parseFloat($(`.line-discount[data-line="${lineNumber}"]`).val()) || 0;
+
+		if (qty > 0 || cost > 0) {
+			lines.push({
+				product_id: $(`.line-product[data-line="${lineNumber}"]`).val() || null,
+				quantity: qty,
+				unit_cost: cost,
+				discount_percent: discount,
+			});
+		}
+	});
+
+	return {
+		lines: lines,
+		tax_rate: parseFloat($("#tax_rate").val()) || 0,
+		freight: parseFloat($("#freight").val()) || 0,
+		insurance: parseFloat($("#insurance").val()) || 0,
+		// Blank means "derive the statutory default" — do not coerce to 0.
+		customs_duty: _rawNumberValue("#customs_duty"),
+		excise_amount: _rawNumberValue("#excise_amount"),
+		other_landed_cost: parseFloat($("#other_landed_cost").val()) || 0,
+		discount_amount: parseFloat($("#discount_amount").val()) || 0,
+		is_import: $("#input_is_import").is(":checked"),
+		prices_include_vat: window._PRICES_INCLUDE_VAT || false,
+	};
+}
+
 async function calculateTotals() {
 	try {
-		// جمع البيانات من الفورم
-
-		const lines = [];
-
-		$(".product-line").each(function () {
-			const lineId = $(this).attr("id");
-
-			const lineNumber = lineId.split("_")[1];
-
-			const qty = parseFloat($(`.line-quantity[data-line="${lineNumber}"]`).val()) || 0;
-
-			const cost = parseFloat($(`.line-cost[data-line="${lineNumber}"]`).val()) || 0;
-
-			const discount = parseFloat($(`.line-discount[data-line="${lineNumber}"]`).val()) || 0;
-
-			if (qty > 0 || cost > 0) {
-				lines.push({
-					quantity: qty,
-
-					unit_cost: cost,
-
-					discount_percent: discount,
-				});
-			}
-		});
-
-		const tax_rate = parseFloat($("#tax_rate").val()) || 0;
-
-		// إرسال للـ backend
-
 		const response = await fetch(window._PURCHASE_CALC_URL, {
 			method: "POST",
 
@@ -416,19 +440,7 @@ async function calculateTotals() {
 				"Content-Type": "application/json",
 			},
 
-			body: JSON.stringify({
-				lines: lines,
-
-				tax_rate: tax_rate,
-
-				freight: parseFloat($("#freight").val()) || 0,
-
-				insurance: parseFloat($("#insurance").val()) || 0,
-
-				customs_duty: parseFloat($("#customs_duty").val()) || 0,
-
-				other_landed_cost: parseFloat($("#other_landed_cost").val()) || 0,
-			}),
+			body: JSON.stringify(_purchaseCalculationPayload()),
 		});
 
 		const result = await response.json();
@@ -484,37 +496,16 @@ async function calculateTotalsClientSide() {
 	const customsDuty = parseFloat($("#customs_duty").val()) || 0;
 	const otherLanded = parseFloat($("#other_landed_cost").val()) || 0;
 	const landedTotal = freight + insurance + customsDuty + otherLanded;
-	const pricesIncludeVat = window._PRICES_INCLUDE_VAT || false;
-	const lines = [];
-	$productLines.each(function () {
-		const lineId = $(this).attr("id");
-		const lineNumber = lineId.split("_")[1];
-		const qty = parseFloat($(`.line-quantity[data-line="${lineNumber}"]`).val()) || 0;
-		const cost = parseFloat($(`.line-cost[data-line="${lineNumber}"]`).val()) || 0;
-		const discount = parseFloat($(`.line-discount[data-line="${lineNumber}"]`).val()) || 0;
-		if (qty > 0 && cost > 0) {
-			lines.push({
-				quantity: qty,
-				unit_cost: cost,
-				discount_percent: discount,
-			});
-		}
-	});
 	try {
-		const r = await fetch("/purchases/api/calculate-totals", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			credentials: "same-origin",
-			body: JSON.stringify({
-				lines: lines,
-				tax_rate: taxRate,
-				freight: freight,
-				insurance: insurance,
-				customs_duty: customsDuty,
-				other_landed_cost: otherLanded,
-				prices_include_vat: pricesIncludeVat,
-			}),
-		});
+		const r = await fetch(
+			window._PURCHASE_CALC_URL || "/purchases/api/calculate-totals",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				credentials: "same-origin",
+				body: JSON.stringify(_purchaseCalculationPayload()),
+			},
+		);
 		const response = await r.json();
 		const data = response?.data ? response.data : response;
 		if (response.success) {

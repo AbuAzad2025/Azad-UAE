@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ _('كشف حساب موظف') }}{% endblock %}
+{% block extra_css %}<style nonce="{{ csp_nonce() }}">@media print{@page{size:A4 landscape;margin:10mm}}</style>{% endblock %}
 {% block content %}
 <div class="container-fluid">
     <div class="card">
@@ -57,6 +58,4 @@
         </div>
     </div>
 </div>
-</div>
-{% block extra_css %}<style nonce="{{ csp_nonce() }}">@media print{@page{size:A4 landscape;margin:10mm}}</style>{% endblock %}
 {% endblock %}

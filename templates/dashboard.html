@@ -22,17 +22,18 @@
 
 {% block content %}
 
-<!-- Usage Warnings -->
-{% if stats.usage_warnings %}
+<!-- Usage Warning — one server-side near-limit state (shared with the upgrade banner) -->
+{% if stats.plan_near_limit %}
 <div class="alert alert-warning d-flex align-items-center flex-wrap mb-4 az-enter az-enter-d1" role="alert">
   <div class="erp-flash-icon mr-3">
     <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
   </div>
   <div class="flex-grow-1">
     <strong>{{ _('تنبيه الباقة:') }}</strong>
-    {% for row in stats.usage_warnings %}
-    <span class="badge badge-warning ml-1">{{ row.label_ar }} {{ row.current }}/{{ row.limit }} ({{ row.percent }}%)</span>
-    {% endfor %}
+    <span class="badge badge-warning ml-1">
+      {{ plan_usage_labels.get(stats.plan_near_limit.key, stats.plan_near_limit.key) }}
+      {{ stats.plan_near_limit.current }}/{{ stats.plan_near_limit.limit }} ({{ stats.plan_near_limit.percent }}%)
+    </span>
     <span class="d-block d-md-inline">— {{ _('اقتربت من حدود باقتك. رقِّ الباقة لتجنب توقف العمليات.') }}</span>
   </div>
   <button type="button" class="close" data-dismiss="alert" aria-label="{{ _('إغلاق') }}">&times;</button>
@@ -47,11 +48,11 @@
       <div class="stat-icon erp-stat-icon-sales az-pulse-glow">
         <i class="fas fa-shopping-cart" aria-hidden="true"></i>
       </div>
-      <div class="stat-value az-counter" data-target="{{ stats.today_sales_count|default(0) }}">0</div>
+      <div class="stat-value az-counter" data-target="{{ stats.today_sales_count|default(0) }}">{{ "{:,.0f}".format(stats.today_sales_count|default(0)) }}</div>
       <div class="stat-label">{{ _('مبيعات اليوم') }}</div>
       <div class="mt-2">
         <strong class="erp-stat-value-success erp-stat-value-lg">
-          {{ "{:,.0f}".format(stats.today_sales_amount|default(0)) }}
+          {{ format_currency(stats.today_sales_amount|default(0)) }}
         </strong>
         <small class="text-muted"> {{ tenant_currency_symbol }}</small>
       </div>
@@ -68,7 +69,7 @@
       <div class="stat-icon erp-stat-icon-customers">
         <i class="fas fa-users" aria-hidden="true"></i>
       </div>
-      <div class="stat-value az-counter" data-target="{{ stats.customers_count|default(0) }}">0</div>
+      <div class="stat-value az-counter" data-target="{{ stats.customers_count|default(0) }}">{{ "{:,.0f}".format(stats.customers_count|default(0)) }}</div>
       <div class="stat-label">{{ _('إجمالي العملاء') }}</div>
       <div class="mt-2">
         <small class="text-muted">{{ _('عملاء نشطون') }}</small>
@@ -86,7 +87,7 @@
       <div class="stat-icon erp-stat-icon-receivables">
         <i class="fas fa-file-invoice-dollar" aria-hidden="true"></i>
       </div>
-      <div class="stat-value az-counter" data-target="{{ stats.total_receivables|default(0) }}">0</div>
+      <div class="stat-value az-counter" data-target="{{ stats.total_receivables|default(0) }}">{{ "{:,.0f}".format(stats.total_receivables|default(0)) }}</div>
       <div class="stat-label">{{ _('إجمالي الذمم') }}</div>
       <div class="mt-2">
         <small class="text-muted">{{ tenant_currency_name_ar }}</small>
@@ -104,7 +105,7 @@
       <div class="stat-icon erp-stat-icon-products">
         <i class="fas fa-box-open" aria-hidden="true"></i>
       </div>
-      <div class="stat-value az-counter" data-target="{{ stats.products_count|default(0) }}">0</div>
+      <div class="stat-value az-counter" data-target="{{ stats.products_count|default(0) }}">{{ "{:,.0f}".format(stats.products_count|default(0)) }}</div>
       <div class="stat-label">{{ _('المنتجات') }}</div>
       <div class="mt-2">
         <small class="text-muted">{{ _('منتجات نشطة') }}</small>
@@ -142,10 +143,10 @@
             </div>
             <div class="progress az-progress d-bar-8">
               <div
-               class="progress-bar az-progress-bar {% if row.warn %}bg-warning{% else %}bg-success{% endif %} d-bar-empty"
+               class="progress-bar az-progress-bar {% if row.warn %}bg-warning{% else %}bg-success{% endif %}"
                 role="progressbar"
-                data-width="{{ row.percent }}"
-               
+                style="width: {{ row.percent }}%"
+                aria-label="{{ _('النسبة') }}: {{ row.label_ar }}"
                 aria-valuenow="{{ row.percent }}"
                 aria-valuemin="0"
                 aria-valuemax="100"
@@ -172,7 +173,7 @@
         </div>
         <h5 class="text-muted">{{ _('رصيد الصندوق') }}</h5>
         <h2 class="mb-0 erp-stat-value-success erp-stat-value-xl az-counter-currency" data-target="{{ stats.cash_balance|default(0) }}">
-          {{ format_currency(0) }}
+          {{ format_currency(stats.cash_balance|default(0)) }}
         </h2>
         <small class="text-muted">{{ tenant_currency_name_ar }}</small>
       </div>
@@ -187,7 +188,7 @@
         </div>
         <h5 class="text-muted">{{ _('رصيد البنك') }}</h5>
         <h2 class="mb-0 erp-stat-value-info erp-stat-value-xl az-counter-currency" data-target="{{ stats.bank_balance|default(0) }}">
-          {{ format_currency(0) }}
+          {{ format_currency(stats.bank_balance|default(0)) }}
         </h2>
         <small class="text-muted">{{ tenant_currency_name_ar }}</small>
       </div>
@@ -202,7 +203,7 @@
         </div>
         <h5 class="text-muted">{{ _('قيمة المخزون') }}</h5>
         <h2 class="mb-0 erp-stat-value-warning erp-stat-value-xl az-counter-currency" data-target="{{ stats.inventory_value_gl|default(0) }}">
-          {{ format_currency(0) }}
+          {{ format_currency(stats.inventory_value_gl|default(0)) }}
         </h2>
         <small class="text-muted">{{ tenant_currency_name_ar }}</small>
       </div>
@@ -242,6 +243,10 @@
   </div>
   {% endif %}
 
+  {# The two chart APIs are guarded by manage_customers / manage_warehouse,
+     not by view_reports. Gate the cards on the same permission so a reports
+     reader never fires a request that can only answer 403. #}
+  {% if current_user.has_permission('manage_customers') %}
   <div class="{% if current_user.can_see_costs() %}col-lg-4{% else %}col-lg-6{% endif %} col-md-6 mb-3">
     <div class="card glass-effect border-0">
       <div class="card-header bg-transparent border-0 pb-0">
@@ -254,7 +259,9 @@
       </div>
     </div>
   </div>
+  {% endif %}
 
+  {% if current_user.has_permission('manage_warehouse') %}
   <div class="{% if current_user.can_see_costs() %}col-lg-8{% else %}col-lg-6{% endif %} mb-3">
     <div class="card glass-effect border-0">
       <div class="card-header bg-transparent border-0 pb-0 d-flex justify-content-between align-items-center">
@@ -268,6 +275,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -357,7 +365,7 @@
                         <i class="fas fa-check-circle mr-1" aria-hidden="true"></i>{{ _('مؤكد') }}
                       </span>
                     {% else %}
-                      <span class="badge badge-secondary">{{ sale.status }}</span>
+                      <span class="badge badge-secondary">{{ sale_status_label(sale.status) }}</span>
                     {% endif %}
                   </td>
                   <td class="text-center erp-col-actions">
@@ -521,10 +529,29 @@
     stockAlerts: '{{ url_for("main.api_dashboard_stock_alerts") }}'
   };
 
+  const AZ_DASH_I18N = {
+    noData: {{ _('لا توجد بيانات')|tojson }},
+    error: {{ _('خطأ في الاتصال')|tojson }}
+  };
+  const AZ_REDUCE_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
   function azDashFetch(url) {
     return $.getJSON(url).then(function(res) {
-      return (res && res.success) ? res.data : null;
+      if (!res || !res.success) throw new Error('dashboard API returned an error envelope');
+      return res.data;
     });
+  }
+
+  // Empty or failed chart data is shown to the user instead of being swallowed
+  // by an empty .catch() (which hid 403s from permission-mismatched widgets).
+  function azDashFail(canvasId, message) {
+    const el = document.getElementById(canvasId);
+    if (!el || !el.parentNode) return;
+    el.style.display = 'none';
+    const note = document.createElement('p');
+    note.className = 'text-muted text-center mb-0';
+    note.textContent = message;
+    el.parentNode.appendChild(note);
   }
 
   function azShortDate(iso) {
@@ -536,7 +563,8 @@
     const el = document.getElementById('salesTrendChart');
     if (!el) return Promise.resolve();
     return azDashFetch(AZ_DASH_URLS.salesTrend).then(function(data) {
-      if (!data || !data.series || !window.Chart) return;
+      if (!data || !data.series || !data.series.length) { azDashFail('salesTrendChart', AZ_DASH_I18N.noData); return; }
+      if (!window.Chart) return;
       new Chart(el.getContext('2d'), {
         type: 'line',
         data: {
@@ -551,16 +579,17 @@
             pointRadius: 2
           }]
         },
-        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+        options: { responsive: true, maintainAspectRatio: false, animation: !AZ_REDUCE_MOTION, scales: { y: { beginAtZero: true } } }
       });
-    }).catch(function() {});
+    }).catch(function() { azDashFail('salesTrendChart', AZ_DASH_I18N.error); });
   }
 
   function azInitCashPositionChart() {
     const el = document.getElementById('cashPositionChart');
     if (!el) return Promise.resolve();
     return azDashFetch(AZ_DASH_URLS.cashPosition).then(function(data) {
-      if (!data || !data.values || !window.Chart) return;
+      if (!data || !data.values || !data.values.length) { azDashFail('cashPositionChart', AZ_DASH_I18N.noData); return; }
+      if (!window.Chart) return;
       new Chart(el.getContext('2d'), {
         type: 'doughnut',
         data: {
@@ -570,16 +599,17 @@
             backgroundColor: ['rgb(16, 185, 129)', 'rgb(59, 130, 246)']
           }]
         },
-        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+        options: { responsive: true, maintainAspectRatio: false, animation: !AZ_REDUCE_MOTION, scales: { y: { beginAtZero: true } } }
       });
-    }).catch(function() {});
+    }).catch(function() { azDashFail('cashPositionChart', AZ_DASH_I18N.error); });
   }
 
   function azInitTopCustomersChart() {
     const el = document.getElementById('topCustomersChart');
     if (!el) return Promise.resolve();
     return azDashFetch(AZ_DASH_URLS.topCustomers).then(function(data) {
-      if (!data || !data.customers || !data.customers.length || !window.Chart) return;
+      if (!data || !data.customers || !data.customers.length) { azDashFail('topCustomersChart', AZ_DASH_I18N.noData); return; }
+      if (!window.Chart) return;
       new Chart(el.getContext('2d'), {
         type: 'bar',
         data: {
@@ -594,18 +624,20 @@
             indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            animation: !AZ_REDUCE_MOTION,
             scales: { x: { beginAtZero: true } },
             plugins: { legend: { display: false } }
           }
       });
-    }).catch(function() {});
+    }).catch(function() { azDashFail('topCustomersChart', AZ_DASH_I18N.error); });
   }
 
   function azInitStockAlertsChart() {
     const el = document.getElementById('stockAlertsChart');
     if (!el) return Promise.resolve();
     return azDashFetch(AZ_DASH_URLS.stockAlerts).then(function(data) {
-      if (!data || !data.low_stock || !data.low_stock.length || !window.Chart) return;
+      if (!data || !data.low_stock || !data.low_stock.length) { azDashFail('stockAlertsChart', AZ_DASH_I18N.noData); return; }
+      if (!window.Chart) return;
       new Chart(el.getContext('2d'), {
         type: 'bar',
         data: {
@@ -623,9 +655,9 @@
             }
           ]
         },
-        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+        options: { responsive: true, maintainAspectRatio: false, animation: !AZ_REDUCE_MOTION, scales: { y: { beginAtZero: true } } }
       });
-    }).catch(function() {});
+    }).catch(function() { azDashFail('stockAlertsChart', AZ_DASH_I18N.error); });
   }
 
   $(document).ready(function() {
@@ -638,46 +670,49 @@
 </script>
 <script nonce="{{ csp_nonce() }}">
 (function() {
-  // Counter animation for stat cards
+  const AZ_REDUCE_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  // Counter animation. The real value is already in the markup, so a missing
+  // or unparseable data-target must never replace it with a false zero.
   function animateCounter(el) {
     const target = parseInt(el.dataset.target || '0', 10);
-    if (!target || isNaN(target)) { el.textContent = '0'; return; }
+    if (!Number.isFinite(target)) return;
+    const finalText = target.toLocaleString('en-US');
+    if (AZ_REDUCE_MOTION || target === 0) { el.textContent = finalText; return; }
     const duration = 1200;
     const start = performance.now();
     function step(now) {
       const progress = Math.min((now - start) / duration, 1);
       const eased = 1 - Math.pow(1 - progress, 3); // ease-out cubic
-      el.textContent = Math.floor(eased * target).toLocaleString();
+      el.textContent = Math.floor(eased * target).toLocaleString('en-US');
       if (progress < 1) requestAnimationFrame(step);
-      else el.textContent = target.toLocaleString();
+      else el.textContent = finalText;
     }
     requestAnimationFrame(step);
   }
 
-  // Currency counter animation
+  // Currency counter animation. Server-rendered text is the fallback and the
+  // final value, so the exact currency formatting survives the animation.
   function animateCurrency(el) {
     const target = parseFloat(el.dataset.target || '0');
-    if (isNaN(target)) return;
+    if (!Number.isFinite(target)) return;
+    const serverText = (el.textContent || '').trim();
+    if (AZ_REDUCE_MOTION || !serverText) return;
+    const symbol = serverText.replace(/[0-9.,\u2066\u2067\u2068\u2069]/g, '').trim() || window._CURRENCY_SYMBOL || '';
     const duration = 1500;
     const start = performance.now();
-    const symbol = el.textContent.replace(/[0-9.,]/g, '').trim() || '';
     function step(now) {
       const progress = Math.min((now - start) / duration, 1);
       const eased = 1 - Math.pow(1 - progress, 3);
       const current = target * eased;
       el.textContent = symbol + ' ' + current.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       if (progress < 1) requestAnimationFrame(step);
+      else el.textContent = serverText;
     }
     requestAnimationFrame(step);
   }
 
-  // Progress bar animation
-  function animateProgressBars() {
-    document.querySelectorAll('.az-progress-bar[data-width]').forEach(bar => {
-      const width = bar.dataset.width;
-      setTimeout(() => { bar.style.width = width + '%'; }, 300);
-    });
-  }
+  // Progress bars are rendered at their real width server-side; no JS needed.
 
   // Intersection Observer for animations
   const observer = new IntersectionObserver((entries) => {
@@ -695,9 +730,6 @@
   document.querySelectorAll('.stat-card, .az-financial-card').forEach(card => {
     observer.observe(card);
   });
-
-  // Animate progress bars on load
-  animateProgressBars();
 
   // DataTable initialization
   $(document).ready(function() {

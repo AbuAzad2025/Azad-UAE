@@ -10,7 +10,7 @@ from flask_babel import gettext
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
-from extensions import db
+from extensions import db, limiter
 from services.platform_query_service import PlatformQueryService
 from services.stock_service import StockService
 from utils.ai_access import get_ai_access_state
@@ -79,7 +79,7 @@ def assistant_page():
 @login_required
 @owner_required
 def config():
-    """إعدادات AI - تحديث المفاتيح يومياً"""
+    """إعدادات AI - مفاتيح مخزّنة بشكل دائم حتى يستبدلها المالك."""
     if request.method == "POST":
         api_key = request.form.get("api_key", "").strip()
         provider = request.form.get("provider", "groq")
@@ -107,12 +107,16 @@ def config():
             else:
                 lines = []
 
-            if provider == "groq":
-                key_name = "GROQ_API_KEY"
-            elif provider == "gemini":
-                key_name = "GEMINI_API_KEY"
-            else:
-                key_name = "OPENAI_API_KEY"
+            # P2: only known providers may be configured. An arbitrary string
+            # previously mapped to OPENAI_API_KEY and silently overwrote it.
+            _provider_keys = {
+                "groq": "GROQ_API_KEY",
+                "gemini": "GEMINI_API_KEY",
+                "openai": "OPENAI_API_KEY",
+            }
+            key_name = _provider_keys.get(provider)
+            if key_name is None:
+                return error_response(message=gettext("مزود غير مدعوم"), status_code=400)
 
             key_found = False
 
@@ -128,6 +132,13 @@ def config():
             with open(env_file, "w", encoding="utf-8") as f:
                 f.writelines(lines)
 
+            # P2: the file holds live provider credentials; owner-only read
+            # permissions. On Windows chmod is a no-op, which is harmless.
+            try:
+                os.chmod(env_file, 0o600)
+            except OSError:
+                logger.debug("Could not tighten .env permissions", exc_info=True)
+
             os.environ[key_name] = api_key
 
             current_app.logger.info(f"✅ {key_name} updated successfully by user {current_user.username}")
@@ -135,7 +146,9 @@ def config():
             return success_response(
                 data={
                     "provider": provider,
-                    "expires_in": gettext("24 ساعة") if provider == "groq" else gettext("حسب اشتراكك"),
+                    # The key is written to .env and os.environ, so it persists
+                    # until the owner replaces it — there is no 24h expiry.
+                    "expires_in": gettext("حتى تغييره"),
                 },
                 message=gettext(f"تم حفظ مفتاح {provider.upper()} بنجاح! ✅"),
             )
@@ -163,6 +176,7 @@ def config():
 @ai_bp.route("/upload-excel", methods=["POST"])
 @login_required
 @permission_required("manage_products")
+@limiter.limit("10 per minute")
 def upload_excel():
     """رفع ومعالجة ملف Excel للمنتجات - المعالج الذكي الخارق"""
     try:

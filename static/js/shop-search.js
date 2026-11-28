@@ -16,6 +16,8 @@
 		resultsWrap.style.display = "none";
 		resultsWrap.innerHTML = "";
 		activeIndex = -1;
+		input.setAttribute("aria-expanded", "false");
+		input.removeAttribute("aria-activedescendant");
 	}
 
 	function renderResults(data) {
@@ -33,6 +35,7 @@
 			a.href = safeUrl;
 			a.setAttribute("role", "option");
 			a.setAttribute("data-index", i);
+			a.id = `ps-autocomplete-option-${i}`;
 			a.className = "ps-autocomplete-item";
 			let html = "";
 			if (item.image) {
@@ -58,6 +61,7 @@
 		});
 		resultsWrap.appendChild(list);
 		resultsWrap.style.display = "block";
+		input.setAttribute("aria-expanded", "true");
 	}
 
 	function escapeHtml(str) {
@@ -142,6 +146,7 @@
 			if (i === activeIndex) {
 				el.classList.add("ps-ac-active");
 				el.setAttribute("aria-selected", "true");
+				input.setAttribute("aria-activedescendant", el.id);
 			} else {
 				el.classList.remove("ps-ac-active");
 				el.setAttribute("aria-selected", "false");

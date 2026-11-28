@@ -17,6 +17,78 @@ from utils.db_safety import atomic_transaction
 
 logger = logging.getLogger(__name__)
 
+# A pending row is not evidence of payment. Elapsed time alone must never
+# promote it to "completed" — a gateway reference with a settled status is
+# required, whether the approval came from the scheduler or the owner's manual
+# trigger.
+VERIFIED_GATEWAY_STATUSES = frozenset(
+    {"finished", "completed", "confirmed", "paid", "succeeded", "success", "approved", "captured"}
+)
+
+
+def _clean_text(value) -> str:
+    return str(value or "").strip()
+
+
+def _gateway_reference(record) -> str:
+    """The reference that can actually be re-queried at the gateway."""
+    reference = _clean_text(getattr(record, "gateway_transaction_id", None))
+    if not reference:
+        reference = _clean_text(getattr(record, "transaction_hash", None))
+    if not reference:
+        reference = _clean_text(getattr(record, "transaction_id", None))
+    return reference
+
+
+def has_verified_gateway_payment(record, *, status=None) -> bool:
+    """Return True only when a gateway reference *and* a settled status exist.
+
+    ``gateway_transaction_id`` (or a gateway transaction hash / purchase id)
+    proves the row was tied to a real payment attempt; the status proves the
+    attempt settled. A client-supplied ``transaction_id`` on its own is not
+    proof, and neither is a locally-written ``status`` — the only acceptable
+    status is one stamped from a signed gateway response.
+    """
+    reference = _gateway_reference(record)
+    current = _clean_text(status if status is not None else getattr(record, "gateway_status", None)).lower()
+    return bool(reference) and current in VERIFIED_GATEWAY_STATUSES
+
+
+def requery_gateway_status(record) -> str:
+    """Ask the gateway for the *current* status, outside any transaction.
+
+    The local ``gateway_status`` may be hours old. A scheduler must never
+    promote a pending row on elapsed time alone, so it re-reads the payment
+    first. An unreachable gateway fails closed: no status, no approval.
+    """
+    from services.nowpayments_service import NOWPaymentsService
+
+    reference = _gateway_reference(record)
+    if not reference:
+        return ""
+    try:
+        result = NOWPaymentsService().get_payment_status(reference)
+    except Exception:
+        logger.warning("Gateway re-query failed for %s", reference, exc_info=True)
+        return ""
+    if not result or not result.get("success"):
+        return ""
+    payload = result.get("data") or {}
+    raw = payload.get("payment_status") or payload.get("status") or ""
+    from services.webhook_service import normalize_gateway_status
+
+    return normalize_gateway_status(raw)
+
+
+def apply_gateway_status(record, status) -> str:
+    """Stamp a normalised gateway status on the record and return it."""
+    from services.webhook_service import normalize_gateway_status
+
+    normalized = normalize_gateway_status(status)
+    if getattr(record, "gateway_status", None) != normalized:
+        record.gateway_status = normalized
+    return normalized
+
 
 class AutoApprovalService:
     """خدمة القبول التلقائي"""
@@ -44,10 +116,24 @@ class AutoApprovalService:
 
             approved_count = 0
             approved_amount: float = 0
+            skipped_unverified = 0
+
+            from services.donation_gl_service import DonationGLService
 
             for donation in pending_donations:
-                donation.status = "completed"
-                donation.completed_at = datetime.now(UTC)
+                # Re-query first: this call happens outside any transaction,
+                # so a slow/unreachable gateway never holds a write lock.
+                live_status = requery_gateway_status(donation)
+                if live_status:
+                    apply_gateway_status(donation, live_status)
+                if not has_verified_gateway_payment(donation):
+                    skipped_unverified += 1
+                    logger.info("Auto-approval skipped donation %s: no verified gateway payment", donation.id)
+                    continue
+
+                # Status + GL + platform receipt in one transaction; the
+                # gateway evidence was verified before entering it.
+                DonationGLService.complete_donation(donation, source="auto_approval")
 
                 # تسجيل في Audit Log
                 LoggingCore.log_audit(
@@ -64,9 +150,6 @@ class AutoApprovalService:
                 approved_count += 1
                 approved_amount += float(donation.amount_usd or 0)
 
-            with atomic_transaction("auto_approve_donations"):
-                db.session.flush()
-
             if approved_count > 0:
                 logger.info(f"✅ Auto-approved {approved_count} donations, total: ${approved_amount}")
 
@@ -74,6 +157,7 @@ class AutoApprovalService:
                 "success": True,
                 "approved_count": approved_count,
                 "approved_amount": approved_amount,
+                "skipped_unverified": skipped_unverified,
                 "message": gettext(f"تم قبول {approved_count} تبرع تلقائياً"),
             }
 
@@ -103,12 +187,9 @@ class AutoApprovalService:
 
             approved_count = 0
             approved_amount: float = 0
+            skipped_unverified = 0
 
             for purchase in pending_purchases:
-                purchase.payment_status = "completed"
-                purchase.activation_status = "activated"
-                purchase.activation_date = datetime.now(UTC)
-
                 # تحديث التبرع المرتبط
                 related_donation = Donation.query.filter(
                     Donation.transaction_type == "purchase",
@@ -116,9 +197,60 @@ class AutoApprovalService:
                     Donation.package == purchase.package.slug,
                 ).first()
 
-                if related_donation and related_donation.status == "pending":
-                    related_donation.status = "completed"
-                    related_donation.completed_at = datetime.now(UTC)
+                # A purchase is only auto-activated when its gateway reference
+                # can be matched to a settled donation. An email/package match
+                # alone is not proof: any caller can create a pending purchase
+                # with someone else's email address.
+                purchase_reference = _clean_text(getattr(purchase, "transaction_id", None))
+                donation_reference = ""
+                if related_donation is not None:
+                    donation_reference = _clean_text(
+                        getattr(related_donation, "gateway_transaction_id", None)
+                    ) or _clean_text(getattr(related_donation, "transaction_hash", None))
+
+                # Re-query before any status change. This is an external call,
+                # so it must stay outside the transaction that completes the
+                # purchase and the donation.
+                live_status = requery_gateway_status(related_donation or purchase)
+                if live_status:
+                    if related_donation is not None:
+                        apply_gateway_status(related_donation, live_status)
+                    details = dict(getattr(purchase, "payment_details", None) or {})
+                    details["gateway_status"] = live_status
+                    purchase.payment_details = details
+
+                verified = (
+                    bool(purchase_reference)
+                    and related_donation is not None
+                    and purchase_reference == donation_reference
+                    and has_verified_gateway_payment(related_donation)
+                )
+                if not verified:
+                    skipped_unverified += 1
+                    logger.info("Auto-approval skipped purchase %s: no verified gateway payment", purchase.id)
+                    continue
+
+                purchase.payment_status = "completed"
+                purchase.activation_status = "activated"
+                if purchase.activation_date is None:
+                    purchase.activation_date = datetime.now(UTC)
+
+                # Provision the tenant: status changes alone never set the
+                # subscription dates or the package's limits.
+                from services.donation_gl_service import DonationGLService
+                from services.saas_provisioning_service import SaaSProvisioningService
+
+                details = getattr(purchase, "payment_details", None) or {}
+                duration_type = details.get("duration_type") or getattr(purchase, "duration_type", None) or "monthly"
+                if getattr(purchase, "tenant_id", None) and getattr(purchase, "package_id", None):
+                    SaaSProvisioningService.activate_purchased_package(
+                        tenant_id=int(purchase.tenant_id),
+                        package_id=int(purchase.package_id),
+                        duration_type=str(duration_type),
+                        purchase_id=int(purchase.id),
+                    )
+
+                DonationGLService.complete_donation(related_donation, source="auto_approval_purchase")
 
                 # تسجيل
                 LoggingCore.log_audit(
@@ -145,6 +277,7 @@ class AutoApprovalService:
                 "success": True,
                 "approved_count": approved_count,
                 "approved_amount": approved_amount,
+                "skipped_unverified": skipped_unverified,
                 "message": gettext(f"تم قبول {approved_count} مشترية تلقائياً"),
             }
 
@@ -173,6 +306,8 @@ class AutoApprovalService:
             "purchases": purchases_result,
             "total_approved": donations_result.get("approved_count", 0) + purchases_result.get("approved_count", 0),
             "total_amount": donations_result.get("approved_amount", 0) + purchases_result.get("approved_amount", 0),
+            "skipped_unverified": donations_result.get("skipped_unverified", 0)
+            + purchases_result.get("skipped_unverified", 0),
         }
 
 

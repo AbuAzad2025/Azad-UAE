@@ -82,12 +82,14 @@ class CustomerStatementService:
                 MaintenanceOrder.tenant_id == tenant_id,
             )
             .filter(MaintenanceInvoice.posted.is_(True))
+            .filter(MaintenanceInvoice.is_archived.is_(False))
         )
         maintenance_receipts_query = MaintenanceReceipt.query.join(
             MaintenanceOrder, MaintenanceOrder.id == MaintenanceReceipt.order_id
         ).filter(
             MaintenanceOrder.customer_id == record_id,
             MaintenanceOrder.tenant_id == tenant_id,
+            MaintenanceReceipt.is_archived.is_(False),
         )
         # A maintenance return is a credit note: the customer is owed for the
         # parts put back on the shelf. It reduces the maintenance receivable
@@ -98,6 +100,7 @@ class CustomerStatementService:
             MaintenanceOrder.customer_id == record_id,
             MaintenanceOrder.tenant_id == tenant_id,
             MaintenanceReturn.posted.is_(True),
+            MaintenanceReturn.is_archived.is_(False),
         )
 
         if branch_id is not None:
@@ -195,6 +198,7 @@ class CustomerStatementService:
                 MaintenanceOrder.customer_id == record_id,
                 MaintenanceOrder.tenant_id == tenant_id,
                 MaintenanceInvoice.posted.is_(True),
+                MaintenanceInvoice.is_archived.is_(False),
                 func.date(MaintenanceInvoice.invoice_date) < date_from,
             )
             pre_maintenance_receipts_q = MaintenanceReceipt.query.join(
@@ -202,6 +206,7 @@ class CustomerStatementService:
             ).filter(
                 MaintenanceOrder.customer_id == record_id,
                 MaintenanceOrder.tenant_id == tenant_id,
+                MaintenanceReceipt.is_archived.is_(False),
                 func.date(MaintenanceReceipt.receipt_date) < date_from,
             )
             pre_maintenance_returns_q = MaintenanceReturn.query.join(
@@ -210,6 +215,7 @@ class CustomerStatementService:
                 MaintenanceOrder.customer_id == record_id,
                 MaintenanceOrder.tenant_id == tenant_id,
                 MaintenanceReturn.posted.is_(True),
+                MaintenanceReturn.is_archived.is_(False),
                 func.date(MaintenanceReturn.return_date) < date_from,
             )
             if branch_id is not None:
@@ -647,6 +653,8 @@ class CustomerStatementService:
         # the rows first used to drop the payments from the running total, so
         # selecting "sales" showed a balance that ignored every receipt.
         running_balance = opening_balance
+        all_debit = Decimal("0")
+        all_credit = Decimal("0")
         for trans in transactions:
             if trans["type"] == "opening":
                 trans["balance"] = float(running_balance)
@@ -661,6 +669,8 @@ class CustomerStatementService:
             credit_exact = trans.pop("_credit_exact", Decimal("0"))
             debit_exact = trans.pop("_debit_exact", Decimal("0"))
             if is_confirmed:
+                all_debit += debit_exact
+                all_credit += credit_exact
                 running_balance += credit_exact - debit_exact
             trans["balance"] = float(running_balance)
             trans["is_confirmed"] = is_confirmed
@@ -680,6 +690,10 @@ class CustomerStatementService:
         return {
             "transactions": transactions,
             "final_balance": float(running_balance),
+            # Totals over ALL confirmed movements (before the display filter)
+            # so the printed KPI band still reconciles with the closing balance.
+            "all_debit": float(all_debit),
+            "all_credit": float(all_credit),
             "filters": {
                 "date_from": date_from or "",
                 "date_to": date_to or "",

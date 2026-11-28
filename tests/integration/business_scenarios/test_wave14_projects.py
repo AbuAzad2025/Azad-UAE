@@ -235,11 +235,18 @@ class TestPRJ01ThePermissionBoundary:
             "/projects/create",
             "/projects/<int:project_id>",
             "/projects/<int:project_id>/edit",
+            "/projects/<int:project_id>/archive",
+            "/projects/<int:project_id>/restore",
             "/projects/<int:project_id>/tasks",
             "/projects/<int:project_id>/members",
+            "/projects/<int:project_id>/members/<int:member_id>/remove",
+            "/projects/<int:project_id>/members/<int:member_id>/role",
             "/projects/<int:project_id>/gantt",
             "/projects/api/move-task",
             "/projects/api/log-timesheet",
+            "/projects/api/timesheet/<int:timesheet_id>/approve",
+            "/projects/api/timesheet/<int:timesheet_id>/reject",
+            "/projects/api/timesheet/<int:timesheet_id>/correct",
         }
         live = {rule.rule for rule in app.url_map.iter_rules() if rule.rule.startswith("/projects")}
         assert live == known, f"the project route inventory moved: {sorted(live ^ known)}"
@@ -428,6 +435,12 @@ class TestPRJ24TimesheetsAndMembers:
         db_session.expire_all()
         from models import Task, Timesheet
 
+        timesheet = db_session.query(Timesheet).filter_by(task_id=task.id).one()
+        # Logged hours are provisional; only an approved timesheet counts.
+        assert Decimal(str(db_session.query(Task).get(task.id).effective_hours)) == Decimal("0")
+        approve = client.post(f"/projects/api/timesheet/{timesheet.id}/approve", json={})
+        assert approve.status_code in (200, 302)
+        db_session.expire_all()
         assert Decimal(str(db_session.query(Task).get(task.id).effective_hours)) == Decimal("2.5")
         assert db_session.query(Timesheet).filter_by(task_id=task.id).count() == 1
 

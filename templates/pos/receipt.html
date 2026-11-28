@@ -82,7 +82,7 @@
                 <tr>
                     <td>{{ line.product.name if line.product else '' }}</td>
                     <td class="r-qty">{{ line.quantity }}</td>
-                    <td class="r-amt">{{ format_currency(line.total_price, sale.currency) }}</td>
+                    <td class="r-amt">{{ format_currency(line.line_total, sale.currency) }}</td>
                 </tr>
                 {% endfor %}
             </tbody>

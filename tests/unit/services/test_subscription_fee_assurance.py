@@ -143,7 +143,12 @@ class TestRecordPayment:
 
         assert result.status == "paid"
         assert result.paid_amount_aed == Decimal("250.000")
-        mock_post.assert_called_once()
+        # One payment clearing plus two platform legs (revenue recognition and
+        # payable transfer) — all three must post, never just the first.
+        assert mock_post.call_count == 3
+        keys = {call.kwargs.get("idempotency_key") for call in mock_post.call_args_list}
+        assert "platform-subscription-revenue:5" in keys
+        assert "platform-subscription-transfer:5" in keys
 
     def test_rejects_foreign_tenant(self, app, mocker):
         fee = MagicMock(status="accrued", amount_aed=Decimal("100"), tenant_id=1)

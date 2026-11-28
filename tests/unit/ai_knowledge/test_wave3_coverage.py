@@ -11,6 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sklearn.neural_network import MLPRegressor
 
+from tests.ai_confirmation import ai_confirmation
+
 
 @pytest.fixture
 def knowledge_path(tmp_path):
@@ -1100,10 +1102,11 @@ class TestActionDispatcherWave3:
             assert result.success is False
             assert result.needs_permission
 
-    def test_create_product_and_stock(self, permitted, mock_ai_user):
+    def test_create_product_and_stock(self, app, permitted, mock_ai_user):
         from ai_knowledge.action_dispatcher import action_dispatcher
 
         with (
+            ai_confirmation(app) as confirmed,
             permitted[0],
             permitted[1],
             permitted[2],
@@ -1114,13 +1117,17 @@ class TestActionDispatcherWave3:
             Product.return_value = MagicMock(id=5)
             assert (
                 action_dispatcher.dispatch(
-                    "create_product", {"name": "Bolt", "selling_price": 10, "confirmed": True}
+                    "create_product",
+                    confirmed("create_product", {"name": "Bolt", "selling_price": 10}),
                 ).success
                 is True
             )
             session.rollback()
             session.add.side_effect = RuntimeError("db")
-            assert action_dispatcher.dispatch("create_product", {"name": "X", "confirmed": True}).success is False
+            assert (
+                action_dispatcher.dispatch("create_product", confirmed("create_product", {"name": "X"})).success
+                is False
+            )
 
     def test_check_stock_paths(self, permitted, mock_ai_user):
         from ai_knowledge.action_dispatcher import action_dispatcher

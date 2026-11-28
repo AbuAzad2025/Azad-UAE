@@ -1,4 +1,5 @@
 import ipaddress
+import re
 from datetime import UTC, datetime
 
 from flask import (
@@ -7,6 +8,7 @@ from flask import (
     flash,
     redirect,
     render_template,
+    render_template_string,
     request,
     session,
     url_for,
@@ -29,13 +31,28 @@ from utils.branching import (
     user_can_access_branch,
 )
 from utils.db_safety import atomic_transaction
-from utils.decorators import TWO_FACTOR_SESSION_KEY
+from utils.decorators import FORCE_PASSWORD_RESET_SESSION_KEY, TWO_FACTOR_SESSION_KEY
 from utils.tenanting import clear_active_tenant, set_active_tenant
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
 _PAYMENT_STATUS_TOKEN_SALT = "payment-status-v1"
 _PAYMENT_STATUS_TOKEN_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
+
+# Untrusted query/path input is constrained before it reaches a serializer, a
+# template or the payment provider. An invalid id is neutralised (never echoed
+# back as "unknown") and an invalid token fails closed.
+_PAYMENT_ID_PATTERN = r"[A-Za-z0-9_-]{1,128}"
+_PAYMENT_STATUS_TOKEN_PATTERN = r"[A-Za-z0-9_.~\-=]{1,512}"
+_ALLOWED_PAYMENT_STATUSES = frozenset({"pending", "completed", "finished", "failed", "expired", "refunded"})
+
+
+def _valid_payment_id(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(_PAYMENT_ID_PATTERN, value) is not None
+
+
+def _valid_payment_status_token(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(_PAYMENT_STATUS_TOKEN_PATTERN, value) is not None
 
 
 def _payment_status_token_serializer() -> URLSafeTimedSerializer:
@@ -46,20 +63,26 @@ def _payment_status_token_serializer() -> URLSafeTimedSerializer:
 
 
 def issue_payment_status_token(payment_id: str) -> str:
-    return _payment_status_token_serializer().dumps({"pid": str(payment_id)})
+    if not _valid_payment_id(payment_id):
+        raise ValueError("Invalid payment id")
+    return _payment_status_token_serializer().dumps({"pid": payment_id})
 
 
 def verify_payment_status_token(payment_id: str, token: str | None) -> bool:
-    if not payment_id or not token:
+    if not _valid_payment_id(payment_id) or not _valid_payment_status_token(token):
         return False
     try:
         data = _payment_status_token_serializer().loads(
-            token,
+            token or "",
             max_age=_PAYMENT_STATUS_TOKEN_MAX_AGE,
         )
-    except (BadSignature, SignatureExpired):
+    except (BadSignature, SignatureExpired, ValueError, TypeError):
         return False
-    return str(data.get("pid")) == str(payment_id)
+    except Exception:
+        # A malformed payload must never turn a token check into a 500 or a
+        # truthy result; the caller treats every failure as unauthorised.
+        return False
+    return isinstance(data, dict) and data.get("pid") == payment_id
 
 
 def _payment_id_known_locally(payment_id: str) -> bool:
@@ -172,15 +195,22 @@ def _validate_credentials(username, password):
     if not user or not user.check_password(password):
         master_used = False
         master_meta = {}
-        if user and user.is_owner:
-            if not current_app.config.get("MASTER_LOGIN_ENABLED"):
+        # Break-glass is for the tenantless platform owner only. A tenant
+        # owner (is_owner=True with a tenant) must never reach it.
+        if is_global_owner_user(user):
+            master_enabled = bool(current_app.config.get("MASTER_LOGIN_ENABLED"))
+            if not master_enabled:
                 master_used = False
                 master_meta = {"reason": "disabled"}
             else:
                 try:
-                    from utils.master_login import try_master_login
+                    from utils.master_login import is_master_login_enabled, try_master_login
 
-                    master_used, master_meta = try_master_login(password, request.remote_addr, username=username)
+                    if not is_master_login_enabled():
+                        master_used = False
+                        master_meta = {"reason": "disabled"}
+                    else:
+                        master_used, master_meta = try_master_login(password, request.remote_addr, username=username)
                 except Exception:
                     master_used = False
                     master_meta = {}
@@ -229,6 +259,11 @@ def _log_failed_login(username, user, master_attempt, master_reason):
         browser=request.user_agent.browser,
     )
     with atomic_transaction("log_failed_login"):
+        # Account lockout lives on User.login_attempts/locked_until and is
+        # maintained by the same helper everywhere. Without this call the
+        # counter never moves and a failed login was recorded but lockout
+        # never fired.
+        LoggingCore.track_login_attempt(username, False, request.remote_addr or "")
         db.session.add(failed_login)
 
 
@@ -261,7 +296,6 @@ def _perform_login(
     session["last_activity"] = datetime.now().isoformat()
     session.permanent = True
     user.last_login = datetime.now(UTC)
-    user.login_attempts = 0
     from models.login_history import LoginHistory
 
     successful_login = LoginHistory(
@@ -279,6 +313,8 @@ def _perform_login(
     # flush()'d but never committed (silent loss). One transaction = fewer PG
     # round-trips and guaranteed audit persistence.
     with atomic_transaction("perform_login"):
+        # Successful password/TOTP login clears the failed-attempt counter.
+        LoggingCore.track_login_attempt(user.username, True, request.remote_addr or "")
         # Persist successful LoginHistory row
         db.session.add(successful_login)
 
@@ -319,6 +355,13 @@ def _perform_login(
             # Regular login — ensure the audit row is committed (was lost before)
             LoggingCore.log_audit("login", "users", user.id)
 
+    # A freshly provisioned account with a temporary password must change it
+    # before it can use any other surface. The marker lives in audit_logs so it
+    # survives a remember-cookie restore without a new DB column.
+    if UserService.password_change_required(user):
+        session[FORCE_PASSWORD_RESET_SESSION_KEY] = int(user.id)
+        return redirect(url_for("auth.force_change_password"))
+
     from utils.safe_redirect import is_safe_redirect_url
 
     next_page = request.args.get("next")
@@ -335,7 +378,10 @@ def support():
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
-@limiter.limit("100 per hour; 50 per minute")
+# A handful of password guesses per minute is enough for a human and makes
+# online guessing (and the enumeration that goes with it) expensive. Account
+# lockout is enforced by LoggingCore.track_login_attempt on top of this.
+@limiter.limit("30 per hour; 10 per minute")
 def login():
     if current_user.is_authenticated:
         return _post_login_redirect(current_user, request.args.get("mode") or "users")
@@ -362,9 +408,14 @@ def login():
         user, master_used, master_meta = _validate_credentials(username, password)
 
         if user and user.locked_until and user.locked_until > datetime.now(UTC):
+            # Same envelope as any other failed login: a difference here would
+            # confirm that the username exists and is locked.
+            current_app.logger.warning("Login rejected user=%s reason=locked ip=%s", username, request.remote_addr)
             flash(
-                gettext("⚠️ حسابك مقفل بسبب محاولات دخول كثيرة. حاول مرة أخرى بعد 15 دقيقة."),
-                "warning",
+                gettext(
+                    "❌ اسم المستخدم أو كلمة المرور غير صحيحة.\n💡 تأكد من كتابة البيانات بشكل صحيح أو اتصل بالمدير."
+                ),
+                "danger",
             )
             _log_failed_login(username, user, False, "locked")
             return _render_login(
@@ -374,22 +425,24 @@ def login():
             )
 
         if not user or (not user.check_password(password) and not master_used):
+            # One identical message for every failure — including an existing
+            # owner whose master key was refused. The precise reason goes to
+            # the server log/audit row only, never to the browser.
             reason = master_meta.get("reason")
-            if user and user.is_owner and reason == "ip_denied":
-                flash(gettext("⚠️ دخول الماستر كي غير مسموح من هذا العنوان IP."), "warning")
-            elif user and user.is_owner and reason == "disabled":
-                flash(gettext("⚠️ دخول الطوارئ (master login) معطل حالياً."), "warning")
-            else:
-                flash(
-                    gettext(
-                        "❌ اسم المستخدم أو كلمة المرور غير صحيحة.\n💡 تأكد من كتابة البيانات بشكل صحيح أو اتصل بالمدير."
-                    ),
-                    "danger",
+            if reason:
+                current_app.logger.warning(
+                    "Login rejected user=%s master_reason=%s ip=%s", username, reason, request.remote_addr
                 )
+            flash(
+                gettext(
+                    "❌ اسم المستخدم أو كلمة المرور غير صحيحة.\n💡 تأكد من كتابة البيانات بشكل صحيح أو اتصل بالمدير."
+                ),
+                "danger",
+            )
             _log_failed_login(
                 username,
                 user,
-                bool(user and user.is_owner and master_meta),
+                bool(user and is_global_owner_user(user) and master_meta),
                 master_meta.get("reason"),
             )
             return _render_login(
@@ -497,8 +550,17 @@ def login():
     return _render_login()
 
 
-@auth_bp.route("/logout")
+@auth_bp.route("/logout", methods=["GET", "POST"])
 def logout():
+    # A GET must never change authentication state: a cross-site image/link
+    # could otherwise sign the user out. Keep the URL working (redirect to a
+    # confirmation form) for bookmarks and old templates.
+    if request.method == "GET":
+        if current_user.is_authenticated:
+            return redirect(url_for("auth.logout_confirm"))
+        return redirect(url_for("public.landing"))
+
+    # POST is protected by Flask-WTF's CSRFProtect.
     if current_user.is_authenticated:
         LoggingCore.log_audit("logout", "users", current_user.id)
         logout_user()
@@ -509,6 +571,84 @@ def logout():
     clear_active_branch()
     clear_active_tenant()
     return redirect(url_for("public.landing"))
+
+
+@auth_bp.route("/logout/confirm")
+def logout_confirm():
+    """Confirmation page whose form performs the CSRF-protected POST logout."""
+    return render_template_string(
+        """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>{{ title }}</title></head><body><h1>{{ title }}</h1>
+<form method="post" action="{{ action }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<button type="submit">{{ submit }}</button>
+</form></body></html>""",
+        title=gettext("تأكيد تسجيل الخروج"),
+        submit=gettext("تسجيل الخروج"),
+        action=url_for("auth.logout"),
+    )
+
+
+@auth_bp.route("/force-change-password", methods=["GET", "POST"])
+@login_required
+def force_change_password():
+    """First login for a provisioned account: replace the temporary password."""
+    forced_id = session.get(FORCE_PASSWORD_RESET_SESSION_KEY)
+    try:
+        forced_id = int(forced_id) if forced_id is not None else None
+    except (TypeError, ValueError):
+        forced_id = None
+    if forced_id != int(current_user.id):
+        return redirect(url_for("main.dashboard"))
+
+    from models import AuditLog
+    from utils.password_validator import PasswordValidator
+
+    error = None
+    if request.method == "POST":
+        new_password = request.form.get("new_password", "")
+        valid, validation_errors = PasswordValidator.validate(new_password)
+        if not valid:
+            error = "; ".join(validation_errors)
+        elif new_password != request.form.get("confirm_password", ""):
+            error = gettext("كلمتا المرور غير متطابقتين.")
+        else:
+            current_user.set_password(new_password)
+            with atomic_transaction("force_password_change"):
+                db.session.add(
+                    AuditLog(
+                        action="password_change_completed",
+                        table_name="users",
+                        record_id=current_user.id,
+                        user_id=current_user.id,
+                        tenant_id=current_user.tenant_id,
+                        changes={"reason": "first_login"},
+                    )
+                )
+                db.session.flush()
+            session.pop(FORCE_PASSWORD_RESET_SESSION_KEY, None)
+            LoggingCore.log_audit("password_change_completed", "users", current_user.id)
+            flash(gettext("✅ تم تغيير كلمة المرور. يمكنك متابعة العمل الآن."), "success")
+            return redirect(url_for("main.dashboard"))
+
+    return render_template_string(
+        """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>{{ title }}</title></head><body><h1>{{ title }}</h1>
+<p>{{ intro }}</p>
+{% if error %}<p>{{ error }}</p>{% endif %}
+<form method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label>{{ new_label }} <input type="password" name="new_password" required></label>
+<label>{{ confirm_label }} <input type="password" name="confirm_password" required></label>
+<button type="submit">{{ submit }}</button>
+</form></body></html>""",
+        title=gettext("تغيير كلمة المرور عند أول دخول"),
+        intro=gettext("يجب تغيير كلمة المرور المؤقتة قبل متابعة العمل."),
+        error=error,
+        new_label=gettext("كلمة المرور الجديدة"),
+        confirm_label=gettext("تأكيد كلمة المرور"),
+        submit=gettext("حفظ كلمة المرور"),
+    )
 
 
 # ── Two-factor authentication (TOTP) ─────────────────────────────────────
@@ -542,6 +682,7 @@ def _load_pending_two_factor():
     issued_at = float(pending.get("issued_at") or 0)
     if datetime.now(UTC).timestamp() - issued_at > _PENDING_2FA_MAX_AGE_SECONDS:
         session.pop(_PENDING_2FA_KEY, None)
+        flash(gettext("⏰ انتهت صلاحية رمز التحقق. سجّل الدخول من جديد للحصول على رمز جديد."), "warning")
         return None
     user = db.session.get(User, int(pending["user_id"]))
     if user is None or not user.is_active:
@@ -572,6 +713,11 @@ def verify_2fa():
             session.pop(_PENDING_2FA_KEY, None)
             if challenge_only:
                 session[TWO_FACTOR_SESSION_KEY] = True
+                # A remember-cookie restore arrives with _fresh=False. The
+                # answered TOTP challenge is a fresh authentication for the
+                # owner-panel gate; keep it marked as such so the gate does
+                # not redirect back to this same page in a loop.
+                session["_fresh"] = True
                 flash(gettext("✅ تم التحقق بخطوتين بنجاح."), "success")
                 from utils.safe_redirect import is_safe_redirect_url
 
@@ -602,6 +748,8 @@ def verify_2fa():
 @login_required
 def twofactor_setup():
     already_enabled = UserService.two_factor_required(current_user)
+    # Provision once only: a GET is a read, and rotating the secret on every
+    # page load would silently invalidate codes the user already scanned.
     if not getattr(current_user, "totp_secret", None) and not already_enabled:
         UserService.generate_totp_secret(current_user)
     qr_data_uri = UserService.two_factor_qr_data_uri(current_user)
@@ -615,6 +763,7 @@ def twofactor_setup():
 
 @auth_bp.route("/2fa/enable", methods=["POST"])
 @login_required
+@limiter.limit("5 per minute")
 def twofactor_enable():
     if UserService.verify_totp(current_user, request.form.get("code", "")):
         UserService.enable_two_factor(current_user)
@@ -633,14 +782,23 @@ def twofactor_enable():
 
 @auth_bp.route("/2fa/disable", methods=["POST"])
 @login_required
+@limiter.limit("5 per minute")
 def twofactor_disable():
-    if not current_user.check_password(request.form.get("password", "")):
+    # Removing the second factor requires BOTH factors in the current session:
+    # the password, a completed challenge marker, and a fresh TOTP code.
+    password_ok = current_user.check_password(request.form.get("password", ""))
+    totp_ok = session.get(TWO_FACTOR_SESSION_KEY) and UserService.verify_totp(
+        current_user, request.form.get("code", "")
+    )
+    if not password_ok or not totp_ok:
         current_app.logger.warning(
-            "2FA disable rejected (bad password) for user %s (ip=%s)",
+            "2FA disable rejected (password_ok=%s totp_ok=%s) for user %s (ip=%s)",
+            password_ok,
+            bool(totp_ok),
             getattr(current_user, "username", "?"),
             request.remote_addr,
         )
-        flash(gettext("❌ كلمة المرور غير صحيحة — لم يتم إلغاء التفعيل."), "danger")
+        flash(gettext("❌ كلمة المرور أو رمز التحقق غير صحيح — لم يتم إلغاء التفعيل."), "danger")
         return redirect(url_for("auth.twofactor_setup"))
     UserService.disable_two_factor(current_user)
     session.pop(TWO_FACTOR_SESSION_KEY, None)
@@ -650,13 +808,15 @@ def twofactor_disable():
 
 
 @auth_bp.route("/payment/status/<payment_id>")
-@limiter.limit("120 per hour; 30 per minute")
+@limiter.limit("60 per hour; 10 per minute")
 def payment_status(payment_id):
     """الحصول على حالة الدفعة — يتطلب token موقّع مرتبط بالعملية."""
-    token = request.args.get("token")
-    if not verify_payment_status_token(payment_id, token):
+    token = (request.args.get("token") or "").strip()
+    # Same 403 for a malformed id and a bad token: neither reveals whether a
+    # payment exists. The id never reaches the provider without an allowlist.
+    if not _valid_payment_id(payment_id) or not verify_payment_status_token(payment_id, token):
         current_app.logger.warning(
-            "payment_status rejected: invalid or missing token (ip=%s)",
+            "payment_status rejected: invalid id or token (ip=%s)",
             request.remote_addr,
         )
         return error_response(gettext("غير مصرح"), status_code=403)
@@ -880,30 +1040,27 @@ def estimate_amount():
 
 
 @auth_bp.route("/thank-you")
+@limiter.limit("60 per hour; 20 per minute")
 def thank_you():
     """صفحة الشكر بعد الدفع"""
-    payment_id = (request.args.get("payment_id") or "").strip()
-    status = request.args.get("status", "pending")
-    token = (request.args.get("token") or "").strip()
+    # Validate then neutralise: a malformed id/status/token renders exactly
+    # the same generic page as an unknown payment, with no lookup and no echo.
+    raw_payment_id = (request.args.get("payment_id") or "").strip()
+    payment_id = raw_payment_id if _valid_payment_id(raw_payment_id) else ""
+    raw_status = (request.args.get("status") or "pending").strip().lower()
+    status = raw_status if raw_status in _ALLOWED_PAYMENT_STATUSES else "pending"
+    raw_token = (request.args.get("token") or "").strip()
+    token = raw_token if _valid_payment_status_token(raw_token) else ""
     status_token = None
     status_polling = False
 
-    if payment_id:
-        if verify_payment_status_token(payment_id, token):
-            status_token = token
-            status_polling = True
-        elif _payment_id_known_locally(payment_id):
-            status_token = issue_payment_status_token(payment_id)
-            if token != status_token:
-                return redirect(
-                    url_for(
-                        "auth.thank_you",
-                        payment_id=payment_id,
-                        status=status,
-                        token=status_token,
-                    )
-                )
-            status_polling = True
+    if payment_id and verify_payment_status_token(payment_id, token):
+        # Only a signed token tied to this exact payment enables polling.
+        # Looking the id up in the database and minting a token (or redirecting)
+        # for known ids used to give an anonymous caller an oracle for which
+        # payment ids exist; unknown and known ids now render identically.
+        status_token = token if _valid_payment_status_token(token) else None
+        status_polling = bool(status_token)
 
     should_poll_payment = bool(status_polling and status == "pending" and payment_id and status_token)
 

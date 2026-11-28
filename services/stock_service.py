@@ -19,6 +19,7 @@ from models.warehouse import ProductWarehouseStock
 from services.stock_batch_service import StockBatchService
 from utils.branching import get_accessible_warehouse_ids, get_branch_stock_map
 from utils.gl_reference_types import GLRef
+from utils.gl_tenant import assert_caller_tenant
 from utils.logger import log_financial
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,48 @@ SYNC_VALUE_BEARING_MOVEMENT_TYPES = frozenset(
         "maintenance_return",
     }
 )
+
+# A raw synced issue has no document to carry a price. For a sale / return /
+# maintenance the only honest unit cost is the MWAC already sitting on that
+# shelf; a payload cost is a retail or external figure and must never re-price
+# the warehouse. Count adjustments (and damage write-offs) are the exception:
+# the operator supplies the valuation there.
+SHELF_PRICED_ISSUE_TYPES = frozenset({"sale", "return", "maintenance", "maintenance_return"})
+
+
+def _valuation_concepts_for_movement(movement_type):
+    """The non-inventory counterpart concept for a value-bearing movement.
+
+    A synced sale is a cost of goods sold, and a synced return is a contra
+    revenue — posting either to the stocktake adjustment accounts made the
+    adjustment report absorb the whole day's POS turnover while COGS and sales
+    returns stayed at zero. Count adjustments keep the old loss/gain accounts.
+    """
+    mt = (movement_type or "").lower()
+    if mt == "sale":
+        return "COGS", "SALES_RETURNS"
+    if mt == "return":
+        return "SALES_RETURNS", "SALES_RETURNS"
+    return "INVENTORY_ADJUSTMENT_LOSS", "INVENTORY_ADJUSTMENT_GAIN"
+
+
+def _missing_cost_error(product):
+    """One refusal message for every path that cannot value a stock movement."""
+    name = getattr(product, "name", None) or getattr(product, "id", None) or "?"
+    return ValueError(
+        gettext(f"لا يمكن تسوية مخزون منتج بدون سعر تكلفة: {name}. أدخل سعر التكلفة أولاً ثم أعد التسوية.")
+    )
+
+
+def _as_positive_cost(raw):
+    """Parse a caller-supplied cost, returning None when it is not usable."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        value = Decimal(str(raw))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def _safe_for_update(query, label="row"):
@@ -111,29 +154,43 @@ class _MWACHelper:
 
 
 def _resolve_gl_concept_account(concept_code, fallback_account_code, tenant_id=None):
+    """Resolve a stock GL concept through the tenant's mapping, never by guess.
+
+    ``fallback_account_code`` is kept for signature compatibility and for the
+    explicit boot/seed callers that have no concept to resolve. A concept must
+    resolve through GLAccountMapping or the caller must refuse: silently using
+    a hardcoded code is how a stock posting lands in another tenant's account.
+    """
     from services.gl_account_resolver import (
         GLMappingError,
         is_dynamic_gl_mapping_enabled,
         resolve_gl_account,
     )
 
-    if is_dynamic_gl_mapping_enabled() and tenant_id:
+    if concept_code:
+        if not tenant_id:
+            raise GLMappingError(
+                tenant_id=tenant_id,
+                concept_code=concept_code,
+                branch_id=None,
+                issue="Tenant is required to resolve a stock GL concept.",
+            )
+        if not is_dynamic_gl_mapping_enabled():
+            raise GLMappingError(
+                tenant_id=tenant_id,
+                concept_code=concept_code,
+                branch_id=None,
+                issue="ENABLE_DYNAMIC_GL_MAPPING is disabled; refusing the legacy account fallback.",
+            )
         try:
             resolved = resolve_gl_account(tenant_id=tenant_id, concept_code=concept_code)
-            if resolved:
-                # resolve_gl_account returns the GLAccount row, whose code lives
-                # in ``code``; ``account_code`` is the GLAccountMapping's
-                # attribute. Reading the wrong one raised an AttributeError that
-                # the generic handler below turned into "dynamic mapping
-                # failure" - so every stock posting failed on a tenant that had
-                # a chart.
-                return resolved.code
         except GLMappingError:
             raise
         except Exception:
-            logger.warning(
-                "Dynamic GL mapping failed for concept %s, falling back to static",
+            logger.error(
+                "Dynamic GL mapping failed for concept %s (tenant %s) - refusing the posting",
                 concept_code,
+                tenant_id,
                 exc_info=True,
             )
             raise GLMappingError(
@@ -142,7 +199,17 @@ def _resolve_gl_concept_account(concept_code, fallback_account_code, tenant_id=N
                 branch_id=None,
                 issue="dynamic mapping failure",
             ) from None
-    # Fallback: use the provided fallback account code directly
+        if resolved is None:
+            raise GLMappingError(
+                tenant_id=tenant_id,
+                concept_code=concept_code,
+                branch_id=None,
+                issue="No GL account mapping resolved for this stock concept.",
+            )
+        # resolve_gl_account returns the GLAccount row, whose code lives in
+        # ``code``; ``account_code`` is the GLAccountMapping's attribute.
+        return resolved.code
+    # No concept at all: an explicit boot/seed caller may use the hardcoded code.
     return fallback_account_code
 
 
@@ -150,6 +217,19 @@ class StockService:
     @staticmethod
     def _mwac_calc(old_qty, old_value, change_qty, unit_cost):
         return _MWACHelper.calc(old_qty, old_value, change_qty, unit_cost)
+
+    @staticmethod
+    def _align_mwac_at_zero(new_qty, new_value, new_avg):
+        """Keep the MWAC triple consistent when a movement empties the shelf.
+
+        Rounding over several receipts/issues can leave a phantom 0.001 of
+        value (or a stale average) at zero quantity; the next receipt then
+        divides that phantom into its base and every later issue is priced
+        from a number no document ever posted.
+        """
+        if new_qty == 0:
+            return new_qty, Decimal("0"), Decimal("0")
+        return new_qty, new_value, new_avg
 
     @staticmethod
     def add_stock(
@@ -245,24 +325,25 @@ class StockService:
         # adjustment answers 500 instead of working.
         GLService.ensure_core_accounts(tenant_id=tenant_id)
         branch_id = warehouse.branch_id if warehouse else None
-        loss_account = GLService.get_account_code_for_concept(
-            "INVENTORY_ADJUSTMENT_LOSS", tenant_id=tenant_id, branch_id=branch_id
-        )
+        issue_concept, receipt_concept = _valuation_concepts_for_movement(movement.movement_type)
         asset_account = GLService.get_account_code_for_concept(
             "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=branch_id
         )
-        gain_account = GLService.get_account_code_for_concept(
-            "INVENTORY_ADJUSTMENT_GAIN", tenant_id=tenant_id, branch_id=branch_id
-        )
 
         if Decimal(str(movement.quantity)) < 0:
+            # Resolve only the leg being posted: a sale issue needs COGS, and
+            # asking the resolver for the unused sales-return concept would
+            # refuse on a tenant that has no return mapping yet.
+            issue_account = GLService.get_account_code_for_concept(
+                issue_concept, tenant_id=tenant_id, branch_id=branch_id
+            )
             lines = [
                 {
-                    "account": loss_account,
-                    "concept_code": "INVENTORY_ADJUSTMENT_LOSS",
+                    "account": issue_account,
+                    "concept_code": issue_concept,
                     "debit": cost_value,
                     "credit": 0,
-                    "description": f"Inventory Adjustment (Loss) - {product.name}",
+                    "description": f"{issue_concept} - {product.name}",
                 },
                 {
                     "account": asset_account,
@@ -273,6 +354,9 @@ class StockService:
                 },
             ]
         else:
+            receipt_account = GLService.get_account_code_for_concept(
+                receipt_concept, tenant_id=tenant_id, branch_id=branch_id
+            )
             lines = [
                 {
                     "account": asset_account,
@@ -282,11 +366,11 @@ class StockService:
                     "description": f"Stock Increase - {product.name}",
                 },
                 {
-                    "account": gain_account,
-                    "concept_code": "INVENTORY_ADJUSTMENT_GAIN",
+                    "account": receipt_account,
+                    "concept_code": receipt_concept,
                     "debit": 0,
                     "credit": cost_value,
-                    "description": f"Inventory Adjustment (Gain) - {product.name}",
+                    "description": f"{receipt_concept} - {product.name}",
                 },
             ]
         branch_id = warehouse.branch_id if warehouse else None
@@ -300,6 +384,43 @@ class StockService:
         )
 
     @staticmethod
+    def _resolve_adjustment_unit_cost(product, warehouse, qty, unit_cost):
+        """Cost a manual count: operator cost for a receipt, shelf cost for an issue.
+
+        A surplus is a real receipt at a price only the stocktaker knows, so
+        the operator's ``unit_cost`` is used for both MWAC and the GL. A
+        shortage is an issue of units already on the shelf: pricing it from a
+        payload would let a stale or retail figure rewrite the warehouse's
+        average cost, so it is always taken from ``ProductWarehouseCost``.
+        """
+        if qty > 0:
+            raw = unit_cost if unit_cost is not None else (product.cost_price if product is not None else None)
+            cost = _as_positive_cost(raw)
+            if cost is None:
+                raise _missing_cost_error(product)
+            return cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+        if warehouse is not None:
+            pwc = _safe_for_update(
+                ProductWarehouseCost.query.filter_by(
+                    tenant_id=product.tenant_id if product is not None else None,
+                    product_id=product.id if product is not None else None,
+                    warehouse_id=warehouse.id,
+                ),
+                label=f"PWC(adjust issue) p={getattr(product, 'id', None)} w={warehouse.id}",
+            )
+            if pwc is not None:
+                cost = _as_positive_cost(pwc.average_cost)
+                if cost is not None:
+                    return cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        # No shelf valuation yet: the product's own standard cost is the only
+        # non-payload figure available. Anything else refuses loudly.
+        cost = _as_positive_cost(product.cost_price if product is not None else None)
+        if cost is None:
+            raise _missing_cost_error(product)
+        return cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+    @staticmethod
     def adjust_stock(
         product_id,
         quantity,
@@ -307,7 +428,14 @@ class StockService:
         warehouse_id=None,
         reference_type=None,
         reference_id=None,
+        unit_cost=None,
     ):
+        """Apply a manual stock count.
+
+        The shelf quantity, the warehouse valuation and the GL all move on the
+        same unit cost, inside the caller's ``atomic_transaction``; this method
+        never commits. MWAC helpers write the immutable ``ProductCostHistory``.
+        """
         try:
             movement = StockService.create_movement(
                 product_id=product_id,
@@ -318,7 +446,43 @@ class StockService:
                 reference_type=reference_type or GLRef.STOCK_ADJUSTMENT,
                 reference_id=reference_id,
             )
-            StockService._post_adjustment_gl(movement)
+            qty = Decimal(str(movement.quantity))
+            product = db.session.get(Product, product_id)
+            if product is None:
+                # A real create_movement already refused an unknown product.
+                # Keep the legacy refusal inside the GL path for callers that
+                # stub the movement; never invent a valuation here.
+                StockService._post_adjustment_gl(movement, unit_cost=unit_cost)
+                return movement
+
+            warehouse = (
+                db.session.get(Warehouse, movement.warehouse_id) if getattr(movement, "warehouse_id", None) else None
+            )
+            cost = StockService._resolve_adjustment_unit_cost(product, warehouse, qty, unit_cost)
+            tenant_id = product.tenant_id
+            if qty > 0:
+                StockService._update_wac_on_receipt(
+                    tenant_id=tenant_id,
+                    product_id=product.id,
+                    warehouse_id=movement.warehouse_id,
+                    received_qty=qty,
+                    unit_cost_aed=cost,
+                    reference_type=reference_type or GLRef.STOCK_ADJUSTMENT,
+                    reference_id=movement.id,
+                    movement_type="adjustment",
+                )
+            else:
+                StockService._decrement_wac_on_issue(
+                    tenant_id=tenant_id,
+                    product_id=product.id,
+                    warehouse_id=movement.warehouse_id,
+                    issued_qty=abs(qty),
+                    unit_cost=cost,
+                    movement_type="adjustment",
+                    reference_type=reference_type or GLRef.STOCK_ADJUSTMENT,
+                    reference_id=movement.id,
+                )
+            StockService._post_adjustment_gl(movement, unit_cost=cost)
             return movement
         except Exception as e:
             current_app.logger.error(f"Failed stock adjustment: {e}")
@@ -420,17 +584,23 @@ class StockService:
         )
         tenant_id = product.tenant_id
         branch_id = warehouse.branch_id if warehouse is not None else None
+        sync_label = f"POS stock sync {movement_type}"
 
-        # Cost precedence: an explicit payload cost, the MWAC sitting on the
-        # shelf for an issue, then the product's standard cost. Without a cost
-        # there is no honest value to post, so refuse instead of posting zero.
+        # Cost precedence for a receipt: an explicit payload cost, then the
+        # product's standard cost. For an issue of a sold/returned/consumed
+        # unit the payload is never a valuation: the MWAC already on that shelf
+        # is. Only count adjustments may carry their own cost. Without any
+        # cost there is no honest value to post, so refuse instead of zero.
         resolved_cost = unit_cost
-        if resolved_cost is None and qty < 0 and warehouse is not None:
-            pwc = ProductWarehouseCost.query.filter_by(
-                tenant_id=tenant_id, product_id=product.id, warehouse_id=warehouse.id
-            ).first()
-            if pwc is not None and (pwc.total_quantity or 0) > 0 and pwc.average_cost:
-                resolved_cost = pwc.average_cost
+        if qty < 0:
+            if movement_type in SHELF_PRICED_ISSUE_TYPES:
+                resolved_cost = None
+            if resolved_cost is None and warehouse is not None:
+                pwc = ProductWarehouseCost.query.filter_by(
+                    tenant_id=tenant_id, product_id=product.id, warehouse_id=warehouse.id
+                ).first()
+                if pwc is not None and (pwc.total_quantity or 0) > 0 and pwc.average_cost:
+                    resolved_cost = pwc.average_cost
         if resolved_cost is None:
             resolved_cost = product.cost_price
         if resolved_cost is None or str(resolved_cost).strip() == "":
@@ -467,7 +637,19 @@ class StockService:
                 unit_cost_aed=unit_cost_decimal,
                 reference_type=GLRef.INVENTORY_MIGRATION,
                 reference_id=movement.id,
+                movement_type=movement_type,
             )
+            if movement_type == "return":
+                # Goods coming back from a customer are not new inventory
+                # from nowhere: the counterpart is Sales Returns, not opening
+                # balance equity. The adjustment GL path already maps that
+                # concept for a positive movement (Dr asset / Cr returns).
+                StockService._post_adjustment_gl(
+                    movement,
+                    unit_cost=unit_cost_decimal,
+                    reference_type=GLRef.INVENTORY_MIGRATION,
+                )
+                return movement
             asset_account = GLService.get_account_code_for_concept(
                 "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=branch_id
             )
@@ -481,28 +663,29 @@ class StockService:
                     "concept_code": "INVENTORY_ASSET",
                     "debit": cost_value,
                     "credit": 0,
-                    "description": f"POS stock sync receipt - {product.name}",
+                    "description": f"{sync_label} - {product.name}",
                 },
                 {
                     "account": equity_account,
                     "concept_code": "OPENING_BALANCE_EQUITY",
                     "debit": 0,
                     "credit": cost_value,
-                    "description": f"POS stock sync receipt - {product.name}",
+                    "description": f"{sync_label} - {product.name}",
                 },
             ]
             post_or_fail(
                 lines=lines,
-                description=f"POS stock sync receipt - {product.name}",
+                description=f"{sync_label} - {product.name}",
                 reference_type=GLRef.INVENTORY_MIGRATION,
                 reference_id=movement.id,
                 branch_id=branch_id,
                 tenant_id=tenant_id,
             )
         else:
-            # Issue side: unwind the shelf valuation, then use the adjustment's
-            # own GL path (Dr Inventory Adjustment Loss / Cr Inventory Asset)
-            # with exactly the cost used for the unwind.
+            # Issue side: unwind the shelf valuation, then post the movement's
+            # own counterpart concept (sale -> COGS, return -> Sales Returns,
+            # count adjustment -> Adjustment Loss) with exactly the cost used
+            # for the unwind.
             StockService._decrement_wac_on_issue(
                 tenant_id=tenant_id,
                 product_id=product.id,
@@ -544,8 +727,17 @@ class StockService:
             old_qty = Decimal(str(pwc.total_quantity or 0))
             old_value = Decimal(str(pwc.total_value or 0))
             old_avg = Decimal(str(pwc.average_cost)) if pwc.average_cost is not None else None
+            if not pwc.has_consistent_valuation():
+                current_app.logger.warning(
+                    "PWC valuation invariant broken before issue p=%s w=%s qty=%s value=%s",
+                    product_id,
+                    warehouse_id,
+                    old_qty,
+                    old_value,
+                )
 
         new_qty, new_value, new_avg = StockService._mwac_calc(old_qty, old_value, -abs(issued_qty), unit_cost)
+        new_qty, new_value, new_avg = StockService._align_mwac_at_zero(new_qty, new_value, new_avg)
         if pwc is None:
             pwc = ProductWarehouseCost(
                 tenant_id=tenant_id,
@@ -620,6 +812,7 @@ class StockService:
                 user_id = None
 
             tenant_id = product.tenant_id if product is not None else None
+            assert_caller_tenant(tenant_id)
 
             # تحديد المستودع
             if warehouse_id:
@@ -794,6 +987,7 @@ class StockService:
         if not product:
             raise ValueError(gettext("المنتج غير موجود."))
         tenant_id = product.tenant_id if product is not None else None
+        assert_caller_tenant(tenant_id)
 
         from_wh = Warehouse.query.filter_by(id=int(from_warehouse_id), is_active=True).first()
         to_wh = Warehouse.query.filter_by(id=int(to_warehouse_id), is_active=True).first()
@@ -821,17 +1015,28 @@ class StockService:
                 from utils.branching import get_accessible_warehouse_ids
 
                 accessible = get_accessible_warehouse_ids(user)
-                if accessible and (from_wh.id not in accessible or to_wh.id not in accessible):
+                # An empty access list means the actor can reach no warehouse
+                # at all. The old ``if accessible`` guard skipped the check in
+                # that case and let a branch-scoped user move stock through
+                # any warehouse id; fail closed instead.
+                if not accessible or (from_wh.id not in accessible or to_wh.id not in accessible):
                     raise ValueError(gettext("ليس لديك صلاحية الوصول لأحد المستودعين."))
 
         available = StockService.get_product_stock(product_id, warehouse_id=from_wh.id)
-        if available < qty:
+        # The pre-check is advisory: the authoritative guard is the locked PWS
+        # row inside create_movement below. Respect the same flag here so a
+        # warehouse that allows negative inventory is not refused twice.
+        if available < qty and not from_wh.allow_negative_inventory:
             raise ValueError(gettext(f"الكمية غير متوفرة في المستودع المصدر (المتوفر: {available})."))
 
         label = notes or gettext(f"تحويل من {from_wh.name_ar or from_wh.name} إلى {to_wh.name_ar or to_wh.name}")
         # --- PWC valuation transfer (audit fix D-C8) ---
         # Move average cost value from source to destination
         from models import ProductWarehouseCost
+
+        # Snapshots for the two immutable audit rows written once the outbound
+        # and inbound movement ids exist (the history is keyed to both legs).
+        _pwc_snapshots = None
 
         # Lock PWC rows in warehouse-id order to serialize concurrent transfers
         # on the same pair (otherwise two Python RMWs lose valuation updates).
@@ -848,6 +1053,24 @@ class StockService:
         if src_pwc and src_pwc.total_quantity and src_pwc.total_quantity > 0:
             unit_cost = src_pwc.average_cost or Decimal("0")
             transfer_value = (qty * unit_cost).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            _pwc_snapshots = {
+                "src_qty": Decimal(str(src_pwc.total_quantity or 0)),
+                "src_value": Decimal(str(src_pwc.total_value or 0)),
+                "src_avg": Decimal(str(src_pwc.average_cost or 0)),
+                "dest_qty": Decimal(str(_pwcs[to_wh.id].total_quantity or 0)) if _pwcs.get(to_wh.id) else Decimal("0"),
+                "dest_value": Decimal(str(_pwcs[to_wh.id].total_value or 0)) if _pwcs.get(to_wh.id) else Decimal("0"),
+                "dest_avg": (Decimal(str(_pwcs[to_wh.id].average_cost or 0)) if _pwcs.get(to_wh.id) else None),
+                "unit_cost": Decimal(str(unit_cost)),
+                "transfer_value": transfer_value,
+            }
+            if not src_pwc.has_consistent_valuation():
+                current_app.logger.warning(
+                    "PWC valuation invariant broken before transfer p=%s w=%s qty=%s value=%s",
+                    product_id,
+                    from_wh.id,
+                    _pwc_snapshots["src_qty"],
+                    _pwc_snapshots["src_value"],
+                )
             # Deduct from source
             src_pwc.total_quantity = (src_pwc.total_quantity - qty).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
             src_pwc.total_value = (src_pwc.total_value - transfer_value).quantize(
@@ -903,6 +1126,69 @@ class StockService:
             warehouse_id=to_wh.id,
         )
 
+        # A same-branch transfer is internal to one inventory control account.
+        # Across branches the two warehouses post to different account codes,
+        # so the transfer has to move the value between them — otherwise one
+        # branch's inventory is overstated and the other's understated while
+        # the tenant total still ties out.
+        if _pwc_snapshots is not None:
+            from_branch, to_branch = from_wh.branch_id, to_wh.branch_id
+            if (
+                isinstance(from_branch, int)
+                and isinstance(to_branch, int)
+                and from_branch != to_branch
+                and _pwc_snapshots["transfer_value"] > 0
+            ):
+                from services.gl_posting import post_or_fail
+                from services.gl_service import GLService
+
+                GLService.ensure_core_accounts(tenant_id=tenant_id)
+                to_account = GLService.get_account_code_for_concept(
+                    "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=to_branch
+                )
+                from_account = GLService.get_account_code_for_concept(
+                    "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=from_branch
+                )
+                value = _pwc_snapshots["transfer_value"]
+                post_or_fail(
+                    lines=[
+                        {
+                            "account": to_account,
+                            "concept_code": "INVENTORY_ASSET",
+                            "debit": value,
+                            "credit": 0,
+                            "description": f"Stock transfer in - {product.name}",
+                        },
+                        {
+                            "account": from_account,
+                            "concept_code": "INVENTORY_ASSET",
+                            "debit": 0,
+                            "credit": value,
+                            "description": f"Stock transfer out - {product.name}",
+                        },
+                    ],
+                    description=f"Stock transfer - {product.name}",
+                    reference_type=GLRef.STOCK_TRANSFER,
+                    reference_id=out_movement.id,
+                    branch_id=None,
+                    tenant_id=tenant_id,
+                )
+
+        # Available serials travel with the units. Serials already issued or
+        # sold are not on the shelf, so only the available ones move; a serial
+        # tracked product with no registered serials is a no-op.
+        try:
+            from services.serial_tracking_service import SerialTrackingService
+
+            for serial in SerialTrackingService.get_serials_in_warehouse(
+                from_wh.id, status="available", tenant_id=tenant_id
+            ):
+                SerialTrackingService.transfer_serial(serial.id, from_wh.id, to_wh.id)
+        except Exception:
+            current_app.logger.debug(
+                "Serial tracking unavailable for transfer of product %s", product_id, exc_info=True
+            )
+
         # FEFO lots are warehouse-scoped. Moving the units without moving the
         # lots left the source holding batches it no longer had and the
         # destination with none, so a later sale silently priced COGS from
@@ -931,6 +1217,53 @@ class StockService:
                     expiry_date=expiry_date,
                 )
                 to_move -= take
+
+        # One immutable audit row per leg, written last so the two movement
+        # ids exist and no later lookup can autoflush them mid-transfer. A
+        # single history row cannot answer "what left A and what arrived in B".
+        if _pwc_snapshots is not None:
+            for warehouse_id, movement, delta, old_qty, old_value, old_avg in (
+                (
+                    from_wh.id,
+                    out_movement,
+                    -qty,
+                    _pwc_snapshots["src_qty"],
+                    _pwc_snapshots["src_value"],
+                    _pwc_snapshots["src_avg"],
+                ),
+                (
+                    to_wh.id,
+                    in_movement,
+                    qty,
+                    _pwc_snapshots["dest_qty"],
+                    _pwc_snapshots["dest_value"],
+                    _pwc_snapshots["dest_avg"],
+                ),
+            ):
+                new_pwc = _pwcs[warehouse_id]
+                db.session.add(
+                    ProductCostHistory(
+                        tenant_id=tenant_id,
+                        product_id=product_id,
+                        warehouse_id=warehouse_id,
+                        movement_type="transfer",
+                        movement_id=movement.id,
+                        reference_type=GLRef.STOCK_TRANSFER,
+                        reference_id=movement.id,
+                        old_average_cost=(
+                            old_avg.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if old_avg is not None else None
+                        ),
+                        new_average_cost=new_pwc.average_cost,
+                        quantity_change=delta,
+                        old_total_quantity=old_qty,
+                        new_total_quantity=Decimal(str(new_pwc.total_quantity or 0)),
+                        old_total_value=old_value,
+                        new_total_value=Decimal(str(new_pwc.total_value or 0)),
+                        movement_unit_cost=_pwc_snapshots["unit_cost"].quantize(
+                            Decimal("0.0001"), rounding=ROUND_HALF_UP
+                        ),
+                    )
+                )
 
         return out_movement, in_movement
 
@@ -1410,6 +1743,7 @@ class StockService:
         unit_cost_aed,
         reference_type,
         reference_id,
+        movement_type="purchase",
     ):
         """Recalculate MWAC when stock is received. Must run inside an existing transaction."""
         from datetime import datetime
@@ -1425,7 +1759,16 @@ class StockService:
             old_qty = pwc.total_quantity
             old_value = pwc.total_value
             old_avg = Decimal(str(pwc.average_cost)) if pwc.average_cost is not None else Decimal("0")
+            if not pwc.has_consistent_valuation():
+                current_app.logger.warning(
+                    "PWC valuation invariant broken before receipt p=%s w=%s qty=%s value=%s",
+                    product_id,
+                    warehouse_id,
+                    old_qty,
+                    old_value,
+                )
             new_qty, new_value, new_avg = StockService._mwac_calc(old_qty, old_value, received_qty, unit_cost_aed)
+            new_qty, new_value, new_avg = StockService._align_mwac_at_zero(new_qty, new_value, new_avg)
 
             pwc.total_quantity = new_qty
             pwc.total_value = new_value
@@ -1471,7 +1814,7 @@ class StockService:
             tenant_id=tenant_id,
             product_id=product_id,
             warehouse_id=warehouse_id,
-            movement_type="purchase",
+            movement_type=movement_type,
             reference_type=reference_type,
             reference_id=reference_id,
             old_average_cost=(
@@ -1516,6 +1859,26 @@ class StockService:
                 notes=gettext(f"إلغاء بيع: {sale.sale_number}"),
                 warehouse_id=warehouse_id,
             )
+
+            # The goods came back to the shelf, so their serials must be
+            # available again. A sale marks a serial ``sold`` (a maintenance
+            # job marks it ``issued``); restore_serials handles both and clears
+            # both FK columns so no stale sale line owns the unit.
+            serial_numbers = getattr(line, "serial_numbers", None)
+            if isinstance(serial_numbers, str):
+                import json
+
+                try:
+                    serial_numbers = json.loads(serial_numbers)
+                except (TypeError, ValueError):
+                    serial_numbers = [serial_numbers]
+            if isinstance(serial_numbers, (list, tuple)) and serial_numbers:
+                try:
+                    from services.serial_tracking_service import SerialTrackingService
+
+                    SerialTrackingService.restore_serials(list(serial_numbers), tenant_id=tenant_id)
+                except Exception:
+                    current_app.logger.debug("Serial restore unavailable for reversed sale %s", sale.id, exc_info=True)
 
             # عكس MWAC إذا كان مفعلاً
             if mwac_enabled and tenant_id and warehouse_id:

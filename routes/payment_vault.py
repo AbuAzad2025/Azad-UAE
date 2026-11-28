@@ -35,7 +35,7 @@ from services.idempotency_service import (
 )
 from services.logging_core import LoggingCore
 from services.nowpayments_service import NOWPaymentsService
-from services.vault_query_service import VaultQueryService
+from services.vault_query_service import VaultLockedOutError, VaultQueryService
 from utils.api_response import error_response, paginated_response, success_response
 from utils.db_safety import atomic_transaction
 from utils.decorators import owner_only
@@ -101,17 +101,17 @@ def _webhook_event_id(provider: str, data: dict | None) -> str | None:
     return event_id or None
 
 
-def _is_duplicate_webhook(provider: str, event_id: str | None, *, fail_closed: bool = False) -> bool:
-    """Read the dedup marker for a webhook event (24h TTL).
+def _claim_webhook_event(provider: str, event_id: str | None, *, fail_closed: bool = True) -> bool:
+    """Atomically claim a webhook event (24h TTL) via cache ``add``.
 
-    The public-webhook routes pass ``fail_closed=True``: if the shared cache
-    cannot be reached they refuse the request instead of processing it with
-    dedup disabled (fail-open), which would allow unbounded replays.
+    A read-then-write check let two concurrent deliveries of the same event
+    both pass the read and process the payment twice. ``cache.add`` is one
+    atomic operation: only the first claimant gets ``True``. Callers invoke
+    this *after* verifying the gateway signature, so an unauthenticated
+    request can never consume an event id.
 
-    The marker itself is never written here — it is written by
-    :func:`_mark_webhook_processed` only after the event was processed
-    successfully. The default (non fail-closed) behaviour stays for legacy
-    in-process callers that predate this guard.
+    Returns ``True`` when the event is a duplicate (or the claim could not be
+    made and ``fail_closed`` is False).
     """
     if not event_id:
         return False
@@ -119,26 +119,31 @@ def _is_duplicate_webhook(provider: str, event_id: str | None, *, fail_closed: b
     try:
         from extensions import cache
 
-        if cache.get(key):
-            logger.warning("%s webhook replay blocked: %s", provider, event_id)
-            return True
-        if not fail_closed:
-            # Legacy callers relied on the check itself claiming the key.
-            cache.set(key, "1", timeout=86400)
+        claimed = cache.add(key, "1", timeout=86400)
     except Exception:
         logger.exception("Webhook dedup cache error for %s %s", provider, event_id)
         if fail_closed:
             raise WebhookDedupUnavailable(f"{provider} webhook dedup backend unavailable") from None
+        return False
+    if not claimed:
+        logger.warning("%s webhook replay blocked: %s", provider, event_id)
+        return True
     return False
 
 
-def _mark_webhook_processed(provider: str, event_id: str | None) -> None:
-    """Persist the dedup marker after a webhook was successfully processed."""
-    if not event_id:
-        return
-    from extensions import cache
+def _is_duplicate_webhook(provider: str, event_id: str | None, *, fail_closed: bool = True) -> bool:
+    """Claim the dedup key; True means 'already claimed' → report duplicate."""
+    return _claim_webhook_event(provider, event_id, fail_closed=fail_closed)
 
-    cache.set(f"webhook:{provider}:{event_id}", "1", timeout=86400)
+
+def _mark_webhook_processed(provider: str, event_id: str | None) -> None:
+    """Compatibility no-op — dedup is now claimed atomically before processing.
+
+    Kept so existing callers (including the billing webhook blueprint) do not
+    break; writing a second marker here would only extend a TTL that already
+    belongs to the successful claim.
+    """
+    return None
 
 
 def _payment_vault_trusted_origins() -> frozenset[str]:
@@ -260,9 +265,16 @@ def _check_idempotency_key(
     if not endpoint:
         return error_response(message="Idempotency endpoint context missing", status_code=500)
 
+    # The ledger is keyed by (tenant, endpoint, key). Both values must come
+    # from the validated credential: a client-supplied tenant would let one
+    # key replay another tenant's response, and a bare user key would collide
+    # between two API keys of the same tenant.
     api_key = getattr(g, "vault_api_key", None)
-    tenant_id = getattr(api_key, "tenant_id", None) or 0
+    if api_key is None or getattr(api_key, "tenant_id", None) is None:
+        return error_response(message="Valid tenant API key required for idempotency", status_code=403)
+    tenant_id = int(api_key.tenant_id)
     user_id = getattr(api_key, "created_by", None) or getattr(api_key, "user_id", None)
+    stored_key = IdempotencyService.namespaced_key(api_key.id, key)
 
     if payload is None:
         payload = request.get_json(silent=True)
@@ -270,9 +282,9 @@ def _check_idempotency_key(
 
     try:
         record, stored = IdempotencyService.begin(
-            tenant_id=int(tenant_id),
+            tenant_id=tenant_id,
             endpoint=endpoint,
-            key=key,
+            key=stored_key,
             user_id=user_id,
             request_hash=request_hash,
         )
@@ -307,6 +319,72 @@ def _save_idempotency_key(response_data: dict, status_code: int) -> None:
 
 _API_KEY_SCOPES = frozenset({"read", "write"})
 
+# The three vault-state endpoints must stay reachable while the vault is
+# locked: unlock needs the password, create plants the first vault, and lock
+# is the harmless (POST-only) way to close an already-open one.
+_OWNER_VAULT_ACCESS_EXEMPT_ENDPOINTS = frozenset(
+    {
+        "payment_vault.unlock_vault",
+        "payment_vault.create_vault",
+        "payment_vault.lock_vault",
+    }
+)
+
+# These are authenticated by API key / gateway signature, not by an owner
+# session, and must not be redirected to the unlock screen.
+_PUBLIC_VAULT_ENDPOINTS = frozenset(
+    {
+        "payment_vault.api_create_purchase",
+        "payment_vault.api_create_donation",
+        "payment_vault.nowpayments_webhook",
+        "payment_vault.stripe_webhook",
+    }
+)
+
+# Client-provided keys accepted on a package purchase. Gateway-owned fields
+# (pay_address, payment_id, converted flags, …) are deliberately excluded.
+_ALLOWED_PAYMENT_DETAILS_KEYS = frozenset(
+    {
+        "note",
+        "reference",
+        "transaction_id",
+        "bank_name",
+        "account_last4",
+        "currency",
+    }
+)
+
+# Billing terms are a top-level, validated field on the purchase request. They
+# are copied into payment_details and carried through every gateway overwrite
+# so provisioning can honour what the buyer actually chose.
+_VALID_DURATION_TYPES = frozenset({"monthly", "annual", "trial", "lifetime"})
+_DURATION_ALIASES = {"year": "annual", "yearly": "annual", "month": "monthly", "perpetual": "lifetime"}
+
+
+def _validated_duration_type(value, default: str = "monthly") -> str | None:
+    """Normalise a billing term; ``None`` means the caller sent an invalid one."""
+    if value is None or value == "":
+        return default
+    duration = str(value).strip().lower()
+    duration = _DURATION_ALIASES.get(duration, duration)
+    return duration if duration in _VALID_DURATION_TYPES else None
+
+
+def _client_payment_details(value) -> tuple[dict | None, tuple | None]:
+    """Validate and copy the client's ``payment_details`` allow-list."""
+    if value in (None, ""):
+        return None, None
+    if not isinstance(value, dict):
+        return None, error_response(message="payment_details must be an object", status_code=400)
+    cleaned: dict = {}
+    for key, item in value.items():
+        if key not in _ALLOWED_PAYMENT_DETAILS_KEYS:
+            return None, error_response(message=f"payment_details.{key} is not allowed", status_code=400)
+        if isinstance(item, (dict, list)):
+            return None, error_response(message=f"payment_details.{key} must be a scalar", status_code=400)
+        cleaned[key] = item if item is None or isinstance(item, bool | int | float) else str(item)[:200]
+    return cleaned, None
+
 
 def _validate_api_key(*, required_scope: str = "write") -> tuple | None:
     """Check ``X-API-Key`` header and ensure it has the required scope.
@@ -321,8 +399,19 @@ def _validate_api_key(*, required_scope: str = "write") -> tuple | None:
     if not api_key:
         return error_response(message="Invalid or inactive API key", status_code=403)
 
-    scope = getattr(api_key, "scope", "write") or "write"
-    if required_scope == "write" and scope == "read":
+    # A credential issued for another surface (or for the platform itself)
+    # must not be replayed against the payment vault.
+    service = str(getattr(api_key, "service", "") or "").strip().lower()
+    if service != "payment_vault":
+        return error_response(message="API key is not valid for the payment vault", status_code=403)
+
+    if getattr(api_key, "tenant_id", None) is None:
+        return error_response(message="API key is not bound to a tenant", status_code=403)
+
+    scope = str(getattr(api_key, "scope", "") or "").strip().lower()
+    if scope not in _API_KEY_SCOPES:
+        return error_response(message="Invalid API key scope", status_code=403)
+    if required_scope == "write" and scope != "write":
         return error_response(
             message="Read-only API key cannot perform this action",
             status_code=403,
@@ -346,8 +435,9 @@ def _validate_api_key(*, required_scope: str = "write") -> tuple | None:
 
 @payment_vault_bp.before_request
 def _protect_owner_vault_pages():
-    path = request.path or ""
-    if path.startswith("/payment-vault/api/") or path.startswith("/payment-vault/webhook/"):
+    # Endpoint-based, not path-based: the /api/* namespace also contains owner
+    # routes (notifications, live stats, v2 listings) that need the same gate.
+    if request.endpoint in _PUBLIC_VAULT_ENDPOINTS:
         return None
 
     if not current_user.is_authenticated:
@@ -362,6 +452,18 @@ def _protect_owner_vault_pages():
 
     enforce_owner_ip_if_needed()
 
+    # One gate for every owner vault page/API: an unlocked, unexpired session
+    # is required everywhere except the three allow-listed state endpoints.
+    # Individual routes kept their own checks for defence in depth, but this
+    # catches new routes that forget to add one.
+    if request.endpoint in _OWNER_VAULT_ACCESS_EXEMPT_ENDPOINTS:
+        return None
+    vault = _get_vault_for_current_tenant()
+    if vault is not None and not vault.is_vault_accessible():
+        flash(gettext("❌ يجب فتح الخزينة أولاً"), "warning")
+        return redirect(url_for("payment_vault.unlock_vault"))
+    return None
+
     return None
 
 
@@ -369,7 +471,26 @@ def _protect_owner_vault_pages():
 @owner_only
 def index():
     """الصفحة الرئيسية للخزينة السرية"""
-    return render_template("payment_vault/index.html")
+    return render_template("payment_vault/index.html", **_vault_lock_context(_get_vault_for_current_tenant()))
+
+
+def _vault_lock_context(vault):
+    """The real lock policy, so page copy cannot drift from the model."""
+    return {
+        "vault_auto_lock_minutes": (vault.auto_lock_minutes if vault else None) or 30,
+        "vault_max_failed_attempts": (vault.max_failed_attempts if vault else None) or 3,
+    }
+
+
+def _unlock_context():
+    """Context for the unlock/create screen."""
+    vault = _get_vault_for_current_tenant()
+    context = _vault_lock_context(vault)
+    context["vault_exists"] = vault is not None
+    # A generated password is offered only when there is no vault yet; an
+    # existing vault must never be quietly replaced or given a new password.
+    context["suggested_password"] = secrets.token_urlsafe(12) if vault is None else ""
+    return context
 
 
 def _unlock_return_url():
@@ -384,44 +505,27 @@ def _unlock_return_url():
 @owner_only
 @limiter.limit("5 per minute")
 def unlock_vault():
-    """فتح الخزينة السرية"""
+    """فتح الخزينة السرية - never creates one (see create_vault)."""
     if request.method == "POST":
+        vault = _get_vault_for_current_tenant()
+        if not vault:
+            flash(gettext("❌ لم يتم إنشاء الخزينة بعد. أنشئ الخزينة أولاً من هذه الصفحة."), "warning")
+            return render_template("payment_vault/unlock.html", **_unlock_context())
+
+        # A locked-out vault gets no further password guesses. The model
+        # method is deliberately not called in this state (it cannot know the
+        # route's policy), so repeated POSTs cannot clear the attempt counter.
+        try:
+            VaultQueryService.assert_unlock_permitted(vault)
+        except VaultLockedOutError:
+            flash(gettext("❌ تم قفل الخزينة بسبب المحاولات الفاشلة المتكررة!"), "danger")
+            return render_template("payment_vault/unlock.html", **_unlock_context())
+
         password = request.form.get("vault_password", "").strip()
 
         if not password:
             flash(gettext("❌ يرجى إدخال كلمة مرور الخزينة"), "danger")
-            return render_template("payment_vault/unlock.html")
-
-        vault = _get_vault_for_current_tenant()
-        if not vault:
-            from utils.tenanting import without_tenant_scope
-
-            vault = PaymentVault()
-            vault.tenant_id = None
-            vault.set_vault_password(password)
-            vault.nowpayments_api_key = ""
-            vault.nowpayments_ipn_secret = ""
-            vault.bitcoin_address = ""
-            vault.is_locked = False
-            # The platform vault is tenant-less: bypass the ORM auto-stamp
-            # or the row would inherit the session's active tenant.
-            with without_tenant_scope(), atomic_transaction("vault_creation"):
-                db.session.add(vault)
-                # The audit log has a NOT NULL vault_id: assign the primary
-                # key before logging, otherwise platform-vault creation rolls
-                # back with a null constraint violation.
-                db.session.flush()
-                PaymentLog.log_action(
-                    vault_id=vault.id,
-                    action="vault_created",
-                    description=gettext("تم إنشاء الخزينة السرية"),
-                    level="info",
-                    ip_address=request.remote_addr,
-                    user_agent=request.headers.get("User-Agent"),
-                )
-
-            flash(gettext("✅ تم إنشاء الخزينة السرية بنجاح!"), "success")
-            return redirect(_unlock_return_url())
+            return render_template("payment_vault/unlock.html", **_unlock_context())
 
         # unlock_vault() only flushes; commit here or is_locked and the failed
         # attempt counter are rolled back when the request session is removed.
@@ -448,9 +552,56 @@ def unlock_vault():
             else:
                 flash(gettext("❌ كلمة مرور الخزينة غير صحيحة!"), "danger")
 
-            return render_template("payment_vault/unlock.html")
+            return render_template("payment_vault/unlock.html", **_unlock_context())
 
-    return render_template("payment_vault/unlock.html")
+    return render_template("payment_vault/unlock.html", **_unlock_context())
+
+
+@payment_vault_bp.route("/create", methods=["POST"])
+@owner_only
+@limiter.limit("5 per minute")
+def create_vault():
+    """Explicitly create the platform vault - unlocking never creates one."""
+    if _get_vault_for_current_tenant():
+        flash(gettext("✅ الخزينة موجودة بالفعل."), "info")
+        return redirect(_unlock_return_url())
+
+    if request.form.get("confirm_create") != "1":
+        flash(gettext("❌ يجب تأكيد إنشاء الخزينة وحفظ كلمة المرور."), "danger")
+        return render_template("payment_vault/unlock.html", **_unlock_context())
+
+    password = (request.form.get("vault_password") or "").strip()
+    if len(password) < 8:
+        flash(gettext("❌ كلمة المرور يجب أن تكون 8 أحرف على الأقل"), "danger")
+        return render_template("payment_vault/unlock.html", **_unlock_context())
+
+    from utils.tenanting import without_tenant_scope
+
+    vault = PaymentVault()
+    vault.tenant_id = None
+    vault.set_vault_password(password)
+    vault.nowpayments_api_key = ""
+    vault.nowpayments_ipn_secret = ""
+    vault.bitcoin_address = ""
+    vault.is_locked = False
+    # The platform vault is tenant-less: bypass the ORM auto-stamp or the row
+    # would inherit the session's active tenant.
+    with without_tenant_scope(), atomic_transaction("vault_creation"):
+        db.session.add(vault)
+        # The audit log has a NOT NULL vault_id: assign the primary key before
+        # logging, otherwise creation rolls back on a null constraint.
+        db.session.flush()
+        PaymentLog.log_action(
+            vault_id=vault.id,
+            action="vault_created",
+            description=gettext("تم إنشاء الخزينة السرية"),
+            level="info",
+            ip_address=request.remote_addr,
+            user_agent=request.headers.get("User-Agent"),
+        )
+
+    flash(gettext("✅ تم إنشاء الخزينة السرية بنجاح! احفظ كلمة المرور في مكان آمن."), "success")
+    return redirect(_unlock_return_url())
 
 
 @payment_vault_bp.route("/dashboard")
@@ -637,7 +788,9 @@ def settings():
         vault.donation_debit_account = (request.form.get("donation_debit_account") or default_debit).strip()
         vault.donation_credit_account = (request.form.get("donation_credit_account") or default_credit).strip()
 
-        vault.require_2fa = bool(request.form.get("require_2fa"))
+        # require_2fa has no verification backend: the settings UI relabels it
+        # as unavailable rather than offering a switch that grants false
+        # assurance. Keep the stored value untouched.
         vault.auto_lock_minutes = _as_int(request.form.get("auto_lock_minutes"), vault.auto_lock_minutes)
         vault.max_failed_attempts = _as_int(request.form.get("max_failed_attempts"), vault.max_failed_attempts)
 
@@ -713,7 +866,7 @@ def packages_management():
 
     packages = VaultQueryService.list_packages_ordered()
 
-    package_stats = VaultQueryService.package_purchase_counts_by_slug(("basic", "professional", "enterprise"))
+    package_stats = VaultQueryService.package_purchase_counts_by_slug(("basic", "pro", "enterprise"))
 
     return render_template("payment_vault/packages.html", packages=packages, package_stats=package_stats)
 
@@ -803,6 +956,7 @@ def create_package():
             name_en=name_en,
             slug=slug,
             icon=(request.form.get("icon") or "📦").strip() or "📦",
+            currency="USD",  # single catalog currency — never a per-row choice
             price=parse_decimal_field(request.form.get("price"), default=Decimal("0"), field="price"),
             description_ar=(request.form.get("description_ar") or "").strip() or None,
             description_en=(request.form.get("description_en") or "").strip() or None,
@@ -887,6 +1041,10 @@ def edit_package(package_id):
             features = request.form.get("features", "").strip()
             package.features = features.split("\n") if features else []
 
+            # One currency for the whole catalog: a package price is not a
+            # per-row currency decision. New and edited packages stay in USD,
+            # the currency the public purchase flow prices and reports in.
+            package.currency = "USD"
             with atomic_transaction("package_update"):
                 LoggingCore.log_audit(
                     action="update",
@@ -894,6 +1052,13 @@ def edit_package(package_id):
                     record_id=package.id,
                     changes={"updated": "Package updated"},
                 )
+            # A package edit is an entitlement change: tenants on that plan
+            # pick up the new limits/flags immediately.
+            from models import Tenant as _Tenant
+            from services.saas_provisioning_service import SaaSProvisioningService
+
+            for _tenant in _Tenant.query.filter_by(subscription_plan=package.slug).all():
+                SaaSProvisioningService.sync_tenant_package_flags(_tenant.id)
 
             flash(gettext("✅ تم تحديث الباقة بنجاح!"), "success")
             return redirect(url_for("payment_vault.packages_management"))
@@ -976,7 +1141,7 @@ def reports():
         monthly_purchases_data.append(round(monthly_totals.get((y, m, "purchase"), 0.0), 2))
         monthly_donations_data.append(round(monthly_totals.get((y, m, "donation"), 0.0), 2))
 
-    package_stats = VaultQueryService.platform_package_purchase_counts(tid, ("basic", "professional", "enterprise"))
+    package_stats = VaultQueryService.platform_package_purchase_counts(tid, ("basic", "pro", "enterprise"))
 
     return render_template(
         "payment_vault/reports.html",
@@ -989,10 +1154,21 @@ def reports():
     )
 
 
-@payment_vault_bp.route("/lock", methods=["GET", "POST"])
+@payment_vault_bp.route("/lock", methods=["GET"])
+@owner_only
+def lock_vault_get():
+    """Legacy GET: never mutate state — redirect to the dashboard instead."""
+    return redirect(url_for("payment_vault.dashboard"))
+
+
+@payment_vault_bp.route("/lock", methods=["POST"])
 @owner_only
 def lock_vault():
-    """قفل الخزينة"""
+    """قفل الخزينة — POST-only and CSRF-protected.
+
+    CSRF protection is applied globally by CSRFProtect.init_app(app); this
+    route is deliberately NOT csrf.exempt (unlike the public API routes).
+    """
     vault = _get_vault_for_current_tenant()
 
     wants_json = (
@@ -1115,6 +1291,11 @@ def process_payment():
                 donor_name=data.get("donor_name", ""),
                 donor_email=data.get("donor_email", ""),
                 donor_message=data.get("donor_message", ""),
+                tenant_id=(
+                    parse_int_field(data["tenant_id"], field="tenant_id", minimum=1)
+                    if data.get("tenant_id") not in (None, "")
+                    else None
+                ),
             )
             return success_response(data=result)
 
@@ -1251,6 +1432,14 @@ def api_create_purchase():
             return error_response(message="Content-Type must be application/json", status_code=400)
 
         data = request.get_json(silent=True) or {}
+        payment_details, details_error = _client_payment_details(data.get("payment_details"))
+        if details_error:
+            return details_error
+        duration_type = _validated_duration_type(data.get("duration_type"))
+        if duration_type is None:
+            return error_response(message="Invalid duration_type", status_code=400)
+        payment_details = dict(payment_details or {})
+        payment_details["duration_type"] = duration_type
 
         required_fields = [
             "package_id",
@@ -1303,14 +1492,23 @@ def api_create_purchase():
             if idempotent:
                 return idempotent
 
+            # tenant_id is a server-side fact taken from the validated API
+            # key, never a client-supplied field. A mismatching body value is
+            # rejected instead of silently ignored so callers notice the bug.
+            api_key = getattr(g, "vault_api_key", None)
+            key_tenant_id = getattr(api_key, "tenant_id", None)
+            if key_tenant_id is None:
+                return error_response(message="API key is not bound to a tenant", status_code=403)
+            key_tenant_id = int(key_tenant_id)
             buyer_tenant = data.get("tenant_id")
+            if buyer_tenant not in (None, ""):
+                supplied_tenant = parse_int_field(buyer_tenant, field="tenant_id", minimum=1)
+                if supplied_tenant != key_tenant_id:
+                    return error_response(message="tenant_id does not match the API key", status_code=403)
+
             purchase = PackagePurchase(
                 package_id=package_pk,
-                tenant_id=(
-                    parse_int_field(buyer_tenant, field="tenant_id", minimum=1)
-                    if buyer_tenant not in (None, "")
-                    else None
-                ),
+                tenant_id=key_tenant_id,
                 customer_name=customer_name,
                 customer_email=customer_email,
                 customer_phone=customer_phone,
@@ -1320,12 +1518,12 @@ def api_create_purchase():
                 amount_paid=amount_paid_value,
                 currency=data.get("currency", "USD"),
                 transaction_id=sanitize(data.get("transaction_id", ""), 100),
-                payment_details=data.get("payment_details"),
+                payment_details=payment_details,
                 notes=sanitize(data.get("notes", ""), 500),
             )
             db.session.add(purchase)
 
-            payment_result = {"success": False}
+            payment_result = None
             crypto_currency = None
 
             if purchase.payment_method != "bank":
@@ -1343,11 +1541,24 @@ def api_create_purchase():
                     package=package.slug,
                     customer_name=customer_name,
                     customer_phone=customer_phone,
+                    tenant_id=key_tenant_id,
                 )
 
-                if payment_result.get("success"):
-                    purchase.transaction_id = payment_result.get("payment_id", purchase.transaction_id)
-                    purchase.payment_details = {
+                # A failed gateway call is not a pending purchase: no donation,
+                # no audit row and certainly no 201 success response. Returning
+                # from inside the atomic transaction rolls the purchase back.
+                if not payment_result.get("success"):
+                    return error_response(
+                        message=payment_result.get("error") or "Payment gateway failed",
+                        status_code=502,
+                    )
+
+                purchase.transaction_id = payment_result.get("payment_id", purchase.transaction_id)
+                # Merge, never replace: the buyer's validated duration must
+                # survive the gateway's own metadata (P1.12).
+                details = dict(purchase.payment_details or {})
+                details.update(
+                    {
                         "nowpayments_id": payment_result.get("payment_id"),
                         "pay_address": payment_result.get("pay_address"),
                         "pay_amount": payment_result.get("pay_amount"),
@@ -1355,17 +1566,28 @@ def api_create_purchase():
                         "original_method": purchase.payment_method,
                         "converted_to_crypto": True,
                     }
+                )
+                purchase.payment_details = details
             else:
-                purchase.payment_details = {
-                    "original_method": "bank",
-                    "converted_to_crypto": False,
-                    "note": gettext("يتطلب تواصل مباشر للحصول على تفاصيل الحساب البنكي"),
-                }
+                # Bank transfer has no gateway call: the pending row is the
+                # intended outcome and an owner confirms receipt later.
+                details = dict(purchase.payment_details or {})
+                details.update(
+                    {
+                        "original_method": "bank",
+                        "converted_to_crypto": False,
+                        "note": gettext("يتطلب تواصل مباشر للحصول على تفاصيل الحساب البنكي"),
+                    }
+                )
+                purchase.payment_details = details
 
-            donation = VaultQueryService.find_donation_by_transaction_hash(payment_result.get("payment_id"))
+            donation = VaultQueryService.find_donation_by_transaction_hash(
+                payment_result.get("payment_id") if payment_result else None
+            )
 
             if not donation:
                 donation = Donation(
+                    tenant_id=purchase.tenant_id,
                     amount_usd=purchase.amount_paid,
                     payment_method=purchase.payment_method,
                     transaction_type="purchase",
@@ -1398,7 +1620,7 @@ def api_create_purchase():
                 "actual_payment_method": "crypto",
             }
 
-            if payment_result.get("success"):
+            if payment_result is not None:
                 response_data.update(
                     {
                         "payment_address": payment_result.get("pay_address"),
@@ -1658,17 +1880,28 @@ def activate_purchase(**kwargs):
             if already_activated:
                 SaaSProvisioningService.sync_tenant_package_flags(purchase.tenant_id)
             else:
+                details = purchase.payment_details or {}
                 SaaSProvisioningService.activate_purchased_package(
                     tenant_id=purchase.tenant_id,
                     package_id=purchase.package_id,
-                    duration_type="monthly",
+                    duration_type=_validated_duration_type(details.get("duration_type"), "monthly") or "monthly",
+                    purchase_id=record_id,
+                    owner_override=True,
                 )
+            # The purchase carries the same window the tenant now has. It is
+            # stamped once, from the authoritative subscription end, so the
+            # sales ledger and the tenant entitlement cannot disagree.
+            from models import Tenant as _Tenant
 
-        tid = None
-        donation = VaultQueryService.find_purchase_donation_by_email(purchase.customer_email, tid)
+            activated_tenant = db.session.get(_Tenant, purchase.tenant_id)
+            if activated_tenant is not None and activated_tenant.subscription_end is not None:
+                purchase.expiry_date = activated_tenant.subscription_end
+
+        donation = VaultQueryService.find_purchase_donation_by_email(purchase.customer_email, purchase.tenant_id)
         if donation and not (already_activated and donation.status == "completed"):
-            donation.status = "completed"
-            donation.completed_at = datetime.now(UTC)
+            from services.donation_gl_service import DonationGLService
+
+            DonationGLService.complete_donation(donation, source="owner_override", owner_override=True)
 
         with atomic_transaction("purchase_activate"):
             pass
@@ -1701,13 +1934,23 @@ def api_package_stats(package_id):
 @payment_vault_bp.route("/package/<int:package_id>/toggle", methods=["POST"])
 @owner_only
 def toggle_package_status(package_id):
-    """تبديل حالة الباقة (نشط/معطل)"""
+    """تبديل حالة الباقة (نشط/معطل) — an entitlement change behind the vault gate."""
+    vault = _get_vault_for_current_tenant()
+    if not vault or vault.is_locked:
+        return error_response(message=gettext("الخزينة مقفلة"), status_code=403)
+
     package = VaultQueryService.get_package_or_404(package_id)
     package.is_active = not package.is_active
 
     try:
         with atomic_transaction("package_toggle"):
             pass
+        LoggingCore.log_audit(
+            action="package_status_toggled",
+            table_name="packages",
+            record_id=package_id,
+            changes={"is_active": bool(package.is_active)},
+        )
         status_text = gettext("تم تنشيط") if package.is_active else gettext("تم تعطيل")
         return success_response(
             message=gettext(f"{status_text} الباقة {package.name_ar}"),
@@ -1739,20 +1982,17 @@ def approve_donation(donation_id):
     donation = VaultQueryService.get_platform_donation_or_404(donation_id, tid)
 
     try:
-        donation.status = "completed"
-        donation.completed_at = datetime.now(UTC)
         from services.donation_gl_service import DonationGLService
 
-        DonationGLService.post_completed_donation(donation)
-        # Platform (tenant-less) donations belong to the Azad treasury:
-        # owner approval confirms receipt, so write vault evidence.
-        DonationGLService.record_platform_receipt(donation)
-        with atomic_transaction("donation_approve"):
-            LoggingCore.log_audit(
-                action=f"donation_approved: ${donation.amount_usd}",
-                table_name="donations",
-                record_id=donation.id,
-            )
+        # The owner's explicit override is the evidence here. One transaction
+        # writes status, GL (where a tenant chart exists) and vault evidence.
+        DonationGLService.complete_donation(donation, source="owner_override", owner_override=True)
+        LoggingCore.log_audit(
+            action=f"donation_approved: ${donation.amount_usd}",
+            table_name="donations",
+            record_id=donation.id,
+            changes={"source": "owner_override"},
+        )
 
         flash(gettext("✅ تم قبول التبرع"), "success")
     except Exception as e:
@@ -1885,7 +2125,16 @@ def trigger_auto_approve():
     from services.auto_approval_service import AutoApprovalService
     from services.notification_service import NotificationService
 
+    # The manual trigger uses the very same service as the hourly scheduler:
+    # only rows with a verified gateway reference/status can be completed,
+    # regardless of who asked for the run.
     result = AutoApprovalService.run_auto_approval()
+
+    if result.get("skipped_unverified", 0) > 0:
+        flash(
+            gettext(f"ℹ️ تم تخطي {result['skipped_unverified']} عملية بدون تأكيد بوابة الدفع"),
+            "warning",
+        )
 
     if result.get("total_approved", 0) > 0:
         NotificationService.notify_auto_approval(result["total_approved"], result["total_amount"])
@@ -2078,7 +2327,16 @@ def nowpayments_webhook():
             return error_response(message="Webhook not configured", status_code=503)
         if not signature:
             return error_response(message="Missing signature", status_code=400)
-        if not WebhookService.verify_nowpayments_signature(payload, signature, ipn_secret):
+        from services.integration_service import IntegrationService
+
+        # Try the active and the previous secret so a rotation does not drop
+        # in-flight IPNs; fail closed when neither verifies.
+        ipn_candidates = [ipn_secret] + [
+            secret
+            for secret in IntegrationService.webhook_secret_candidates("nowpayments", getattr(vault, "tenant_id", None))
+            if secret and secret != ipn_secret
+        ]
+        if not WebhookService.verify_nowpayments_signature(payload, signature, ipn_candidates):
             logger.warning("NOWPayments webhook signature verification failed")
             return error_response(message="Invalid signature", status_code=403)
 
@@ -2139,7 +2397,14 @@ def stripe_webhook():
             return error_response(message="Webhook not configured", status_code=503)
         if not signature:
             return error_response(message="Missing signature", status_code=400)
-        if not WebhookService.verify_stripe_signature(payload, signature, vault.stripe_webhook_secret):
+        from services.integration_service import IntegrationService
+
+        stripe_candidates = [vault.stripe_webhook_secret] + [
+            secret
+            for secret in IntegrationService.webhook_secret_candidates("stripe", getattr(vault, "tenant_id", None))
+            if secret and secret != vault.stripe_webhook_secret
+        ]
+        if not WebhookService.verify_stripe_signature(payload, signature, stripe_candidates):
             logger.warning("Stripe webhook signature verification failed")
             return error_response(message="Invalid signature", status_code=403)
 

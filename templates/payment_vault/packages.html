@@ -201,8 +201,7 @@
                     
                     <div class="package-header">
                         <div class="package-name">{{ package.icon }} {{ package.name_ar }}</div>
-                        <div class="package-price">{{ currency or 'AED' }} {{ "{:,.0f}".format(package.price) }}</div>
-                        <small class="text-muted">{{ package.currency }}</small>
+                        <div class="package-price">{{ package.currency or currency or 'AED' }} {{ "{:,.2f}".format(package.price or 0) }}</div>
                     </div>
                     
                     <ul class="package-features">{%- for feature in package.features %}
@@ -285,7 +284,7 @@
         }
         else if (action === 'edit-package') editPackage(Number(el.dataset.packageId));
         else if (action === 'view-package-stats') viewPackageStats(Number(el.dataset.packageId), el.dataset.packageName);
-        else if (action === 'toggle-package-status') togglePackageStatus(Number(el.dataset.packageId));
+        else if (action === 'toggle-package-status') togglePackageStatus(Number(el.dataset.packageId), el);
     });
 
     // Package Sales Chart
@@ -333,18 +332,29 @@ function editPackage(packageId) {
     window.location.href = `/payment-vault/package/${packageId}/edit`;
 }
 
+// Every value below is inserted into Swal's HTML string, so escape it for the
+// HTML context instead of trusting server data or a package name.
+function escHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function viewPackageStats(packageId, packageName) {
     fetch(`/payment-vault/api/package-stats/${packageId}`)
-        .then(r => r.json())
+        .then(r => {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        })
         .then(data => {
             Swal.fire({
-                title: `{{ _('Statistics') }} ${packageName}`,
+                title: `{{ _('Statistics') }} ${escHtml(packageName)}`,
                 html: `
                     <div class="text-right">
-                        <p><strong>{{ _('Total Sales') }}:</strong> ${data.total_sales || 0}</p>
-                        <p><strong>{{ _('Revenue') }}:</strong> ${data.total_revenue || 0}</p>
-                        <p><strong>{{ _('Pending') }}:</strong> ${data.pending || 0}</p>
-                        <p><strong>{{ _('Completed') }}:</strong> ${data.completed || 0}</p>
+                        <p><strong>{{ _('Total Sales') }}:</strong> ${escHtml(data.total_sales || 0)}</p>
+                        <p><strong>{{ _('Revenue') }}:</strong> ${escHtml(data.total_revenue || 0)}</p>
+                        <p><strong>{{ _('Pending') }}:</strong> ${escHtml(data.pending || 0)}</p>
+                        <p><strong>{{ _('Completed') }}:</strong> ${escHtml(data.completed || 0)}</p>
                     </div>
                 `,
                 icon: 'info',
@@ -360,7 +370,7 @@ function viewPackageStats(packageId, packageName) {
         });
 }
 
-function togglePackageStatus(packageId) {
+function togglePackageStatus(packageId, trigger) {
     Swal.fire({
         title: '{{ _("Change Package Status") }}',
         text: '{{ _("Are you sure you want to change this package status?") }}',
@@ -369,22 +379,33 @@ function togglePackageStatus(packageId) {
         confirmButtonText: '{{ _("Yes") }}',
         cancelButtonText: '{{ _("Cancel") }}'
     }).then((result) => {
-        if (result.isConfirmed) {
-            fetch(`/payment-vault/package/${packageId}/toggle`, {
-                method: 'POST',
-                headers: {
-                    'X-CSRFToken': '{{ csrf_token() }}'
+        if (!result.isConfirmed) return;
+        // One confirmation may only produce one POST: a second click while the
+        // first request is in flight would toggle the status straight back.
+        if (trigger) trigger.disabled = true;
+        fetch(`/payment-vault/package/${packageId}/toggle`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': '{{ csrf_token() }}'
+            }
+        })
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
+            .then(data => {
+                if (data.success) {
+                    Swal.fire('{{ _("Done") }}', '{{ _("Status updated successfully") }}', 'success').then(() => location.reload());
+                } else {
+                    Swal.fire('{{ _("Error") }}', data.error || '{{ _("Failed to update status") }}', 'error');
                 }
             })
-                .then(r => r.json())
-                .then(data => {
-                    if (data.success) {
-                        Swal.fire('{{ _("Done") }}', '{{ _("Status updated successfully") }}', 'success').then(() => location.reload());
-                    } else {
-                        Swal.fire('{{ _("Error") }}', data.error || '{{ _("Failed to update status") }}', 'error');
-                    }
-                });
-        }
+            .catch(() => {
+                Swal.fire('{{ _("Error") }}', '{{ _("Failed to update status") }}', 'error');
+            })
+            .finally(() => {
+                if (trigger) trigger.disabled = false;
+            });
     });
 }
 </script>

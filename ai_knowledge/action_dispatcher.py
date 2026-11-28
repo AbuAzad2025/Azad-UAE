@@ -6,9 +6,13 @@ input sanitization, error handling, and audit logging.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
+import secrets
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -100,6 +104,27 @@ def _audit(action: str, entity: str, entity_id: int | None = None, details: dict
         logger.warning("Audit log failed for %s/%s: %s", action, entity, exc)
 
 
+_SECRET_FIELD_RE = re.compile(
+    r"(pass(word|phrase)?|secret|token|api[_ -]?key|authorization|credential)",
+    re.IGNORECASE,
+)
+
+
+def _redact_secrets(payload: Any) -> Any:
+    """P2: recursively mask credential-looking keys before audit logging."""
+    if isinstance(payload, dict):
+        clean = {}
+        for key, value in payload.items():
+            if _SECRET_FIELD_RE.search(str(key)):
+                clean[key] = "[REDACTED]"
+            else:
+                clean[key] = _redact_secrets(value)
+        return clean
+    if isinstance(payload, (list, tuple)):
+        return [_redact_secrets(item) for item in payload]
+    return payload
+
+
 def _log_ai_error(
     error_type: str,
     message: str,
@@ -115,7 +140,7 @@ def _log_ai_error(
             message=str(message)[:500],
             source=endpoint,
             user_id=getattr(current_user, "id", None),
-            request_data=request_data or {},
+            request_data=_redact_secrets(request_data or {}),
             stack_trace="",
             level="WARNING",
             fingerprint="",
@@ -125,6 +150,116 @@ def _log_ai_error(
         db.session.flush()
     except Exception as exc:
         logger.warning("AI error log failed (%s): %s", error_type, exc)
+
+
+# ===== CONFIRMATION TOKENS (server-issued, session-scoped) =====
+
+_CONFIRM_SESSION_KEY = "ai_pending_confirmations"
+_CONFIRM_TTL_SECONDS = 300
+_CONFIRM_MAX_PENDING = 20
+
+
+def _confirmation_store() -> dict | None:
+    """Return the mutable session-backed token store, or None without a request."""
+    try:
+        from flask import session
+
+        store = session.get(_CONFIRM_SESSION_KEY)
+        if not isinstance(store, dict):
+            store = {}
+            session[_CONFIRM_SESSION_KEY] = store
+        return store
+    except Exception:
+        return None
+
+
+def _mark_session_modified() -> None:
+    try:
+        from flask import session
+
+        session.modified = True
+    except Exception as exc:
+        logger.debug("Could not mark AI session as modified: %s", exc)
+
+
+def _safe_current_user_id():
+    """Safe outside a request context (current_user is a LocalProxy)."""
+    try:
+        return getattr(current_user, "id", None)
+    except Exception:
+        return None
+
+
+def _args_fingerprint(action_type: str, args: dict | None) -> str:
+    """Bind a token to exactly one action + argument set."""
+    try:
+        payload = json.dumps(
+            {"action": action_type, "args": args or {}},
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
+        )
+    except (TypeError, ValueError):
+        payload = f"{action_type}:{repr(args)}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def issue_confirmation_token(action_type: str, args: dict | None = None) -> str | None:
+    """Issue a one-shot confirmation token and keep it in the Flask session.
+
+    The token is *never* derived from model/user input: it is a random secret
+    minted here, stored server-side, and bound to the current user, tenant and
+    argument fingerprint. It expires after ``_CONFIRM_TTL_SECONDS``.
+    """
+    store = _confirmation_store()
+    if store is None:
+        return None
+    now = time.time()
+    # Prune expired/stale entries before adding a new one.
+    for key in [k for k, v in store.items() if not isinstance(v, dict) or v.get("expires_at", 0) < now]:
+        store.pop(key, None)
+    while len(store) >= _CONFIRM_MAX_PENDING:
+        store.pop(next(iter(store)), None)
+
+    token = secrets.token_urlsafe(24)
+    store[token] = {
+        "action": action_type,
+        "fingerprint": _args_fingerprint(action_type, args),
+        "user_id": _safe_current_user_id(),
+        "tenant_id": _get_active_tenant_id(),
+        "expires_at": now + _CONFIRM_TTL_SECONDS,
+    }
+    _mark_session_modified()
+    return token
+
+
+def _consume_confirmation_token(action_type: str, args: dict | None, token_hint: str = "") -> bool:
+    """Validate and burn a server-issued token for this exact mutation."""
+    store = _confirmation_store()
+    if not store:
+        return False
+    now = time.time()
+    fingerprint = _args_fingerprint(action_type, args)
+    user_id = _safe_current_user_id()
+    tenant_id = _get_active_tenant_id()
+    candidates = [token_hint] if token_hint else list(store.keys())
+    for candidate in candidates:
+        entry = store.get(candidate)
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("expires_at", 0) < now:
+            store.pop(candidate, None)
+            continue
+        if entry.get("action") != action_type or entry.get("fingerprint") != fingerprint:
+            continue
+        if entry.get("user_id") is not None and entry.get("user_id") != user_id:
+            continue
+        if entry.get("tenant_id") is not None and entry.get("tenant_id") != tenant_id:
+            continue
+        store.pop(candidate, None)  # one-shot
+        _mark_session_modified()
+        return True
+    return False
 
 
 # ===== ACTION DEFINITIONS =====
@@ -141,6 +276,7 @@ class ActionResult:
         action_type: str = "",
         needs_permission: str = "",
         needs_confirmation: bool = False,
+        confirmation_token: str = "",
     ):
         self.success = success
         self.message = message
@@ -148,6 +284,7 @@ class ActionResult:
         self.action_type = action_type
         self.needs_permission = needs_permission
         self.needs_confirmation = needs_confirmation
+        self.confirmation_token = confirmation_token
 
     def to_dict(self) -> dict:
         return {
@@ -156,6 +293,7 @@ class ActionResult:
             "data": self.data,
             "action_type": self.action_type,
             "needs_confirmation": self.needs_confirmation,
+            "confirmation_token": self.confirmation_token,
         }
 
 
@@ -761,6 +899,14 @@ class ActionDispatcher:
                 return ActionResult(False, f"خطأ: {str(e)[:100]}")
 
         def _profit_summary(_args: dict) -> ActionResult:
+            # P2 Layer 2: the tool registry hides this tool from users without
+            # view_costs, but a direct dispatch must be refused as well.
+            if not _is_owner() and not _has_permission("view_costs"):
+                return ActionResult(
+                    False,
+                    "ليس لديك صلاحية الاطلاع على التكاليف وهامش الربح",
+                    needs_permission="view_costs",
+                )
             try:
                 from models import Product, Sale, SaleLine
 
@@ -994,13 +1140,21 @@ class ActionDispatcher:
         if not action:
             return ActionResult(False, f"العملية '{action_type}' غير معروفة")
 
+        # P1: a "confirmed": true flag coming from the model or a user payload
+        # is never an authorisation. Strip it before validation, logging and
+        # dispatch. The only acceptable proof is a server-issued token that
+        # already exists in this session's context (see below).
+        raw_args = dict(args or {})
+        raw_args.pop("confirmed", None)
+        token_hint = str(raw_args.pop("confirmation_token", "") or "")[:200]
+
         # Permission check
         perm = action["permission"]
         if perm and not _is_owner() and not _has_permission(perm):
             _log_ai_error(
                 "permission_denied",
                 f"Missing permission: {perm}",
-                request_data={"action": action_type, "args": args},
+                request_data={"action": action_type, "args": raw_args},
             )
             return ActionResult(
                 False,
@@ -1017,23 +1171,27 @@ class ActionDispatcher:
 
         if action_type in ACTION_ARG_MODELS:
             try:
-                clean_args = validate_tool_args(action_type, args or {})
+                clean_args = validate_tool_args(action_type, raw_args)
             except ToolValidationError as ve:
                 _log_ai_error(
                     "missing_data",
                     str(ve),
-                    request_data={"action": action_type, "args": args},
+                    request_data={"action": action_type, "args": raw_args},
                 )
                 return ActionResult(False, str(ve), action_type=action_type)
         else:
-            clean_args = dict(args or {})
+            clean_args = dict(raw_args)
 
-        # Confirmation gate for destructive actions
-        if action.get("confirm_required") and not (args or {}).get("confirmed"):
+        # Confirmation gate for destructive actions. Only a token minted by
+        # ``issue_confirmation_token`` and held in the session can unlock the
+        # mutation; the model cannot fabricate one in its tool-call arguments.
+        if action.get("confirm_required") and not _consume_confirmation_token(action_type, clean_args, token_hint):
+            token = issue_confirmation_token(action_type, clean_args)
             return ActionResult(
                 False,
-                f"هذه العملية ({action_type}) تتطلب تأكيداً صريحاً. يرجى إعادة الإرسال مع confirmed=true",
+                f"هذه العملية ({action_type}) تتطلب تأكيداً صريحاً. يرجى تأكيد العملية للمتابعة.",
                 needs_confirmation=True,
+                confirmation_token=token or "",
             )
 
         # Execute with schema-validated arguments
@@ -1048,7 +1206,7 @@ class ActionDispatcher:
             _log_ai_error(
                 "action_dispatch_error",
                 str(e),
-                request_data={"action": action_type, "args": args},
+                request_data={"action": action_type, "args": raw_args},
             )
             return ActionResult(False, f"حدث خطأ غير متوقع: {str(e)[:100]}")
 

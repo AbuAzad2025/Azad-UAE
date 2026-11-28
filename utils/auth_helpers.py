@@ -71,12 +71,27 @@ def role_level_for_user(user):
     return role_level_for(slug)
 
 
+def _is_tenantless(user) -> bool:
+    """Platform authority is only meaningful for an account with no tenant.
+
+    A developer/owner who has been attached to a tenant is a tenant user: they
+    must obey the same isolation and permission checks as everyone else. The
+    check is deliberately strict (``is None``) so a truthy-but-non-NULL id or a
+    mock's auto-attribute can never be mistaken for platform scope.
+    """
+    return getattr(user, "tenant_id", None) is None
+
+
 def is_admin_surface_user(user):
     """
     هل المستخدم يصل إلى لوحات الإدارة الحساسة؟
-    السياسة: owner و super_admin فقط.
+    السياسة: owner و super_admin فقط، وكلاهما على مستوى المنصة بلا مستأجر.
+
+    A tenant-scoped owner or super_admin is a company user, not a platform
+    administrator: the admin surface must not inherit platform-wide authority
+    from the role slug alone.
     """
-    if not user:
+    if not user or not _is_tenantless(user):
         return False
     if getattr(user, "is_owner", False):
         return True
@@ -89,15 +104,15 @@ def is_admin_surface_user(user):
 
 
 def is_platform_authority(user):
-    """True only for platform owner (tenantless is_owner) or developer role.
+    """True only for a tenantless platform owner or a tenantless developer.
 
     Unlike ``is_global_owner_user`` this predicate is deliberately not used by
     route-level bypass decorators, so test doubles that patch those decorators
     cannot silently grant a tenant owner platform-wide authority.
     """
-    if not user:
+    if not user or not _is_tenantless(user):
         return False
-    if getattr(user, "is_owner", False) and getattr(user, "tenant_id", None) is None:
+    if getattr(user, "is_owner", False):
         return True
     role = getattr(user, "role", None)
     slug = getattr(role, "slug", None) if role else None
@@ -108,17 +123,30 @@ def is_global_owner_user(user):
     """
     هل المستخدم مالك منصة أو مطوّر (صلاحيات شاملة)؟
     يُستخدم لـ owner_required و developer access.
-    الشرط: is_owner=True بالإضافة إلى tenant_id=NULL (platform owner فعلي).
+    الشرط: is_owner=True أو دور developer، AND tenant_id=NULL.
+
+    A developer assigned to a tenant is a tenant-scoped developer: they must
+    never bypass @permission_required or reach the owner panel. This used to
+    answer True for every developer regardless of tenant_id, which turned any
+    tenant developer into a platform owner.
     """
-    if not user:
+    if not user or not _is_tenantless(user):
         return False
     if getattr(user, "is_owner", False):
-        tid = getattr(user, "tenant_id", None)
-        if tid is None:
-            return True
+        return True
     role = getattr(user, "role", None)
     slug = getattr(role, "slug", None) if role else None
     return slug == RoleEnum.DEVELOPER.value
+
+
+def is_platform_role_slug(slug) -> bool:
+    """Roles whose authority is platform-wide when they are tenantless.
+
+    Used to detect *tenant-bound* platform roles (a developer assigned to a
+    company) so tenant isolation code can treat them as ordinary company users
+    instead of platform operators.
+    """
+    return slug in frozenset(RoleEnum.global_scope_values())
 
 
 def user_may_have_null_tenant(*, is_owner=False, role=None):

@@ -14,7 +14,6 @@
   </div>
 </div>
 
-
 <div class="card mb-4 no-print">
   <div class="card-header bg-gradient-primary">
     <h5 class="card-title text-white mb-0">
@@ -23,19 +22,30 @@
   </div>
   <div class="card-body">
     <form class="needs-validation row" method="GET" action="" novalidate>
-      <div class="col-md-4">
+      <div class="col-md-3">
         <div class="form-group">
           <label for="input_date_from">{{ t('From Date') }}:</label>
           <input type="date" name="date_from" class="form-control" value="{{ date_from.strftime('%Y-%m-%d') }}" id="input_date_from" aria-label="{{ t('From Date') }}">
         </div>
       </div>
-      <div class="col-md-4">
+      <div class="col-md-3">
         <div class="form-group">
           <label for="input_date_to">{{ t('To Date') }}:</label>
           <input type="date" name="date_to" class="form-control" value="{{ date_to.strftime('%Y-%m-%d') }}" id="input_date_to" aria-label="{{ t('To Date') }}">
         </div>
       </div>
-      <div class="col-md-4">
+      <div class="col-md-3">
+        <div class="form-group">
+          <label for="input_branch_id">{{ t('Branch') }}:</label>
+          <select name="branch_id" class="form-control" id="input_branch_id" aria-label="{{ t('Branch') }}">
+            <option value="">-- {{ t('All') }} --</option>
+            {% for branch in branches %}
+            <option value="{{ branch.id }}" {% if selected_branch == branch.id %}selected{% endif %}>{{ branch.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="col-md-3">
         <div class="form-group">
           <label aria-hidden="true">&nbsp;</label>
           <button type="submit" class="btn btn-primary btn-block">
@@ -47,224 +57,43 @@
   </div>
 </div>
 
-<div class="erp-report-print">
-<div class="card">
-  <div class="card-header bg-gradient-success">
-    <h3 class="card-title text-white">
-      <i class="fas fa-chart-line mr-2" aria-hidden="true"></i>{{ t('Income Statement') }}
-    </h3>
-    <div class="card-tools">
-      <small class="text-white">
-        {{ t('From') }} {{ date_from.strftime('%Y-%m-%d') }} {{ t('To') }} {{ date_to.strftime('%Y-%m-%d') }}
-      </small>
-    </div>
-  </div>
-  <div class="card-body p-0">
-    <div class="table-responsive">
-      <table class="table table-bordered mb-0">
-        <thead class="bg-light">
-          <tr>
-            <th class="w-20">{{ t('Code') }}</th>
-            <th class="w-50">{{ t('Account Name') }}</th>
-            <th class="text-center w-30">{{ t('Amount') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          
-          <tr class="bg-success text-white">
-            <th colspan="3" class="text-center">
-              <i class="fas fa-arrow-up mr-2" aria-hidden="true"></i>{{ t('Revenue') }}
-            </th>
-          </tr>
-          {% for revenue in revenues %}
-          {% set balance = revenue.get_balance(date_from, date_to) %}
-          {% if balance < 0 %}
-          <tr>
-            <td><strong>{{ revenue.code }}</strong></td>
-            <td>{{ revenue.full_name }}</td>
-            <td class="text-center text-success">{{ format_currency(balance|abs) }}</td>
-          </tr>
-          {% endif %}
-          {% endfor %}
-          <tr class="bg-light">
-            <th colspan="2" class="text-center">{{ t('Total Revenue') }}</th>
-            <th class="text-center text-success">{{ format_currency(revenues_total) }}</th>
-          </tr>
-          
-          
-          <tr class="bg-danger text-white">
-            <th colspan="3" class="text-center">
-              <i class="fas fa-arrow-down mr-2" aria-hidden="true"></i>{{ t('Expenses') }}
-            </th>
-          </tr>
-          {% for expense in expenses %}
-          {% set balance = expense.get_balance(date_from, date_to) %}
-          {% if balance > 0 %}
-          <tr>
-            <td><strong>{{ expense.code }}</strong></td>
-            <td>{{ expense.full_name }}</td>
-            <td class="text-center text-danger">{{ format_currency(balance) }}</td>
-          </tr>
-          {% endif %}
-          {% endfor %}
-          <tr class="bg-light">
-            <th colspan="2" class="text-center">{{ t('Total Expenses') }}</th>
-            <th class="text-center text-danger">{{ format_currency(expenses_total) }}</th>
-          </tr>
-          
-          
-          <tr class="bg-primary text-white">
-            <th colspan="2" class="text-center">
-              <i class="fas fa-calculator mr-2" aria-hidden="true"></i>{{ t('Net Income') }}
-            </th>
-            <th class="text-center">
-              {% if net_income > 0 %}
-                <span class="text-success">{{ format_currency(net_income) }}</span>
-              {% elif net_income < 0 %}
-                <span class="text-danger">{{ format_currency(net_income) }}</span>
-              {% else %}
-                <span class="text-white">0.00</span>
-              {% endif %}
-            </th>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-</div>
-
-
-<div class="row mt-4">
-  <div class="col-md-4">
-    <div class="card bg-gradient-success text-white">
-      <div class="card-body">
-        <div class="d-flex justify-content-between">
-          <div>
-            <h4 class="mb-0">{{ format_currency(revenues_total) }}</h4>
-            <p class="mb-0">{{ t('Total Revenue') }}</p>
-          </div>
-          <div class="align-self-center">
-            <i class="fas fa-arrow-up fa-2x" aria-hidden="true"></i>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  
-  <div class="col-md-4">
-    <div class="card bg-gradient-danger text-white">
-      <div class="card-body">
-        <div class="d-flex justify-content-between">
-          <div>
-            <h4 class="mb-0">{{ format_currency(expenses_total) }}</h4>
-            <p class="mb-0">{{ t('Total Expenses') }}</p>
-          </div>
-          <div class="align-self-center">
-            <i class="fas fa-arrow-down fa-2x" aria-hidden="true"></i>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  
-  {% if net_income > 0 %}
-    {% set income_color = 'success' %}
-    {% set income_icon = 'chart-line' %}
-  {% elif net_income < 0 %}
-    {% set income_color = 'danger' %}
-    {% set income_icon = 'arrow-trend-down' %}
-  {% else %}
-    {% set income_color = 'secondary' %}
-    {% set income_icon = 'minus' %}
-  {% endif %}
-  <div class="col-md-4">
-    <div class="card bg-gradient-{{ income_color }} text-white">
-      <div class="card-body">
-        <div class="d-flex justify-content-between">
-          <div>
-            <h4 class="mb-0">{{ format_currency(net_income) }}</h4>
-            <p class="mb-0">{{ t('Net Income') }}</p>
-          </div>
-          <div class="align-self-center">
-            <i class="fas fa-{{ income_icon }} fa-2x" aria-hidden="true"></i>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-
-<div class="row mt-4">
-  <div class="col-12">
-    <div class="card">
-      <div class="card-header bg-gradient-info">
-        <h5 class="card-title text-white mb-0">
-          <i class="fas fa-percentage mr-2" aria-hidden="true"></i>{{ t('Performance Ratios') }}
-        </h5>
-      </div>
-      <div class="card-body">
-        <div class="row">
-          <div class="col-md-4">
-            <div class="text-center">
-              <h5 class="text-primary">
-                {% if revenues_total > 0 %}
-                  {{ "{:.1f}".format((expenses_total / revenues_total) * 100) }}%
-                {% else %}
-                  -
-                {% endif %}
-              </h5>
-              <p class="mb-0">{{ t('Expense Ratio to Revenue') }}</p>
-            </div>
-          </div>
-          <div class="col-md-4">
-            <div class="text-center">
-              <h5 class="text-success">
-                {% if revenues_total > 0 %}
-                  {{ "{:.1f}".format((net_income / revenues_total) * 100) }}%
-                {% else %}
-                  -
-                {% endif %}
-              </h5>
-              <p class="mb-0">{{ t('Profit Margin') }}</p>
-            </div>
-          </div>
-          <div class="col-md-4">
-            <div class="text-center">
-              <h5 class="text-info">
-                {% if expenses_total > 0 %}
-                  {{ "{:.1f}".format((revenues_total / expenses_total) * 100) }}%
-                {% else %}
-                  -
-                {% endif %}
-              </h5>
-              <p class="mb-0">{{ t('Revenue to Expenses Ratio') }}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-
-<div class="card mt-4">
-  <div class="card-header bg-gradient-warning">
-    <h5 class="card-title text-white mb-0">
-      <i class="fas fa-info-circle mr-2" aria-hidden="true"></i>{{ t('Notes') }}
-    </h5>
-  </div>
-  <div class="card-body">
-    <ul class="mb-0">
-      <li>{{ t('Income statement shows financial performance during a specific period') }}</li>
-      <li>{{ t('Revenue appears as positive values (credit)') }}</li>
-      <li>{{ t('Expenses appear as negative values (debit)') }}</li>
-      <li>{{ t('Net Income = Revenue - Expenses') }}</li>
-      <li>{{ t('Positive net income means profit, negative means loss') }}</li>
-    </ul>
-  </div>
-</div>
-</div>
+{#
+  /admin/ledger/reports/income-statement hands over the canonical
+  build_income_statement context. /ledger/admin-income-statement still passes
+  a list of GLAccount objects (its owner is migrating it to the same builder);
+  GLAccount.get_balance() already normalizes credit-normal revenue to positive,
+  so the compatibility rows below use that single sign convention — never
+  abs() — and the same renderer stays honest for both pages.
+#}
+{% if revenues is mapping %}
+  {% set revenue_rows = revenues.items() %}
+  {% set expense_rows = expenses.items() %}
+  {% set revenue_total = total_revenue %}
+  {% set expense_total = total_expense %}
+  {% set net_result = net_profit %}
+{% else %}
+  {% set legacy = namespace(revenue_rows=[], expense_rows=[], revenue_total=0, expense_total=0) %}
+  {% for account in revenues %}
+    {% set amount = account.get_balance(date_from, date_to) or 0 %}
+    {% if amount %}
+      {% set _ = legacy.revenue_rows.append((account.full_name, amount)) %}
+      {% set legacy.revenue_total = legacy.revenue_total + amount %}
+    {% endif %}
+  {% endfor %}
+  {% for account in expenses %}
+    {% set amount = account.get_balance(date_from, date_to) or 0 %}
+    {% if amount %}
+      {% set _ = legacy.expense_rows.append((account.full_name, amount)) %}
+      {% set legacy.expense_total = legacy.expense_total + amount %}
+    {% endif %}
+  {% endfor %}
+  {% set revenue_rows = legacy.revenue_rows %}
+  {% set expense_rows = legacy.expense_rows %}
+  {% set revenue_total = legacy.revenue_total %}
+  {% set expense_total = legacy.expense_total %}
+  {% set net_result = revenue_total - expense_total %}
+{% endif %}
+{% include 'ledger/_income_statement.html' %}
 {% endblock %}
 
 {% block extra_css %}<style nonce="{{ csp_nonce() }}">@media print{@page{size:A4 landscape;margin:10mm}}</style>{% endblock %}

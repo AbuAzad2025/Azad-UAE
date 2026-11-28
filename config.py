@@ -96,6 +96,34 @@ def _bool(v: str | None, default: bool = False) -> bool:
     return s in ("true", "1", "yes", "y")
 
 
+# One source of truth for environment classification. An unrecognised value
+# is *never* quietly treated as non-production: ``assert_production_sanity``
+# refuses to boot with one.
+_KNOWN_APP_ENVS = frozenset({"production", "prod", "development", "dev", "test", "testing", "staging"})
+_PRODUCTION_APP_ENVS = frozenset({"production", "prod"})
+_DEV_SECRETS = frozenset(
+    {
+        "dev-secret-key-not-for-production",
+        "dev-secret-key",
+        "secret-key",
+        "secret",
+        "changeme",
+        "not-a-secret",
+    }
+)
+
+
+def _normalize_app_env(value) -> str:
+    return str(value or "").strip().lower()
+
+
+def _is_production(env_value=None) -> bool:
+    """Shared production predicate; trims and lower-cases APP_ENV."""
+    if env_value is None:
+        env_value = os.environ.get("APP_ENV") or os.environ.get("FLASK_ENV") or "production"
+    return _normalize_app_env(env_value) in _PRODUCTION_APP_ENVS
+
+
 def _int(env_name: str, default: int) -> int:
     """Get integer from environment"""
     try:
@@ -140,11 +168,10 @@ class Config:
     HOST = os.environ.get("HOST", "0.0.0.0")  # nosec B104
     PORT = _int("PORT", 5000)
 
-    WTF_CSRF_EXEMPT_LIST = [
-        "/sales/api/calculate-totals",
-        "/purchases/api/calculate-totals",
-        "/ledger/api/calculate-journal-balance",
-    ]
+    # Flask-WTF has no WTF_CSRF_EXEMPT_LIST setting: the old list was a no-op
+    # that made three JSON calculators *look* exempt while they were still
+    # CSRF-protected. Routes that really need an exemption declare it with
+    # ``@csrf.exempt`` next to the route (see routes/api.py, stock_sync.py).
 
     _db_uri = os.environ.get("DATABASE_URL") or "postgresql+psycopg2://postgres@localhost:5432/azad_uae"
 
@@ -253,6 +280,17 @@ class Config:
     RATELIMIT_LOGIN = "1000 per hour;100 per minute"
     RATELIMIT_API = "600 per hour;10 per second"
 
+    # Proxy headers are attacker-controlled unless a real reverse proxy is
+    # known to overwrite them. Trust zero hops by default; an operator behind
+    # a trusted proxy opts in explicitly with the exact number of hops.
+    TRUSTED_PROXY_X_FOR = max(0, _int("TRUSTED_PROXY_X_FOR", 0))
+    TRUSTED_PROXY_X_HOST = max(0, _int("TRUSTED_PROXY_X_HOST", 0))
+    TRUSTED_PROXY_X_PREFIX = max(0, _int("TRUSTED_PROXY_X_PREFIX", 0))
+
+    # Explicit, auditable opt-in for promoting a pre-existing (possibly
+    # tenant-scoped) user to platform owner during first-run bootstrap.
+    ALLOW_PROMOTE_EXISTING_OWNER = _bool(os.environ.get("ALLOW_PROMOTE_EXISTING_OWNER"), False)
+
     REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
     _env_cache_type = os.environ.get("CACHE_TYPE", "")
     if _env_cache_type:
@@ -262,7 +300,7 @@ class Config:
     else:
         CACHE_TYPE = "null"
     # Null cache outside production is intentional (tests/dev boots); production keeps the warning
-    CACHE_NO_NULL_WARNING = CACHE_TYPE == "null" and APP_ENV.lower() != "production"
+    CACHE_NO_NULL_WARNING = CACHE_TYPE == "null" and not _is_production(APP_ENV)
     CACHE_REDIS_URL = os.environ.get("CACHE_REDIS_URL", REDIS_URL)
     CACHE_DEFAULT_TIMEOUT = _int("CACHE_DEFAULT_TIMEOUT", 300)
     CACHE_KEY_PREFIX = "azad"
@@ -481,15 +519,30 @@ def assert_production_sanity(cfg=None) -> None:
         cfg = Config
 
     # Gate on APP_ENV alone: a stray DEBUG=true must never disable production
-    # fail-closed checks (secret/cookie/DB validations).
-    is_prod = cfg.APP_ENV.lower() == "production"
-    if not is_prod:
+    # fail-closed checks (secret/cookie/DB validations). An unrecognised
+    # APP_ENV fails closed instead of silently becoming "not production".
+    app_env = _normalize_app_env(getattr(cfg, "APP_ENV", None) or os.environ.get("APP_ENV") or "production")
+    if app_env not in _KNOWN_APP_ENVS:
+        raise RuntimeError(f"Unrecognised APP_ENV {app_env!r}; refusing to start")
+    if not _is_production(app_env):
         return
     if cfg.DEBUG:
         raise RuntimeError("DEBUG must be false when APP_ENV=production")
 
+    if getattr(cfg, "WTF_CSRF_ENABLED", True) is not True:
+        raise RuntimeError("WTF_CSRF_ENABLED must be True in production!")
+
+    ratelimit_storage = str(getattr(cfg, "RATELIMIT_STORAGE_URI", "redis://localhost:6379/0") or "")
+    if ratelimit_storage.startswith("memory://"):
+        raise RuntimeError("RATELIMIT_STORAGE_URI must not be memory:// in production!")
+
     if not os.environ.get("SECRET_KEY"):
         raise RuntimeError("SECRET_KEY must be set in production!")
+
+    configured_secret = str(getattr(cfg, "SECRET_KEY", "") or "").strip().lower()
+    env_secret = (os.environ.get("SECRET_KEY") or "").strip().lower()
+    if configured_secret in _DEV_SECRETS or env_secret in _DEV_SECRETS:
+        raise RuntimeError("SECRET_KEY is a known development secret and is not allowed in production!")
 
     if not os.environ.get("CARD_ENCRYPTION_KEY"):
         raise RuntimeError("CARD_ENCRYPTION_KEY must be set in production!")

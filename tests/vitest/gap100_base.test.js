@@ -117,22 +117,26 @@ describe("base-helpers.js gaps", () => {
     expect(H).toBeTruthy();
   });
 
-  it("dismisses flash messages per tier and skips pre-scheduled ones", async () => {
+  it("keeps danger flashes sticky while dismissing the other tiers", async () => {
     vi.useFakeTimers();
     document.body.innerHTML =
-      '<div class="flash-message alert-permanent">perm</div>' +
-      '<div class="flash-message alert-danger">danger</div>' +
-      '<div class="flash-message alert-warning">warn</div>' +
-      '<div class="flash-message alert-success">ok</div>' +
-      '<div class="flash-message">plain</div>' +
-      '<div class="flash-message" data-flash-dismiss-scheduled="1">guarded</div>';
+      '<div class="flash-message alert-permanent" id="fPerm">perm</div>' +
+      '<div class="flash-message alert-danger" id="fDanger">danger</div>' +
+      '<div class="flash-message alert-warning" id="fWarn">warn</div>' +
+      '<div class="flash-message alert-success" id="fOk">ok</div>' +
+      '<div class="flash-message" id="fPlain">plain</div>' +
+      '<div class="flash-message" data-flash-dismiss-scheduled="1" id="fGuarded">guarded</div>';
     await load();
     await vi.advanceTimersByTimeAsync(9500);
     await vi.advanceTimersByTimeAsync(1000);
-    const texts = document.body.textContent;
-    expect(texts).toContain("perm");
-    expect(texts).toContain("guarded");
-    expect(texts).not.toContain("danger");
+    // Danger is intentionally sticky: an error must stay until the user
+    // dismisses it. Warning/success/info still auto-dismiss.
+    expect(document.getElementById('fDanger')).not.toBeNull();
+    expect(document.getElementById('fPerm')).not.toBeNull();
+    expect(document.getElementById('fGuarded')).not.toBeNull();
+    expect(document.getElementById('fWarn')).toBeNull();
+    expect(document.getElementById('fOk')).toBeNull();
+    expect(document.getElementById('fPlain')).toBeNull();
   });
 
   it("dismisses public-page flash items per tier and skips guarded ones", async () => {

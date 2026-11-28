@@ -1,5 +1,11 @@
 {% extends 'base.html' %}
 {% block title %}{{ t('Quotation') }}{% endblock %}
+{% block extra_css %}
+<style nonce="{{ csp_nonce() }}">
+.qt-sticky-totals { position: sticky; bottom: 0; z-index: 3; box-shadow: 0 -2px 8px rgba(0,0,0,.08); }
+.qt-sticky-totals span { font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
 {% block extra_js %}
 {% include 'partials/select2_assets.html' %}
 <script src="{{ url_for('static', filename='js/quotation-form.js') }}"></script>
@@ -9,6 +15,9 @@
   <h2>{{ t('Edit Quotation') if quotation else t('New Quotation') }}</h2>
   <form method="POST" id="quotationForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {# The per-line warehouse selects are a search filter; the quotation itself
+       carries one warehouse, posted through this hidden field. #}
+    <input type="hidden" name="warehouse_id" id="f_warehouse_id" value="{{ quotation.warehouse_id if quotation and quotation.warehouse_id else '' }}">
     <div class="card mb-4">
       <div class="card-body">
         <div class="row g-3">
@@ -23,7 +32,7 @@
           </div>
           <div class="col-md-2">
             <label class="form-label" for="f_expiry_date">{{ t('Expiry Date') }}</label>
-            <input type="date" name="expiry_date" class="form-control" value="{{ quotation.expiry_date if quotation and quotation.expiry_date else '' }}" id="f_expiry_date">
+            <input type="date" name="expiry_date" class="form-control" value="{{ quotation.expiry_date if quotation and quotation.expiry_date else '' }}" id="f_expiry_date" min="{{ now().strftime('%Y-%m-%d') }}">
           </div>
           <div class="col-md-2">
             <label class="form-label" for="f_currency">{{ t('Currency') }}</label>
@@ -51,50 +60,55 @@
     <div class="card mb-4">
       <div class="card-header"><h5>{{ t('Lines') }}</h5></div>
       <div class="card-body">
-        <div id="lines-container" data-next-index="{{ (quotation.lines|length) if (quotation and quotation.lines) else 0 }}" data-auto-add="{{ '0' if (quotation and quotation.lines) else '1' }}">
+        <div id="lines-container" data-next-index="{{ (quotation.lines|length) if (quotation and quotation.lines) else 0 }}" data-auto-add="{{ '0' if (quotation and quotation.lines) else '1' }}" data-search-url="{{ url_for('quotations.api_search_alias') }}">
           {% if quotation and quotation.lines %}
           {% for line in quotation.lines %}
           <div class="quotation-line mb-3 p-2 border rounded" data-index="{{ loop.index0 }}">
             <div class="row g-2 align-items-end">
-              <div class="col-md-2">
-                <label class="form-label">{{ t('Warehouse') }}</label>
-                <select class="form-select wh-select" data-line="{{ loop.index0 }}" aria-label="{{ t('Warehouse') }}">
+              <div class="col-6 col-md-2">
+                <label class="form-label" for="wh_{{ loop.index0 }}">{{ t('Warehouse') }}</label>
+                <select class="form-select wh-select" id="wh_{{ loop.index0 }}" data-line="{{ loop.index0 }}" aria-label="{{ t('Warehouse') }}">
                   <option value="">{{ t('All_Warehouses') }}</option>
                   {% for w in warehouses %}
-                  <option value="{{ w.id }}">{{ w.name }}</option>
+                  <option value="{{ w.id }}"{% if quotation.warehouse_id == w.id %} selected{% endif %}>{{ w.name }}</option>
                   {% endfor %}
                 </select>
               </div>
-              <div class="col-md-3">
-                <label class="form-label">{{ t('Product') }} *</label>
-                <select name="lines-{{ loop.index0 }}-product_id" class="form-select product-select" required data-line="{{ loop.index0 }}" aria-label="{{ t('Product') }}">
+              <div class="col-6 col-md-3">
+                <label class="form-label" for="product_{{ loop.index0 }}">{{ t('Product') }} *</label>
+                <select name="lines-{{ loop.index0 }}-product_id" id="product_{{ loop.index0 }}" class="form-select product-select" required data-line="{{ loop.index0 }}" aria-label="{{ t('Product') }}">
                   <option value="{{ line.product_id }}" selected>{{ line.product.name if line.product else line.product_id }}</option>
                 </select>
               </div>
-              <div class="col-md-2">
-                <label class="form-label">{{ t('Description') }}</label>
-                <input type="text" name="lines-{{ loop.index0 }}-description" class="form-control" value="{{ line.description or '' }}" aria-label="{{ t('Description') }}">
+              <div class="col-6 col-md-2">
+                <label class="form-label" for="desc_{{ loop.index0 }}">{{ t('Description') }}</label>
+                <input type="text" name="lines-{{ loop.index0 }}-description" id="desc_{{ loop.index0 }}" class="form-control" value="{{ line.description or '' }}" aria-label="{{ t('Description') }}">
               </div>
-              <div class="col-md-1">
-                <label class="form-label">{{ t('Quantity') }} *</label>
-                <input type="number" name="lines-{{ loop.index0 }}-quantity" class="form-control" value="{{ line.quantity }}" step="0.01" min="0.01" required aria-label="{{ t('Quantity') }}">
+              <div class="col-6 col-md-1">
+                <label class="form-label" for="qty_{{ loop.index0 }}">{{ t('Quantity') }} *</label>
+                <input type="number" name="lines-{{ loop.index0 }}-quantity" id="qty_{{ loop.index0 }}" class="form-control" value="{{ line.quantity }}" step="0.01" min="0.01" required aria-label="{{ t('Quantity') }}">
               </div>
-              <div class="col-md-1">
-                <label class="form-label">{{ t('Unit Price') }} *</label>
-                <input type="number" name="lines-{{ loop.index0 }}-unit_price" class="form-control" value="{{ line.unit_price }}" step="0.01" min="0" required aria-label="{{ t('Unit Price') }}">
+              <div class="col-6 col-md-1">
+                <label class="form-label" for="price_{{ loop.index0 }}">{{ t('Unit Price') }} *</label>
+                <input type="number" name="lines-{{ loop.index0 }}-unit_price" id="price_{{ loop.index0 }}" class="form-control" value="{{ line.unit_price }}" step="0.01" min="0" required aria-label="{{ t('Unit Price') }}">
               </div>
-              <div class="col-md-1">
-                <label class="form-label">{{ t('Discount %') }}</label>
-                <input type="number" name="lines-{{ loop.index0 }}-discount_percent" class="form-control" value="{{ line.discount_percent or 0 }}" step="0.01" min="0" max="100" aria-label="{{ t('Discount %') }}">
+              <div class="col-6 col-md-1">
+                <label class="form-label" for="disc_{{ loop.index0 }}">{{ t('Discount %') }}</label>
+                <input type="number" name="lines-{{ loop.index0 }}-discount_percent" id="disc_{{ loop.index0 }}" class="form-control" value="{{ line.discount_percent or 0 }}" step="0.01" min="0" max="100" aria-label="{{ t('Discount %') }}">
               </div>
-              <div class="col-md-1">
-                <label class="form-label">{{ t('Tax Rate') }}</label>
-                <input type="number" name="lines-{{ loop.index0 }}-tax_rate" class="form-control" value="{{ line.tax_rate or 0 }}" step="0.01" min="0" aria-label="{{ t('Tax Rate') }}">
+              <div class="col-6 col-md-1">
+                <label class="form-label" for="tax_{{ loop.index0 }}">{{ t('Tax Rate') }}</label>
+                <input type="number" name="lines-{{ loop.index0 }}-tax_rate" id="tax_{{ loop.index0 }}" class="form-control" value="{{ line.tax_rate or 0 }}" step="0.01" min="0" aria-label="{{ t('Tax Rate') }}">
               </div>
-              <div class="col-md-1 d-flex align-items-end">
-                <button type="button" class="btn btn-danger btn-sm w-100" data-line-action="remove" data-index="{{ loop.index0 }}" title="{{ t('Delete') }}">
+              <div class="col-6 col-md-1 d-flex align-items-end">
+                <button type="button" class="btn btn-danger btn-sm w-100" data-line-action="remove" data-index="{{ loop.index0 }}" title="{{ t('Delete') }}" aria-label="{{ t('Delete') }}">
                   <i class="fas fa-trash" aria-hidden="true"></i>
                 </button>
+              </div>
+            </div>
+            <div class="row mt-1">
+              <div class="col-12 text-end">
+                <small class="text-muted">{{ t('Line Total') }}: <span class="line-subtotal" data-line="{{ loop.index0 }}">{{ '%.2f'|format((line.quantity|float * line.unit_price|float * (1 - (line.discount_percent or 0)|float / 100))) }}</span></small>
               </div>
             </div>
             <div class="row mt-1">
@@ -112,6 +126,16 @@
         <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-line-action="add" aria-label="{{ t('Add Line') }}"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('Add Line') }}</button>
       </div>
     </div>
+    <div class="card qt-sticky-totals mb-4">
+      <div class="card-body py-2">
+        <div class="row g-2 text-end" aria-live="polite">
+          <div class="col-6 col-md-3"><strong>{{ t('Subtotal') }}:</strong> <span id="qt_subtotal">0.00</span></div>
+          <div class="col-6 col-md-3">{{ t('Discount') }}: <span id="qt_discount">0.00</span></div>
+          <div class="col-6 col-md-3">{{ t('Tax') }}: <span id="qt_tax">0.00</span></div>
+          <div class="col-6 col-md-3"><strong>{{ t('Total') }}:</strong> <span id="qt_total">0.00</span></div>
+        </div>
+      </div>
+    </div>
     <button type="submit" class="btn btn-primary">{{ t('Save') }}</button>
     <a href="{{ url_for('quotations.index') }}" class="btn btn-secondary">{{ t('Cancel') }}</a>
   </form>
@@ -120,45 +144,50 @@
 <template id="quotation-line-template">
   <div class="quotation-line mb-3 p-2 border rounded" data-index="__IDX__">
     <div class="row g-2 align-items-end">
-      <div class="col-md-2">
-        <label class="form-label">{{ t('Warehouse') }}</label>
-        <select class="form-select wh-select" data-line="__IDX__" aria-label="{{ t('Warehouse') }}">
+      <div class="col-6 col-md-2">
+        <label class="form-label" for="wh___IDX__">{{ t('Warehouse') }}</label>
+        <select class="form-select wh-select" id="wh___IDX__" data-line="__IDX__" aria-label="{{ t('Warehouse') }}">
           <option value="">{{ t('All_Warehouses') }}</option>
           {% for w in warehouses %}
           <option value="{{ w.id }}">{{ w.name }}</option>
           {% endfor %}
         </select>
       </div>
-      <div class="col-md-3">
-        <label class="form-label">{{ t('Product') }} *</label>
-        <select name="lines-__IDX__-product_id" class="form-select product-select" required data-line="__IDX__" aria-label="{{ t('Product') }}">
+      <div class="col-6 col-md-3">
+        <label class="form-label" for="product___IDX__">{{ t('Product') }} *</label>
+        <select name="lines-__IDX__-product_id" id="product___IDX__" class="form-select product-select" required data-line="__IDX__" aria-label="{{ t('Product') }}">
           <option value="">{{ t('Select') }}</option>
         </select>
       </div>
-      <div class="col-md-2">
-        <label class="form-label">{{ t('Description') }}</label>
-        <input type="text" name="lines-__IDX__-description" class="form-control" aria-label="{{ t('Description') }}">
+      <div class="col-6 col-md-2">
+        <label class="form-label" for="desc___IDX__">{{ t('Description') }}</label>
+        <input type="text" name="lines-__IDX__-description" id="desc___IDX__" class="form-control" aria-label="{{ t('Description') }}">
       </div>
-      <div class="col-md-1">
-        <label class="form-label">{{ t('Quantity') }} *</label>
-        <input type="number" name="lines-__IDX__-quantity" class="form-control" value="1" step="0.01" min="0.01" required aria-label="{{ t('Quantity') }}">
+      <div class="col-6 col-md-1">
+        <label class="form-label" for="qty___IDX__">{{ t('Quantity') }} *</label>
+        <input type="number" name="lines-__IDX__-quantity" id="qty___IDX__" class="form-control" value="1" step="0.01" min="0.01" required aria-label="{{ t('Quantity') }}">
       </div>
-      <div class="col-md-1">
-        <label class="form-label">{{ t('Unit Price') }} *</label>
-        <input type="number" name="lines-__IDX__-unit_price" class="form-control" step="0.01" min="0" required aria-label="{{ t('Unit Price') }}">
+      <div class="col-6 col-md-1">
+        <label class="form-label" for="price___IDX__">{{ t('Unit Price') }} *</label>
+        <input type="number" name="lines-__IDX__-unit_price" id="price___IDX__" class="form-control" step="0.01" min="0" required aria-label="{{ t('Unit Price') }}">
       </div>
-      <div class="col-md-1">
-        <label class="form-label">{{ t('Discount %') }}</label>
-        <input type="number" name="lines-__IDX__-discount_percent" class="form-control" value="0" step="0.01" min="0" max="100" aria-label="{{ t('Discount %') }}">
+      <div class="col-6 col-md-1">
+        <label class="form-label" for="disc___IDX__">{{ t('Discount %') }}</label>
+        <input type="number" name="lines-__IDX__-discount_percent" id="disc___IDX__" class="form-control" value="0" step="0.01" min="0" max="100" aria-label="{{ t('Discount %') }}">
       </div>
-      <div class="col-md-1">
-        <label class="form-label">{{ t('Tax Rate') }}</label>
-        <input type="number" name="lines-__IDX__-tax_rate" class="form-control" value="0" step="0.01" min="0" aria-label="{{ t('Tax Rate') }}">
+      <div class="col-6 col-md-1">
+        <label class="form-label" for="tax___IDX__">{{ t('Tax Rate') }}</label>
+        <input type="number" name="lines-__IDX__-tax_rate" id="tax___IDX__" class="form-control" value="0" step="0.01" min="0" aria-label="{{ t('Tax Rate') }}">
       </div>
-      <div class="col-md-1 d-flex align-items-end">
-        <button type="button" class="btn btn-danger btn-sm w-100" data-line-action="remove" data-index="__IDX__" title="{{ t('Delete') }}">
+      <div class="col-6 col-md-1 d-flex align-items-end">
+        <button type="button" class="btn btn-danger btn-sm w-100" data-line-action="remove" data-index="__IDX__" title="{{ t('Delete') }}" aria-label="{{ t('Delete') }}">
           <i class="fas fa-trash" aria-hidden="true"></i>
         </button>
+      </div>
+    </div>
+    <div class="row mt-1">
+      <div class="col-12 text-end">
+        <small class="text-muted">{{ t('Line Total') }}: <span class="line-subtotal" data-line="__IDX__">0.00</span></small>
       </div>
     </div>
     <div class="row mt-1">

@@ -12,7 +12,7 @@
     {% for p in projects %}
     <div class="col-md-4 col-lg-3 mb-3">
       <div class="card h-100">
-        <div class="card-header" style="border-inline-start:4px solid {{ p.color }}">
+        <div class="card-header" style="border-inline-start:4px solid {{ p.color | hex_color }}">
           <a href="{{ url_for('projects.project_detail', project_id=p.id) }}" class="text-dark"><strong>{{ p.name_ar or p.name }}</strong></a>
         </div>
         <div class="card-body p-2">

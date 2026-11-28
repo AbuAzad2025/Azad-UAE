@@ -9,9 +9,34 @@ window.salesLineIndex = salesLineIndex;
 
 let _isSubmitting = false;
 
+// Two totals engines used to run on the create/edit form: this file's server
+// preview and sales.js's local recalc. The local one overwrote the server's
+// result on every keystroke. sales.js checks this marker and stays out of the
+// way on the pages where the server preview owns the totals.
+window._SERVER_TOTALS_AUTHORITATIVE = true;
+
+// Direction/language come from the rendered document, not a hardcoded ar/rtl,
+// so an English-locale tenant gets an English placeholder and an LTR picker.
+const _docLang = document.documentElement.lang || "ar";
+const _docDir = document.documentElement.dir || (_docLang.startsWith("ar") ? "rtl" : "ltr");
+const _isRtl = _docDir === "rtl";
+
 function getCsrfToken() {
 	const meta = document.querySelector('meta[name="csrf-token"]');
 	return meta ? meta.getAttribute("content") : "";
+}
+
+// ai-sales.js reads/writes #unit_price_<n> while this file owns #price_<n>.
+// Mirroring the value keeps both selectors describing the same input.
+function _syncPriceAlias(index) {
+	const real = document.getElementById(`price_${index}`);
+	const alias = document.getElementById(`unit_price_${index}`);
+	if (real && alias) alias.value = real.value;
+}
+
+function _fmtRate(value) {
+	const numeric = Number(value);
+	return Number.isFinite(numeric) ? numeric.toFixed(6) : String(value);
 }
 
 /**
@@ -21,56 +46,59 @@ function addLine() {
 	const html = `
         <div class="product-line mb-3 p-3" id="line_${salesLineIndex}" style="background: #f8f9fa; border-radius: 8px; border-right: 4px solid #667eea;">
             <div class="row">
-                <div class="col-md-5">
-                    <label class="font-weight-bold mb-1">
+                <div class="col-12 col-md-5">
+                    <label class="font-weight-bold mb-1" for="product_${salesLineIndex}">
                         <i class="fas fa-box text-primary"></i> المنتج
                         <span class="text-danger">*</span>
                     </label>
-                    <select name="lines[${salesLineIndex}][product_id]" class="form-control product-select" required
-                            data-index="${salesLineIndex}" data-sales-product>
+                    <select name="lines[${salesLineIndex}][product_id]" id="product_${salesLineIndex}" class="form-control product-select" required
+                            data-index="${salesLineIndex}" data-line-index="${salesLineIndex}" data-sales-product>
                         <option value="">بلا</option>
                     </select>
                     <small class="text-muted">ابحث بالاسم أو رقم القطعة</small>
                 </div>
-                <div class="col-md-2">
-                    <label class="font-weight-bold mb-1">
+                <div class="col-6 col-md-2">
+                    <label class="font-weight-bold mb-1" for="qty_${salesLineIndex}">
                         <i class="fas fa-sort-numeric-up text-info"></i> الكمية
                         <span class="text-danger">*</span>
                     </label>
-                    <input type="number" name="lines[${salesLineIndex}][quantity]" class="form-control quantity-input"
+                    <input type="number" name="lines[${salesLineIndex}][quantity]" id="qty_${salesLineIndex}" class="form-control quantity-input"
                            placeholder="الكمية" value="1" step="0.01" min="0.01" required
-                           data-sales-recalc>
+                           data-index="${salesLineIndex}" data-line-index="${salesLineIndex}" data-sales-recalc>
                     <small class="text-muted">عدد الوحدات</small>
                 </div>
-                <div class="col-md-2">
-                    <label class="font-weight-bold mb-1">
+                <div class="col-6 col-md-2">
+                    <label class="font-weight-bold mb-1" for="price_${salesLineIndex}">
                         <i class="fas fa-money-bill text-success"></i> السعر
                         <span class="text-danger">*</span>
                     </label>
                     <input type="number" name="lines[${salesLineIndex}][unit_price]" class="form-control price-input"
                            placeholder="السعر" step="0.01" min="0" required
-                           id="price_${salesLineIndex}" data-sales-recalc
+                           id="price_${salesLineIndex}" data-index="${salesLineIndex}" data-sales-recalc
                            title="سعر الوحدة بالعملة الأساسية">
+                    ${/* ai-sales.js binds #unit_price_<n>; keep a valued alias in sync so both
+                          scripts write the same price without either owning the DOM. */""}
+                    <input type="hidden" id="unit_price_${salesLineIndex}" data-price-alias-for="${salesLineIndex}" aria-hidden="true">
                     <small class="text-muted">${window._CURRENCY_SYMBOL || "₪"}/وحدة</small>
                 </div>
-                <div class="col-md-2">
-                    <label class="font-weight-bold mb-1">
+                <div class="col-6 col-md-2">
+                    <label class="font-weight-bold mb-1" for="discount_${salesLineIndex}">
                         <i class="fas fa-percent text-warning"></i> خصم
                     </label>
-                    <input type="number" name="lines[${salesLineIndex}][discount_percent]" class="form-control discount-input"
+                    <input type="number" name="lines[${salesLineIndex}][discount_percent]" id="discount_${salesLineIndex}" class="form-control discount-input"
                            placeholder="خصم%" value="0" step="0.01" min="0" max="100"
                            data-sales-recalc>
                     <small class="text-muted">نسبة الخصم %</small>
                 </div>
-                <div class="col-md-2 text-center" id="serial_btn_container_${salesLineIndex}" style="display:none;">
-                    <label class="font-weight-bold mb-1">&nbsp;</label>
+                <div class="col-6 col-md-2 text-center" id="serial_btn_container_${salesLineIndex}" style="display:none;">
+                    <label class="font-weight-bold mb-1" for="serial_btn_${salesLineIndex}">&nbsp;</label>
                     <button type="button" class="btn btn-warning btn-sm btn-block" id="serial_btn_${salesLineIndex}"
                             data-sales-serial data-index="${salesLineIndex}">
                         <i class="fas fa-fingerprint"></i> سيريال
                     </button>
                     <small class="text-muted">مطلوب إدخال السيريال</small>
                 </div>
-                <div class="col-md-1">
+                <div class="col-6 col-md-1">
                     <label class="font-weight-bold mb-1">&nbsp;</label>
                     <button type="button" class="btn btn-danger btn-sm btn-block" data-sales-remove data-index="${salesLineIndex}" title="حذف الصنف">
                         <i class="fas fa-trash"></i>
@@ -86,20 +114,27 @@ function addLine() {
                 </div>
             </div>
             <div class="row mt-2">
-                <div class="col-md-3">
-                    <label class="font-weight-bold mb-1">
+                <div class="col-12">
+                    ${/* ai-sales.js renders its stock alert and market comparison here. */""}
+                    <div id="stock_alert_${salesLineIndex}" class="ai-stock-alert"></div>
+                    <div id="market_info_${salesLineIndex}" class="ai-market-info"></div>
+                </div>
+            </div>
+            <div class="row mt-2">
+                <div class="col-12 col-md-3">
+                    <label class="font-weight-bold mb-1" for="warranty_start_${salesLineIndex}">
                         <i class="fas fa-shield-alt text-success"></i> بداية الضمان
                         <small class="text-muted">(اختياري)</small>
                     </label>
-                    <input type="date" name="lines[${salesLineIndex}][warranty_start_date]" class="form-control form-control-sm"
+                    <input type="date" name="lines[${salesLineIndex}][warranty_start_date]" id="warranty_start_${salesLineIndex}" class="form-control form-control-sm"
                            title="يبقى فارغاً للاشتقاق التلقائي من مدة ضمان المنتج">
                 </div>
-                <div class="col-md-3">
-                    <label class="font-weight-bold mb-1">
+                <div class="col-12 col-md-3">
+                    <label class="font-weight-bold mb-1" for="warranty_end_${salesLineIndex}">
                         <i class="fas fa-calendar-times text-danger"></i> نهاية الضمان
                         <small class="text-muted">(اختياري)</small>
                     </label>
-                    <input type="date" name="lines[${salesLineIndex}][warranty_end_date]" class="form-control form-control-sm"
+                    <input type="date" name="lines[${salesLineIndex}][warranty_end_date]" id="warranty_end_${salesLineIndex}" class="form-control form-control-sm"
                            title="يبقى فارغاً للاشتقاق التلقائي من مدة ضمان المنتج">
                 </div>
             </div>
@@ -118,7 +153,7 @@ function addLine() {
 		try {
 			newSelect.select2({
 				ajax: {
-					url: "/api/search",
+					url: window._API_SEARCH_URL || "/api/search",
 					dataType: "json",
 					delay: 250,
 					data: (params) => ({
@@ -139,9 +174,9 @@ function addLine() {
 						pagination: { more: data.has_more || false },
 					}),
 				},
-				language: "ar",
-				dir: "rtl",
-				placeholder: "ابحث عن منتج...",
+				language: _docLang,
+				dir: _docDir,
+				placeholder: _isRtl ? "ابحث عن منتج..." : "Search product...",
 				minimumInputLength: 0,
 				width: "100%",
 			});
@@ -238,13 +273,26 @@ function _applyBasePrice(index, basePrice) {
 		finalPrice = numericBase / rate;
 	}
 	$priceInput.val(finalPrice.toFixed(2));
+	_syncPriceAlias(index);
 }
 
 /**
  * Remove Product Line
  */
 function _removeLine(index) {
-	$(`#line_${index}`).remove();
+	const $line = $(`#line_${index}`);
+	if (!$line.length) return;
+	// Keep a nameless placeholder at this DOM position. ai-sales.js rechecks
+	// prices on customer change with a positional .each() loop; dropping the
+	// node shifts later lines down and sends their recommendations to the
+	// wrong #unit_price_<n>. The placeholder has no name, so it is never
+	// submitted, priced or autosaved.
+	$line
+		.empty()
+		.removeClass("product-line")
+		.addClass("d-none")
+		.attr("id", `line_${index}_removed`)
+		.append($('<select class="product-select" disabled tabindex="-1" aria-hidden="true"></select>'));
 	_serialStore.delete(index);
 	if (_serialModalLine === index) _serialModalLine = null;
 	void calculateTotals();
@@ -284,6 +332,7 @@ function _loadProductPrice(index) {
 			}
 
 			$(`#price_${index}`).val(finalPrice.toFixed(2));
+			_syncPriceAlias(index);
 
 			if (data.current_stock !== undefined) {
 				$(`#stock_${index}`).text(`${data.current_stock} ${data.unit || ""}`);
@@ -489,6 +538,7 @@ function updateLinePrices() {
 			}
 			$priceInput.val(finalPrice.toFixed(2));
 		}
+		_syncPriceAlias(index);
 	});
 
 	updateCurrencyLabels();
@@ -500,6 +550,7 @@ function updateCurrencyLabels() {
 	const currency = $currency.val();
 	$("#discount_currency").text(currency);
 	$("#shipping_currency").text(currency);
+	$("#shipping_currency_inline").text(currency);
 	$("#total_currency_label").text(currency);
 }
 
@@ -520,30 +571,57 @@ function _clientSideFallback() {
 	return calculateTotalsClientSide();
 }
 
+// The preview must use the same inputs as the posted invoice: the server
+// derives each line's tax category from product_id, honours the tenant's
+// prices_include_vat setting, and treats a blank rate as "unspecified".
+// Only the newest keystroke matters, so supersede the previous request.
+let _totalsAbort = null;
+let _totalsTimer = null;
+
+function scheduleCalculateTotals() {
+	// Coalesce events in the same tick; AbortController drops any superseded
+	// in-flight request, which is where the real request suppression happens.
+	clearTimeout(_totalsTimer);
+	_totalsTimer = setTimeout(() => void calculateTotals(), 0);
+}
+
 async function calculateTotals() {
 	try {
-		// جمع البيانات من الفورم
 		const lines = [];
 		$('[name^="lines"][name$="[quantity]"]').each(function () {
 			const $line = $(this).closest(".product-line");
+			const productValue = $line.find('[name$="[product_id]"]').val();
 			const qty = parseFloat($(this).val()) || 0;
 			const price = parseFloat($line.find('[name$="[unit_price]"]').val()) || 0;
 			const discount = parseFloat($line.find('[name$="[discount_percent]"]').val()) || 0;
 
 			if (qty > 0 || price > 0) {
-				lines.push({
+				const line = {
 					quantity: qty,
 					unit_price: price,
 					discount_percent: discount,
-				});
+				};
+				// Only send a product when the picker actually selected one, so
+				// manual lines keep the historical payload shape.
+				if (productValue) line.product_id = Number(productValue);
+				lines.push(line);
 			}
 		});
 
 		const discount_amount = parseFloat($('[name="discount_amount"]').val()) || 0;
 		const shipping_cost = parseFloat($('[name="shipping_cost"]').val()) || 0;
-		const tax_rate = parseFloat($('[name="tax_rate"]').val()) || 0;
+		const rawTax = $('[name="tax_rate"]').val();
+		// Blank means "let the server pick the statutory/default rate"; sending
+		// 0 here used to suppress VAT in the preview but not on the invoice.
+		const tax_rate = rawTax === "" || rawTax === null || rawTax === undefined
+			? null
+			: parseFloat(rawTax) || 0;
+		const prices_include_vat =
+			$("#prices_include_vat").val() === "true" || $("#prices_include_vat").is(":checked");
 
-		// إرسال للـ backend
+		if (_totalsAbort) _totalsAbort.abort();
+		_totalsAbort = new AbortController();
+
 		const response = await fetch("/sales/api/calculate-totals", {
 			method: "POST",
 			headers: {
@@ -551,11 +629,13 @@ async function calculateTotals() {
 				"X-CSRFToken": getCsrfToken(),
 			},
 			credentials: "same-origin",
+			signal: _totalsAbort.signal,
 			body: JSON.stringify({
 				lines: lines,
 				discount_amount: discount_amount,
 				shipping_cost: shipping_cost,
 				tax_rate: tax_rate,
+				prices_include_vat: prices_include_vat,
 			}),
 		});
 
@@ -564,10 +644,15 @@ async function calculateTotals() {
 
 		if (responseJson.success) {
 			_totalsServerDown = false;
-			// تحديث الواجهة
-			$("#subtotal").text(azad.formatNumber(result.subtotal));
-			$("#total").text(azad.formatNumber(result.total));
+			const fmt = (value) => azad.formatNumber(Number(value) || 0);
+			$("#subtotal").text(fmt(result.subtotal));
+			$("#total").text(fmt(result.total));
 			$("#line_count_display").text(result.line_count);
+			// The posted invoice shows the full breakdown; so must the preview.
+			$("#preview_discount").text(fmt(result.discount));
+			$("#preview_promotion").text(fmt(result.promotion_discount));
+			$("#preview_shipping").text(fmt(result.shipping));
+			$("#preview_tax").text(fmt(result.tax_amount));
 
 			return {
 				subtotal: result.subtotal,
@@ -577,12 +662,13 @@ async function calculateTotals() {
 				total: result.total,
 				lineCount: result.line_count,
 			};
-		} else {
-			// Fallback to client-side calculation
-			return _clientSideFallback();
 		}
-	} catch (_error) {
-		// Fallback to client-side calculation
+		return _clientSideFallback();
+	} catch (error) {
+		if (error?.name === "AbortError") {
+			// A newer keystroke already replaced this request.
+			return { subtotal: 0, discount: 0, shipping: 0, tax: 0, total: 0, lineCount: 0 };
+		}
 		return _clientSideFallback();
 	}
 }
@@ -617,6 +703,10 @@ function calculateTotalsClientSide() {
 	$("#subtotal").text(azad.formatNumber(subtotal));
 	$("#total").text(azad.formatNumber(total));
 	$("#line_count_display").text(lineCount);
+	$("#preview_discount").text(azad.formatNumber(discount));
+	$("#preview_promotion").text("0.00");
+	$("#preview_shipping").text(azad.formatNumber(shipping));
+	$("#preview_tax").text(azad.formatNumber(tax));
 
 	return {
 		subtotal: subtotal,
@@ -633,6 +723,7 @@ function calculateTotalsClientSide() {
  * Allows manual editing with audit trail
  */
 let serverExchangeRate = null; // Store server rate for comparison
+let _lastFxValue = null; // Last rate that actually went through repricing + audit
 
 $("#currency").on("change", function () {
 	const currency = $(this).val();
@@ -650,6 +741,9 @@ $("#currency").on("change", function () {
 		azad.showInfo(
 			`💡 العملة: ${window._CURRENCY_NAME_AR || "درهم"} - الأسعار والمدفوع بالـ${window._CURRENCY_NAME_AR || "درهم"}`,
 		);
+		// Repricing must happen even on the base-currency path: ai-sales.js
+		// writes #exchange_rate without emitting a change event.
+		_fxRepriceAndAudit();
 		return;
 	}
 
@@ -667,9 +761,10 @@ $("#currency").on("change", function () {
 				azad.showSuccess(
 					`✅ تم جلب سعر الصرف: 1 ${currency} = ${data.rate.toFixed(3)} ${window._FX_FALLBACK_BASE || "ILS"}`,
 				);
-				updateLinePrices();
+				_fxRepriceAndAudit();
 			} else if (data.manual_input_required) {
 				serverExchangeRate = null;
+				_lastFxValue = null;
 				$rateInput.val("");
 				$rateInput.prop("readonly", false);
 				$rateInput.css("background-color", "#fff3cd");
@@ -679,6 +774,7 @@ $("#currency").on("change", function () {
 		},
 		error: () => {
 			serverExchangeRate = null;
+			_lastFxValue = null;
 			$rateInput.val("");
 			$rateInput.prop("readonly", false);
 			$rateInput.css("background-color", "#f8d7da");
@@ -687,15 +783,30 @@ $("#currency").on("change", function () {
 	});
 });
 
-// Audit manual exchange rate changes
-$("#exchange_rate").on("change", function () {
-	const manualRate = parseFloat($(this).val());
-	const serverRate = parseFloat($(this).data("server-rate")) || serverExchangeRate;
+/**
+ * The single authoritative exchange-rate path.
+ *
+ * ai-sales.js also suggests a rate and writes #exchange_rate with .val(),
+ * which emits no change/input event and used to leave the line prices and the
+ * audit fields stale. Every way the value can change — explicit change/input,
+ * a custom event from another module, the currency fetch above, or a silent
+ * programmatic write caught by the poll below — funnels through here, so no
+ * rate write escapes repricing.
+ */
+function _fxRepriceAndAudit() {
+	if (typeof $ !== "function") return;
+	const $input = $("#exchange_rate");
+	if (!$input.length) return;
+	const raw = $input.val();
+	if (raw === _lastFxValue) return;
+	_lastFxValue = raw;
+	const manualRate = parseFloat(raw);
+	const serverRate = parseFloat($input.data("server-rate")) || serverExchangeRate;
 
 	if (!manualRate || manualRate <= 0) {
 		azad.showError("⚠️ سعر الصرف يجب أن يكون أكبر من صفر");
 		if (serverRate) {
-			$(this).val(serverRate.toFixed(6));
+			$input.val(_fmtRate(serverRate));
 		}
 		return;
 	}
@@ -706,9 +817,9 @@ $("#exchange_rate").on("change", function () {
 
 		if (manualRate < serverRate) {
 			// Manual rate is lower than server rate - requires documentation
-			$(this).css("background-color", "#f8d7da");
+			$input.css("background-color", "#f8d7da");
 			azad.showWarning(
-				`⚠️ تحذير: سعر الصرف المدخل (${manualRate.toFixed(6)}) أقل من سعر السيرفر (${serverRate.toFixed(6)}) بنسبة ${diffText}` +
+				`⚠️ تحذير: سعر الصرف المدخل (${manualRate.toFixed(6)}) أقل من سعر السيرفر (${_fmtRate(serverRate)}) بنسبة ${diffText}` +
 					`\nسيتم توثيق هذا التغيير في سجل العمليات`,
 			);
 
@@ -721,20 +832,49 @@ $("#exchange_rate").on("change", function () {
                 <input type="hidden" name="exchange_rate_difference" value="${diff}">
             `);
 		} else if (manualRate > serverRate) {
-			$(this).css("background-color", "#d1ecf1");
+			$input.css("background-color", "#d1ecf1");
 			azad.showInfo(`ℹ️ سعر الصرف المدخل أعلى من السيرفر بنسبة ${diffText}`);
 		} else {
-			$(this).css("background-color", "#d4edda");
+			$input.css("background-color", "#d4edda");
 		}
 	} else if (!serverRate) {
 		// Manual input without server rate
-		$(this).css("background-color", "#fff3cd");
+		$input.css("background-color", "#fff3cd");
 		const $saleForm = $("#saleForm");
 		$saleForm.find('input[name="exchange_rate_manual"]').remove();
 		$saleForm.append(`<input type="hidden" name="exchange_rate_manual" value="true">`);
 	}
 
+	// updateLinePrices() re-renders every line from its stored base price and
+	// then asks the server for the authoritative totals.
 	updateLinePrices();
+}
+
+// Explicit user edits and custom events from other rate providers.
+$("#exchange_rate").on("change input", _fxRepriceAndAudit);
+document.addEventListener("sales:exchange-rate-changed", _fxRepriceAndAudit);
+document.addEventListener("ai:exchange-rate-changed", _fxRepriceAndAudit);
+
+// A programmatic .val() write emits no DOM event, so observe the value as well
+// as the element's value attribute. The attribute observer is cheap; the poll
+// is what catches jQuery's .val() (which only changes the property).
+$(document).ready(() => {
+	if (typeof $ !== "function") return;
+	const $input = $("#exchange_rate");
+	if (!$input.length) return;
+	if (window.MutationObserver) {
+		new MutationObserver(() => _fxRepriceAndAudit()).observe($input[0], {
+			attributes: true,
+			attributeFilter: ["value"],
+		});
+	}
+	if (window._salesFxPoll) clearInterval(window._salesFxPoll);
+	window._salesFxPoll = setInterval(() => {
+		if (typeof $ !== "function" || !document.getElementById("exchange_rate")) return;
+		const value = parseFloat($input.val());
+		// Placeholders ("...") and blank manual-input states are not rates.
+		if (Number.isFinite(value) && value > 0) _fxRepriceAndAudit();
+	}, 250);
 });
 
 /**
@@ -816,12 +956,12 @@ $(document).ready(() => {
 	const $customer = $("#customer_id");
 	if ($customer.length && typeof $.fn.select2 === "function") {
 		$customer.select2({
-			placeholder: "ابحث عن زبون...",
-			language: "ar",
-			dir: "rtl",
+			placeholder: _isRtl ? "ابحث عن زبون..." : "Search customer...",
+			language: _docLang,
+			dir: _docDir,
 			width: "100%",
 			ajax: {
-				url: "/api/search",
+				url: window._API_SEARCH_URL || "/api/search",
 				dataType: "json",
 				delay: 250,
 				data: (params) => ({
@@ -829,12 +969,13 @@ $(document).ready(() => {
 					type: "customers",
 					page: params.page || 1,
 				}),
-				processResults: (data) => ({
-					results: data.results,
-					pagination: {
-						more: data.has_more,
-					},
-				}),
+				processResults: (data) => {
+					const payload = data?.data ?? data;
+					return {
+						results: payload?.results || [],
+						pagination: { more: Boolean(payload?.has_more) },
+					};
+				},
 				cache: true,
 			},
 			minimumInputLength: 0,
@@ -850,9 +991,7 @@ $(document).ready(() => {
 
 	$('[name="discount_amount"], [name="shipping_cost"], [name="tax_rate"]').on(
 		"change keyup",
-		() => {
-			void calculateTotals();
-		},
+		scheduleCalculateTotals,
 	);
 
 	$("#saleForm").on("submit", async function (e) {
@@ -893,6 +1032,14 @@ $(document).ready(() => {
 		}
 
 		azad.showLoading();
+		// Native form.submit() does not dispatch a submit event, so the draft
+		// utility's own submit listener never fires here. Keep a one-shot
+		// snapshot for a rejected POST (the create template restores it when a
+		// danger flash is present), then clear the live draft explicitly.
+		if (window.DraftAutosave) {
+			window.DraftAutosave.save("sales_create_pending", this);
+			window.DraftAutosave.clear("sales_create");
+		}
 		this.submit();
 	});
 
@@ -912,12 +1059,22 @@ $(document).ready(() => {
 // Strict CSP blocks inline event-handler attributes in the markup generated by
 // addLine(). Delegate the data-attributes to the file-private handlers instead.
 document.addEventListener("change", (event) => {
-	if (event.target.matches("[data-sales-product]"))
+	if (event.target.matches("[data-price-alias-for]")) {
+		// ai-sales.js wrote #unit_price_<n> and triggered change: promote that
+		// value into the real input this script owns, then reprice/recalculate.
+		const index = Number(event.target.getAttribute("data-price-alias-for"));
+		const $real = $(`#price_${index}`);
+		$real.val(event.target.value);
+		$real.trigger("change");
+	} else if (event.target.matches("[data-sales-product]")) {
 		_loadProductPrice(Number(event.target.getAttribute("data-index")));
-	else if (event.target.matches("[data-sales-recalc]")) calculateTotals();
+	} else if (event.target.matches("[data-sales-recalc]")) {
+		_syncPriceAlias(Number(event.target.getAttribute("data-index")) || 0);
+		scheduleCalculateTotals();
+	}
 });
 document.addEventListener("input", (event) => {
-	if (event.target.matches("[data-sales-recalc]")) calculateTotals();
+	if (event.target.matches("[data-sales-recalc]")) scheduleCalculateTotals();
 });
 document.addEventListener("click", (event) => {
 	const target = event.target.closest("[data-sales-remove],[data-sales-serial]");

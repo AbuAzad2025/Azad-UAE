@@ -46,6 +46,7 @@
               <option value="">{{ t('select_warehouse_first') }}</option>
               {% for product in products %}
               <option value="{{ product.id }}"
+                data-online-stock="{{ online_stock.get(product.id, 0) }}"
                 {% for wh in physical_warehouses %}
                 data-wh-{{ wh.id }}="{{ physical_stock.get(wh.id, {}).get(product.id, 0) }}"
                 {% endfor %}>
@@ -53,7 +54,7 @@
               </option>
               {% endfor %}
             </select>
-            <small class="form-text text-muted" id="product_stock_detail" data-i18n-products-available="{{ t('products_available') }}">{{ t('select_warehouse_first') }}</small>
+            <small class="form-text text-muted" id="product_stock_detail" role="status" aria-live="polite" data-i18n-products-available="{{ t('products_available') }}">{{ t('select_warehouse_first') }}</small>
           </div>
 
           <div class="form-group">
@@ -94,14 +95,34 @@
 
 <script nonce="{{ csp_nonce() }}">
 document.addEventListener('change', (e) => {
-  const el = e.target.closest('[data-action="filter-by-warehouse"]');
-  if (!el) return;
-  filterByWarehouse();
+  if (e.target.closest('[data-action="filter-by-warehouse"]') || e.target.name === 'direction') {
+    applyDirection();
+    filterByWarehouse();
+  }
 });
+
+function isFromOnline() {
+  const selected = document.querySelector('input[name="direction"]:checked');
+  return !!selected && selected.value === 'from_online';
+}
+
+function applyDirection() {
+  const wh = document.getElementById('source_warehouse_id');
+  const label = document.getElementById('wh_label');
+  if (!wh) return;
+  const fromOnline = isFromOnline();
+  wh.disabled = fromOnline;
+  wh.required = !fromOnline;
+  label.textContent = fromOnline
+    ? '{{ t('physical_warehouse') }} ({{ t('to_online') }})'
+    : '{{ t('physical_warehouse') }} ({{ t('from_online') }})';
+  if (fromOnline) wh.value = '';
+}
 
 function filterByWarehouse() {
   const sel = document.getElementById('product_id');
   const wh = document.getElementById('source_warehouse_id');
+  const fromOnline = isFromOnline();
   const whId = parseInt(wh.value) || 0;
   const detail = document.getElementById('product_stock_detail');
   const whCount = document.getElementById('wh_count');
@@ -110,32 +131,37 @@ function filterByWarehouse() {
   for (let i = 0; i < sel.options.length; i++) {
     const opt = sel.options[i];
     if (!opt.value) {
-      if (whId) opt.text = opt.closest('select').dataset.i18nSelectProduct;
-      else opt.text = opt.closest('select').dataset.i18nSelectWarehouseFirst;
+      opt.text = (whId || fromOnline)
+        ? opt.closest('select').dataset.i18nSelectProduct
+        : opt.closest('select').dataset.i18nSelectWarehouseFirst;
       opt.hidden = false;
       continue;
     }
-    if (whId) {
+    if (fromOnline) {
+      const stock = parseFloat(opt.getAttribute('data-online-stock')) || 0;
+      opt.hidden = stock <= 0;
+      if (!opt.hidden) count++;
+    } else if (whId) {
       const stock = parseFloat(opt.getAttribute('data-wh-' + whId)) || 0;
-      if (stock > 0) {
-        opt.hidden = false;
-        count++;
-      } else {
-        opt.hidden = true;
-      }
+      opt.hidden = stock <= 0;
+      if (!opt.hidden) count++;
     } else {
       opt.hidden = true;
     }
   }
   sel.value = '';
 
-  if (whId) {
-    detail.textContent = detail.dataset.i18nProductsAvailable.replace('{count}', count);
+  if (fromOnline || whId) {
+    const template = detail.dataset.i18nProductsAvailable;
+    detail.textContent = template.replace('{count}', count);
     whCount.textContent = whCount.dataset.i18nProductsWithStock.replace('{count}', count);
   } else {
     detail.textContent = '';
     whCount.textContent = '';
   }
 }
+
+applyDirection();
+filterByWarehouse();
 </script>
 {% endblock %}

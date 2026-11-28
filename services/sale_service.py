@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from flask import current_app
 from flask_babel import gettext
@@ -569,6 +569,10 @@ class SaleService:
                 promo_total = PromotionService.record_applied_promotions(sale, promotion_evaluation)
                 if promo_total < Decimal("0") or promo_total > sale.subtotal:
                     raise ValueError(gettext("قيمة الخصم الترويجي غير صالحة"))
+            # The manual discount and the auto-applied promotions share one
+            # ceiling: either alone may fit while their sum still drives the
+            # taxable total (and the AR/GL lines) below zero.
+            SaleService._ensure_discount_within_subtotal(discount_decimal + promo_total, sale.subtotal)
 
             # Product-partner commissions are computed per line before the
             # invoice-level discount exists; re-base them on the discounted
@@ -901,7 +905,17 @@ class SaleService:
                 }
             )
 
-        if sale.tax_amount > Decimal("0") and should_post_vat_gl(tenant_id):
+        # The tax actually frozen on the invoice is the source of truth: a
+        # later toggle of the tenant VAT posting flag must not leave a posted
+        # sale's VAT leg missing (or reverse VAT that was never posted).
+        frozen_vat = sale.tax_amount
+        if frozen_vat > Decimal("0"):
+            if not should_post_vat_gl(tenant_id):
+                current_app.logger.info(
+                    "VAT posting flag is off, but sale %s carries frozen VAT %s; posting the recorded tax",
+                    sale.sale_number,
+                    frozen_vat,
+                )
             gl_lines.append(
                 {
                     "account": GLService.get_account_code_for_concept(
@@ -910,7 +924,7 @@ class SaleService:
                         tenant_id=tenant_id,
                     ),
                     "concept_code": "VAT_OUTPUT",
-                    "credit": sale.tax_amount,
+                    "credit": frozen_vat,
                     "description": gettext("ضرائب مستحقة (VAT Output)"),
                 }
             )
@@ -927,11 +941,21 @@ class SaleService:
         )
 
         if cogs_total_aed > Decimal("0"):
+            # The units leave the shelf's warehouse, so the COGS debit and the
+            # inventory credit must land in that warehouse's branch. The
+            # invoice header's branch can differ (e.g. a branchless poster),
+            # which used to file the issue against the wrong branch books.
+            from models import Warehouse
+
+            shelf_warehouse = (
+                db.session.get(Warehouse, sale.warehouse_id) if getattr(sale, "warehouse_id", None) else None
+            )
+            cogs_branch_id = getattr(shelf_warehouse, "branch_id", None) or sale.branch_id
             cogs_lines = [
                 {
                     "account": GLService.get_account_code_for_concept(
                         cogs_concept,
-                        branch_id=sale.branch_id,
+                        branch_id=cogs_branch_id,
                         tenant_id=tenant_id,
                     ),
                     "concept_code": cogs_concept,
@@ -941,7 +965,7 @@ class SaleService:
                 {
                     "account": GLService.get_account_code_for_concept(
                         "INVENTORY_ASSET",
-                        branch_id=sale.branch_id,
+                        branch_id=cogs_branch_id,
                         tenant_id=tenant_id,
                     ),
                     "concept_code": "INVENTORY_ASSET",
@@ -955,7 +979,7 @@ class SaleService:
                 reference_type=GLRef.SALE_COGS,
                 reference_id=sale.id,
                 exchange_rate=1.0,
-                branch_id=sale.branch_id,
+                branch_id=cogs_branch_id,
                 tenant_id=tenant_id,
             )
         elif cogs_total_aed == Decimal("0") and any(line.quantity > 0 for line in sale.lines):
@@ -984,7 +1008,12 @@ class SaleService:
         seller_id: int | None = None,
     ):
         """Create a quick sale with single product line (for AI wizard flows).
-        Returns the created sale with stock deduction."""
+
+        Fulfilment goes through :meth:`fulfill_sale`, exactly like a normal
+        sale, so stock/COGS, GL, VAT, e-invoice and the customer balance all
+        move in the caller's atomic transaction. A sale with no warehouse is
+        left unfulfilled (no stock, no GL) rather than posting a half entry.
+        """
         from models import Customer, Product, Sale, SaleLine, User, Warehouse
 
         customer = db.session.get(Customer, customer_id) if customer_id else None
@@ -1000,22 +1029,53 @@ class SaleService:
             seller_id = seller.id if seller else 1
 
         fx_rate = Decimal("1")
+        line_total = (Decimal(str(unit_price)) * Decimal(str(quantity))).quantize(
+            Decimal("0.001"), rounding=ROUND_HALF_UP
+        )
 
         sale = Sale(
             customer_id=customer.id,
             seller_id=seller_id,
             sale_number=generate_number("S", Sale, "sale_number", tenant_id=tenant_id),
-            total_amount=Decimal(str(unit_price)) * Decimal(str(quantity)),
+            total_amount=line_total,
             checkout_payment_method="cash",
-            amount=Decimal(str(unit_price)) * Decimal(str(quantity)),
-            amount_aed=Decimal(str(unit_price)) * Decimal(str(quantity)),
+            amount=line_total,
+            amount_aed=line_total,
             currency="AED",
             exchange_rate=fx_rate,
         )
         if tenant_id:
             sale.tenant_id = tenant_id
+        # The statutory rate is a tenant fact, not a wizard input. Resolve it
+        # the same way create_sale does so the posted VAT comes from the sale's
+        # frozen tax_amount rather than a hard-coded zero.
+        try:
+            sale.tax_rate = normalize_tax_rate(None, tenant_id) if tenant_id else Decimal("0")
+            from utils.tax_settings import get_prices_include_vat
+
+            sale.prices_include_vat = get_prices_include_vat(tenant_id=tenant_id)
+        except Exception:
+            current_app.logger.warning("Quick sale tax profile resolution failed; using zero VAT", exc_info=True)
+            sale.tax_rate = Decimal("0")
+            sale.prices_include_vat = False
+
+        wh = Warehouse.query.filter_by(tenant_id=tenant_id, is_active=True).first() if tenant_id else None
+        if wh:
+            sale.warehouse_id = wh.id
+            if getattr(wh, "branch_id", None):
+                sale.branch_id = wh.branch_id
+
         db.session.add(sale)
         db.session.flush()
+
+        # A quick sale has no purchase document behind it. The product's
+        # standard cost is the only honest COGS basis (the same one an opening
+        # stock receipt values the shelf with); without it the full fulfilment
+        # path refuses to post a zero-cost issue.
+        try:
+            product_cost = Decimal(str(getattr(product, "cost_price", None) or 0))
+        except (ValueError, TypeError, InvalidOperation):
+            product_cost = Decimal("0")
 
         sale_line = SaleLine(
             tenant_id=tenant_id,
@@ -1023,22 +1083,22 @@ class SaleService:
             product_id=product.id,
             quantity=quantity,
             unit_price=Decimal(str(unit_price)),
-            line_total=Decimal(str(unit_price)) * Decimal(str(quantity)),
-            amount_aed=Decimal(str(unit_price)) * Decimal(str(quantity)) * fx_rate,
+            line_total=line_total,
+            amount_aed=line_total * fx_rate,
+            cost_price=product_cost,
             tax_category=((getattr(product, "tax_category", None) or "standard").strip().lower()),
         )
         db.session.add(sale_line)
         db.session.flush()
+        # calculate_totals reads `sale.lines`; make sure the new line is visible
+        # even when the session has not refreshed the relationship yet.
+        if sale_line not in sale.lines:
+            sale.lines.append(sale_line)
 
-        wh = Warehouse.query.filter_by(tenant_id=tenant_id, is_active=True).first() if tenant_id else None
+        sale.calculate_totals()
+
         if wh:
-            StockService.remove_stock(
-                product_id=product.id,
-                quantity=quantity,
-                reference_type=GLRef.SALE,
-                reference_id=sale.id,
-                warehouse_id=wh.id,
-            )
+            SaleService.fulfill_sale(sale)
 
         return sale
 
@@ -1480,6 +1540,10 @@ class SaleService:
 
         sale.customer.apply_receipt(_D(str(amount_aed or 0)))
         sale.recalculate_payment_status()
+        # Unrealized revaluation may only be unwound on FULL settlement — a
+        # partial payment at a different rate must keep the open balance
+        # revalued, otherwise the remaining receivable reverts to its base.
+        fully_settled = Decimal(str(sale.balance_due or 0)) <= Decimal("0.001")
         db.session.flush()
 
         # FX Gain/Loss auto-posting (same currency different rate, or final cross-currency settlement)
@@ -1517,11 +1581,13 @@ class SaleService:
             if expected_aed is not None:
                 fx_diff = (amount_aed - expected_aed).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
                 if abs(fx_diff) > Decimal("0.01"):
-                    # Reverse any unrealized FX revaluation entries for this sale
-                    # before posting the realized FX gain/loss
-                    from services.fx_revaluation_service import reverse_sale_revaluation
+                    # Reverse unrealized revaluation only when the invoice is
+                    # fully settled; partial settlement keeps the open balance
+                    # revalued and realizes only the paid portion's difference.
+                    if fully_settled:
+                        from services.fx_revaluation_service import reverse_sale_revaluation
 
-                    reverse_sale_revaluation(sale.id, tenant_id=(sale.tenant_id if sale is not None else None))
+                        reverse_sale_revaluation(sale.id, tenant_id=(sale.tenant_id if sale is not None else None))
                     try:
                         # Use the sale's own receivable control account; a
                         # partner/merchant invoice must not post its FX leg to
@@ -1679,7 +1745,9 @@ class SaleService:
                 current_app.logger.exception("GL reversal failed for cancelled sale %s", sale.sale_number)
                 raise ValueError(gettext(f"فشل عكس القيد المحاسبي: {_e}")) from _e
 
-        # إعادة حساب حالة الدفع بعد الإلغاء
+        # إعادة حساب حالة الدفع بعد الإلغاء — الحالة "ملغي" تُثبّت صراحةً حتى
+        # لا تعيد أي عملية دفع لاحقة حسابها كفاتورة مفتوحة.
+        sale.payment_status = "cancelled"
         sale.recalculate_payment_status()
 
         try:

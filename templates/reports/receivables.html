@@ -17,7 +17,7 @@
       <span class="info-box-icon"><i class="fas fa-check" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">{{ t('حالي') }} (0-30)</span>
-        <span class="info-box-number">{{ "{:,.0f}".format(summary.current) }}</span>
+        <span class="info-box-number">{{ format_currency(summary.current) }}</span>
       </div>
     </div>
   </div>
@@ -27,7 +27,7 @@
       <span class="info-box-icon"><i class="fas fa-clock" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">31-60 {{ t('يوم') }}</span>
-        <span class="info-box-number">{{ "{:,.0f}".format(summary.days_30) }}</span>
+        <span class="info-box-number">{{ format_currency(summary.days_30) }}</span>
       </div>
     </div>
   </div>
@@ -37,7 +37,7 @@
       <span class="info-box-icon"><i class="fas fa-exclamation" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">61-90 {{ t('يوم') }}</span>
-        <span class="info-box-number">{{ "{:,.0f}".format(summary.days_60) }}</span>
+        <span class="info-box-number">{{ format_currency(summary.days_60) }}</span>
       </div>
     </div>
   </div>
@@ -47,7 +47,7 @@
       <span class="info-box-icon"><i class="fas fa-exclamation-triangle" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">91-120 {{ t('يوم') }}</span>
-        <span class="info-box-number">{{ "{:,.0f}".format(summary.days_90) }}</span>
+        <span class="info-box-number">{{ format_currency(summary.days_90) }}</span>
       </div>
     </div>
   </div>
@@ -57,7 +57,7 @@
       <span class="info-box-icon"><i class="fas fa-times-circle" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">+120 {{ t('يوم') }}</span>
-        <span class="info-box-number">{{ "{:,.0f}".format(summary.over_90) }}</span>
+        <span class="info-box-number">{{ format_currency(summary.over_90) }}</span>
       </div>
     </div>
   </div>
@@ -95,7 +95,9 @@
     <div class="table-responsive"><table id="receivablesTable" class="table table-striped table-bordered">
       <thead>
         <tr>
+          {% if current_user.has_permission('manage_sales') %}
           <th>{{ t('Invoice_2') }}</th>
+          {% endif %}
           <th>{{ t('Customer_2') }}</th>
           <th>{{ t('Date') }}</th>
           <th>{{ t('العمر') }} ({{ t('يوم') }})</th>

@@ -908,12 +908,18 @@ class TestKnowledgeExpansionCoverage:
         html = "<html><head><title>Test Site</title></head><body><p>Accounting knowledge content</p></body></html>"
         mock_response = MagicMock()
         mock_response.content = html.encode()
+        # The SSRF guard inspects the status code before following any
+        # redirect; the mock must supply a real integer for that comparison.
+        mock_response.status_code = 200
         mock_response.raise_for_status = MagicMock()
         with patch(
             "ai_knowledge.expansion.knowledge_expansion.requests.get",
             return_value=mock_response,
-        ):
+        ) as mocked_get:
             expander = KnowledgeExpander()
             result = expander.add_website("example.com", category="accounting", description="test source")
             assert result["success"] is True
             assert result["content_length"] > 0
+            # Redirects must never be followed: a public URL could otherwise
+            # redirect to a link-local metadata endpoint.
+            assert mocked_get.call_args.kwargs["allow_redirects"] is False

@@ -55,37 +55,57 @@
               {% endif %}
             </td>
             <td class="text-center">
-              <form class="needs-validation d-inline" method="POST" action="{{ url_for('owner.tenant_ai_toggle', tenant_id=tenant.id|default(0)) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                <select name="ai_access_level" class="form-control form-control-sm d-inline-block erp-w-120" aria-label="ai access level">
-                  <option value="basic" {% if (tenant_ai_levels.get(tenant.id, 'execute') or 'execute')|lower == 'basic' %}selected{% endif %}>Basic</option>
-                  <option value="advanced" {% if (tenant_ai_levels.get(tenant.id, 'execute') or 'execute')|lower == 'advanced' %}selected{% endif %}>Advanced</option>
-                  <option value="execute" {% if (tenant_ai_levels.get(tenant.id, 'execute') or 'execute')|lower == 'execute' %}selected{% endif %}>Execute</option>
-                </select>
-                {% if tenant.enable_ai|default(false) %}
-                  <input type="hidden" name="enable_ai" value="0" aria-label="enable ai">
-                  <button type="submit" class="btn btn-outline-danger">
-                    <i class="fas fa-ban mr-1" aria-hidden="true"></i>{{ t('Disable_For_Tenant') }}
+              {# Three independent forms: saving the level or the privacy switch
+                 must never flip enable_ai (previously a hidden enable_ai field
+                 travelled with every submit, set to the opposite state). #}
+              <div class="d-flex flex-column align-items-center">
+                <form class="needs-validation mb-1" method="POST" action="{{ url_for('owner.tenant_ai_toggle', tenant_id=tenant.id|default(0)) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                  <input type="hidden" name="save_field" value="toggle">
+                  {% if tenant.enable_ai|default(false) %}
+                    <input type="hidden" name="enable_ai" value="0" aria-label="enable ai">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">
+                      <i class="fas fa-ban mr-1" aria-hidden="true"></i>{{ t('Disable_For_Tenant') }}
+                    </button>
+                  {% else %}
+                    <input type="hidden" name="enable_ai" value="1" aria-label="enable ai">
+                    <button type="submit" class="btn btn-sm btn-outline-success">
+                      <i class="fas fa-power-off mr-1" aria-hidden="true"></i>{{ t('Enable_For_Tenant') }}
+                    </button>
+                  {% endif %}
+                </form>
+                <form class="needs-validation mb-1 d-flex align-items-center" method="POST" action="{{ url_for('owner.tenant_ai_toggle', tenant_id=tenant.id|default(0)) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                  <input type="hidden" name="save_field" value="level">
+                  <select name="ai_access_level" class="form-control form-control-sm d-inline-block erp-w-120" aria-label="ai access level">
+                    <option value="basic" {% if (tenant_ai_levels.get(tenant.id, 'execute') or 'execute')|lower == 'basic' %}selected{% endif %}>Basic</option>
+                    <option value="advanced" {% if (tenant_ai_levels.get(tenant.id, 'execute') or 'execute')|lower == 'advanced' %}selected{% endif %}>Advanced</option>
+                    <option value="execute" {% if (tenant_ai_levels.get(tenant.id, 'execute') or 'execute')|lower == 'execute' %}selected{% endif %}>Execute</option>
+                  </select>
+                  <button type="submit" class="btn btn-sm btn-outline-primary ml-1" title="{{ t('Save') }}" aria-label="{{ t('Save') }} {{ t('Level') }}">
+                    <i class="fas fa-save" aria-hidden="true"></i>
                   </button>
-                {% else %}
-                  <input type="hidden" name="enable_ai" value="1" aria-label="enable ai">
-                  <button type="submit" class="btn btn-outline-success">
-                    <i class="fas fa-power-off mr-1" aria-hidden="true"></i>{{ t('Enable_For_Tenant') }}
-                  </button>
-                {% endif %}
-                <span class="d-inline-block align-middle ml-2" title="{{ t('AI_External_Sharing_Hint') }}">
-                  <input type="hidden" name="ai_external_sharing_enabled" value="0" aria-label="ai external sharing fallback">
-                  <span class="custom-control custom-switch custom-control-inline">
-                    <input type="checkbox" class="custom-control-input" id="extShare{{ tenant.id|default(0) }}"
-                           name="ai_external_sharing_enabled" value="1"
-                           {% if tenant.ai_external_sharing_enabled|default(true) %}checked{% endif %}
-                           aria-label="{{ t('AI_External_Sharing') }}">
-                    <label class="custom-control-label small" for="extShare{{ tenant.id|default(0) }}">
-                      <i class="fas fa-shield-alt mr-1 {% if tenant.ai_external_sharing_enabled|default(true) %}text-warning{% else %}text-success{% endif %}" aria-hidden="true"></i>{{ t('AI_External_Sharing') }}
-                    </label>
+                </form>
+                <form class="needs-validation d-flex align-items-center" method="POST" action="{{ url_for('owner.tenant_ai_toggle', tenant_id=tenant.id|default(0)) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                  <input type="hidden" name="save_field" value="privacy">
+                  <span title="{{ t('AI_External_Sharing_Hint') }}">
+                    <input type="hidden" name="ai_external_sharing_enabled" value="0" aria-label="ai external sharing fallback">
+                    <span class="custom-control custom-switch custom-control-inline">
+                      <input type="checkbox" class="custom-control-input" id="extShare{{ tenant.id|default(0) }}"
+                             name="ai_external_sharing_enabled" value="1"
+                             {% if tenant.ai_external_sharing_enabled|default(true) %}checked{% endif %}
+                             aria-label="{{ t('AI_External_Sharing') }}">
+                      <label class="custom-control-label small" for="extShare{{ tenant.id|default(0) }}">
+                        <i class="fas fa-shield-alt mr-1 {% if tenant.ai_external_sharing_enabled|default(true) %}text-warning{% else %}text-success{% endif %}" aria-hidden="true"></i>{{ t('AI_External_Sharing') }}
+                      </label>
+                    </span>
                   </span>
-                </span>
-              </form>
+                  <button type="submit" class="btn btn-sm btn-outline-secondary ml-1" title="{{ t('Save') }}" aria-label="{{ t('Save') }} {{ t('AI_External_Sharing') }}">
+                    <i class="fas fa-save" aria-hidden="true"></i>
+                  </button>
+                </form>
+              </div>
             </td>
           </tr>
           {% else %}

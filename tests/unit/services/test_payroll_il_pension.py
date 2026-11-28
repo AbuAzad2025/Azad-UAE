@@ -57,9 +57,11 @@ class TestIlPension:
         txn = _run_payroll(emp, tenant, db_session)
         assert txn.pension_amount == Decimal("360.000")  # 6% of 6000
         assert txn.pension_employer_amount == Decimal("390.000")  # 6.5% of 6000
-        # tax = 72000 annual -> 7200 - 6534 credit = 666/12 = 55.5
-        assert txn.income_tax_amount == Decimal("55.500")
-        assert txn.net_salary == Decimal("6000") - Decimal("210.000") - Decimal("360.000") - Decimal("55.500")
+        # IL 2026 BTL: 4.27% employee social on 6000 = 256.200.
+        assert txn.social_insurance_amount == Decimal("256.200")
+        # Tax is assessed on gross minus both employee-side statutory shares.
+        assert txn.income_tax_amount == Decimal("0.000")
+        assert txn.net_salary == Decimal("5383.800")
 
     def test_pension_zero_when_disabled(self, db_session, sample_branch, sample_tenant):
         tenant = sample_tenant
@@ -82,3 +84,36 @@ class TestIlPension:
         txn = _run_payroll(emp, tenant, db_session)
         assert txn.pension_amount == Decimal("0")
         assert txn.pension_employer_amount == Decimal("0")
+
+    def test_pension_defaults_on_when_flag_unset(self, db_session, sample_branch, sample_tenant):
+        """An unset tenant flag means the statutory default (IL: on)."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from models import Employee
+
+        tenant = sample_tenant
+        tenant.vat_country = "IL"
+        tenant.enable_tax = True
+        db_session.commit()
+        emp = Employee(
+            tenant_id=tenant.id,
+            branch_id=sample_branch.id,
+            name="IL Default Worker",
+            basic_salary=Decimal("6000"),
+            employment_type="salary",
+            is_national=False,
+        )
+        db_session.add(emp)
+        db_session.commit()
+
+        # The tenant row carries no enable_il_pension attribute at all (the
+        # switch was never set), so the country profile decides. Keep IL as the
+        # resolved country while the stubbed row has no pension flag.
+        with (
+            patch("utils.tax_settings.vat_country", return_value="IL"),
+            patch("services.payroll_service.db.session.get", return_value=SimpleNamespace()),
+        ):
+            txn = _run_payroll(emp, tenant, db_session)
+        assert txn.pension_amount == Decimal("360.000")
+        assert txn.pension_employer_amount == Decimal("390.000")

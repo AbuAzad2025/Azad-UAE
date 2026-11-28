@@ -15,7 +15,7 @@ Targets (production lines):
 - delete_entry posted/reversed guard (325-328) + linked-reversal guard
   (329-330).
 - get_entry_history missing-entry arc (375-377).
-- _log_audit user_id-None early return (396-397).
+- _log_audit user_id-None now records a system-actor audit row.
 - Helper methods: get_balance_status minor/major (445-453),
   can_be_modified/can_be_reversed/can_be_deleted (455-465).
 """
@@ -280,10 +280,23 @@ class TestReverseDeleteHistoryAudit:
         )
         assert AdvancedJournalEntryManager.get_entry_history(999, tenant_id=1) == []
 
-    def test_log_audit_none_user_returns_early(self, mocker):
+    def test_log_audit_none_user_uses_system_actor(self, mocker):
+        """An automated action is still audited, under a system actor.
+
+        The caller's ``user_id`` is no longer an authorisation to skip the
+        trail: attribution comes from the principal, or a seeded system user
+        when there is none.
+        """
         add = mocker.patch("services.advanced_journal_manager.db.session.add")
-        AdvancedJournalEntryManager._log_audit(1, "post", {"a": 1}, {"a": 2}, "r", None)
-        assert not add.called
+        mocker.patch.object(AdvancedJournalEntryManager, "_system_actor_id", return_value=42)
+        entry = SimpleNamespace(id=1, tenant_id=1, created_by=None)
+        AdvancedJournalEntryManager._log_audit(entry, "post", {"a": 1}, {"a": 2}, "r", None)
+        add.assert_called_once()
+        audit = add.call_args.args[0]
+        assert audit.journal_entry_id == 1
+        assert audit.tenant_id == 1
+        assert audit.action == "post"
+        assert audit.performed_by == 42
 
 
 class TestHelperMethods:

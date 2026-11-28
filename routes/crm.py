@@ -2,6 +2,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_babel import gettext
 from flask_login import current_user, login_required
 
+from models import CRMActivity
 from services.crm_lead_service import CRMLeadService
 from utils.api_response import error_response, success_response
 from utils.db_safety import atomic_transaction
@@ -30,17 +31,40 @@ def pipeline():
     )
 
 
+def _bounded_int(value, default=None, minimum=1, maximum=1000000):
+    """Query-string integers are untrusted: coerce and cap before querying."""
+    if value in (None, ""):
+        return default
+    try:
+        result = int(value)
+    except (TypeError, ValueError):
+        return default
+    return min(max(result, minimum), maximum)
+
+
 @crm_bp.route("/leads")
 @login_required
 @permission_required("crm.view")
 def leads_list():
-    leads = CRMLeadService.search_leads(dict(request.args), current_user)
+    filters = dict(request.args)
+    # Unknown or hostile values must never reach an int() conversion or an
+    # unbounded query: cap both the id filters and the page size.
+    for key in ("stage_id", "assigned_user_id"):
+        if key in filters:
+            filters[key] = _bounded_int(filters[key])
+    if "status" in filters and filters["status"] not in ("", "open", "won", "lost"):
+        filters["status"] = ""
+    per_page = _bounded_int(request.args.get("per_page"), default=200, minimum=1, maximum=200)
+    leads = CRMLeadService.search_leads(filters, current_user, per_page=per_page)
     tid = get_active_tenant_id(current_user)
     stages = CRMLeadService.tenant_stages(tid)
+    users = CRMLeadService.tenant_users_ordered(tid) if tid else []
     return render_template(
         "crm/leads_list.html",
         leads=leads,
         stages=stages,
+        users=users,
+        filters=dict(request.args),
     )
 
 
@@ -82,7 +106,24 @@ def lead_detail(lead_id):
     tid = get_active_tenant_id(current_user)
     stages = CRMLeadService.tenant_stages(tid)
     users = CRMLeadService.tenant_users(tid)
-    return render_template("crm/lead_form.html", lead=lead, stages=stages, users=users, view=True)
+    activities = (
+        CRMActivity.query.filter_by(tenant_id=lead.tenant_id, lead_id=lead.id)
+        .order_by(CRMActivity.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    customers = CRMLeadService.tenant_customers(tid)
+    teams = CRMLeadService.tenant_teams(tid)
+    return render_template(
+        "crm/lead_form.html",
+        lead=lead,
+        stages=stages,
+        users=users,
+        customers=customers,
+        teams=teams,
+        activities=activities,
+        view=True,
+    )
 
 
 @crm_bp.route("/leads/<int:lead_id>/edit", methods=["GET", "POST"])
@@ -115,6 +156,70 @@ def edit_lead(lead_id):
         users=users,
         teams=teams,
     )
+
+
+@crm_bp.route("/leads/<int:lead_id>/delete", methods=["POST"])
+@login_required
+@permission_required("crm.manage")
+def delete_lead(lead_id):
+    """Soft-delete a CRM lead so the delete buttons have a real endpoint."""
+    try:
+        with atomic_transaction("crm_delete_lead"):
+            CRMLeadService.soft_delete_lead(lead_id, current_user)
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+        return redirect(url_for("crm.leads_list"))
+
+    flash(gettext("تم حذف العميل المتوقع بنجاح"), "success")
+    return redirect(url_for("crm.leads_list"))
+
+
+@crm_bp.route("/leads/<int:lead_id>/restore", methods=["POST"])
+@login_required
+@permission_required("crm.manage")
+def restore_lead(lead_id):
+    """Undo a lead soft-delete without bypassing tenant/branch scoping."""
+    try:
+        with atomic_transaction("crm_restore_lead"):
+            CRMLeadService.restore_lead(lead_id, current_user)
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+        return redirect(url_for("crm.leads_list"))
+    flash(gettext("تمت استعادة العميل المتوقع بنجاح"), "success")
+    return redirect(url_for("crm.leads_list"))
+
+
+@crm_bp.route("/leads/<int:lead_id>/convert", methods=["POST"])
+@login_required
+@permission_required("crm.manage")
+def convert_lead(lead_id):
+    """Turn a qualified lead into a customer under crm.manage."""
+    try:
+        with atomic_transaction("crm_convert_lead"):
+            CRMLeadService.convert_to_customer(lead_id, current_user)
+    except ValueError as e:
+        flash(safe_error(e, context=__name__), "danger")
+        return redirect(url_for("crm.lead_detail", lead_id=lead_id))
+    flash(gettext("تم تحويل العميل المتوقع إلى عميل بنجاح"), "success")
+    return redirect(url_for("crm.lead_detail", lead_id=lead_id))
+
+
+@crm_bp.route("/api/activities/<int:activity_id>/done", methods=["POST"])
+@login_required
+@permission_required("crm.manage")
+def api_mark_activity_done(activity_id):
+    try:
+        with atomic_transaction("crm_activity_done"):
+            activity = CRMLeadService.mark_activity_done(activity_id, current_user)
+    except ValueError as e:
+        if request.is_json:
+            return error_response(message=str(e), status_code=400)
+        flash(safe_error(e, context=__name__), "danger")
+        return redirect(url_for("crm.leads_list"))
+    if request.is_json:
+        return success_response(data={"activity_id": activity.id, "is_done": True})
+    flash(gettext("تم تسجيل إتمام النشاط."), "success")
+    return redirect(url_for("crm.lead_detail", lead_id=activity.lead_id))
 
 
 @crm_bp.route("/api/move-stage", methods=["POST"])

@@ -5,13 +5,13 @@
 {% endblock %}
 {% block content %}
 <div class="container-fluid">
-  <ul class="nav nav-tabs mb-3">
-    <li class="nav-item"><a class="nav-link {% if tab != 'departments' %}active{% endif %}" href="#attendance" data-toggle="tab">{{ t('الحضور') }}</a></li>
-    <li class="nav-item"><a class="nav-link {% if tab == 'departments' %}active{% endif %}" href="#departments" data-toggle="tab">{{ t('الأقسام') }}</a></li>
+  <ul class="nav nav-tabs mb-3" id="hrTabs" role="tablist" aria-label="{{ t('الحضور والانصراف') }}">
+    <li class="nav-item"><a class="nav-link {% if tab != 'departments' %}active{% endif %}" id="attendance-tab" href="#attendance" data-toggle="tab" role="tab" aria-controls="attendance" aria-selected="{{ 'true' if tab != 'departments' else 'false' }}">{{ t('الحضور') }}</a></li>
+    <li class="nav-item"><a class="nav-link {% if tab == 'departments' %}active{% endif %}" id="departments-tab" href="#departments" data-toggle="tab" role="tab" aria-controls="departments" aria-selected="{{ 'true' if tab == 'departments' else 'false' }}">{{ t('الأقسام') }}</a></li>
     <li class="nav-item"><a class="nav-link" href="{{ url_for('hr.leaves_list') }}">{{ t('الإجازات') }}</a></li>
   </ul>
   <div class="tab-content">
-    <div class="tab-pane {% if tab != 'departments' %}active{% endif %}" id="attendance">
+    <div class="tab-pane {% if tab != 'departments' %}active{% endif %}" id="attendance" role="tabpanel" aria-labelledby="attendance-tab">
       <div class="row mb-3">
         <div class="col">
           <form method="POST" action="{{ url_for('hr.clock_in') }}"class="d-inline">
@@ -36,11 +36,11 @@
         <input name="date_from" id="attendance_date_from" type="date" class="form-control form-control-sm ml-2" value="{{ request.args.date_from }}">
         <label for="attendance_date_to" class="sr-only">{{ t('History') }} {{ t('End_2') }}</label>
         <input name="date_to" id="attendance_date_to" type="date" class="form-control form-control-sm ml-2" value="{{ request.args.date_to }}">
-        <button type="submit" class="btn btn-sm btn-primary" title="{{ t('Search') }}"><i class="fas fa-search" aria-hidden="true"></i></button>
+        <button type="submit" class="btn btn-sm btn-primary" title="{{ t('Search') }}" aria-label="{{ t('Search') }}"><i class="fas fa-search" aria-hidden="true"></i></button>
       </form>
       <div class="table-responsive">
         <table class="table table-bordered" id="attendanceTable">
-          <thead><tr><th>{{ t('User') }}</th><th>{{ t('Branch') }}</th><th>{{ t('Sign In') }}</th><th>{{ t('خروج') }}</th><th>{{ t('ساعات') }}</th><th>{{ t('Status_2') }}</th></tr></thead>
+          <thead><tr><th>{{ t('User') }}</th><th>{{ t('Branch') }}</th><th>{{ t('Sign In') }}</th><th>{{ t('خروج') }}</th><th>{{ t('ساعات') }}</th><th>{{ t('Status_2') }}</th>{% if current_user.has_permission('hr.manage') %}<th>{{ t('تصحيح') }}</th>{% endif %}</tr></thead>
           <tbody>
             {% for r in records %}
             <tr>
@@ -50,6 +50,18 @@
               <td>{{ r.check_out.strftime('%Y-%m-%d %H:%M') if r.check_out else '-' }}</td>
               <td>{{ r.work_hours or '-' }}</td>
               <td><span class="badge badge-{{ 'success' if r.state == 'validated' else 'secondary' }}">{{ t(r.state) }}</span></td>
+              {% if current_user.has_permission('hr.manage') %}
+              <td>
+                <form method="POST" action="{{ url_for('hr.correct_attendance', attendance_id=r.id) }}" class="form-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label class="sr-only" for="correction_hours_{{ r.id }}">{{ t('ساعات') }}</label>
+                  <input id="correction_hours_{{ r.id }}" type="number" name="work_hours" step="0.25" min="0.25" max="24" class="form-control form-control-sm" value="{{ r.work_hours or '' }}">
+                  <label class="sr-only" for="correction_reason_{{ r.id }}">{{ t('السبب') }}</label>
+                  <input id="correction_reason_{{ r.id }}" type="text" name="reason" maxlength="500" class="form-control form-control-sm" required placeholder="{{ t('السبب') }}">
+                  <button type="submit" class="btn btn-sm btn-warning" title="{{ t('تصحيح') }}" aria-label="{{ t('تصحيح') }}"><i class="fas fa-edit" aria-hidden="true"></i></button>
+                </form>
+              </td>
+              {% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -59,17 +71,35 @@
         {% endif %}
       </div>
     </div>
-    <div class="tab-pane {% if tab == 'departments' %}active{% endif %}" id="departments">
-      <button class="btn btn-success btn-sm mb-3" data-toggle="modal" data-target="#deptModal"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('قسم') }}</button>
+    <div class="tab-pane {% if tab == 'departments' %}active{% endif %}" id="departments" role="tabpanel" aria-labelledby="departments-tab">
+      {% if current_user.has_permission('hr.manage') %}
+      <button type="button" class="btn btn-success btn-sm mb-3" data-toggle="modal" data-target="#deptModal" aria-label="{{ t('قسم') }} {{ t('New') }}"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('قسم') }}</button>
+      {% endif %}
       <div class="table-responsive">
         <table class="table table-bordered">
-          <thead><tr><th>{{ t('Name') }}</th><th>{{ t('المدير') }}</th><th>{{ t('اللون') }}</th></tr></thead>
+          <thead><tr><th>{{ t('Name') }}</th><th>{{ t('المدير') }}</th><th>{{ t('اللون') }}</th><th>{{ t('Status_2') }}</th>{% if current_user.has_permission('hr.manage') %}<th>{{ t('Actions') }}</th>{% endif %}</tr></thead>
           <tbody>
             {% for d in departments %}
             <tr>
               <td>{{ d.name_ar or d.name }}</td>
               <td>{{ d.manager.name if d.manager else '-' }}</td>
-              <td><span style="display:inline-block;width:20px;height:20px;background:{{ d.color }};border-radius:4px"></span></td>
+              <td><span style="display:inline-block;width:20px;height:20px;background:{{ d.color | hex_color }};border-radius:4px"></span></td>
+              <td><span class="badge badge-{{ 'success' if d.is_active else 'secondary' }}">{{ t('نشط') if d.is_active else t('غير نشط') }}</span></td>
+              {% if current_user.has_permission('hr.manage') %}
+              <td>
+                <form method="POST" action="{{ url_for('hr.edit_department', department_id=d.id) }}" class="form-inline d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label class="sr-only" for="dept_edit_{{ d.id }}">{{ t('Name') }}</label>
+                  <input id="dept_edit_{{ d.id }}" type="text" name="name" maxlength="100" class="form-control form-control-sm" value="{{ d.name }}" required>
+                  <button type="submit" class="btn btn-sm btn-warning" title="{{ t('تعديل') }}" aria-label="{{ t('تعديل') }}"><i class="fas fa-edit" aria-hidden="true"></i></button>
+                </form>
+                <form method="POST" action="{{ url_for('hr.toggle_department', department_id=d.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="is_active" value="{{ '0' if d.is_active else '1' }}">
+                  <button type="submit" class="btn btn-sm btn-secondary" title="{{ t('تفعيل') if not d.is_active else t('إلغاء تفعيل') }}" aria-label="{{ t('تفعيل') if not d.is_active else t('إلغاء تفعيل') }}"><i class="fas fa-power-off" aria-hidden="true"></i></button>
+                </form>
+              </td>
+              {% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -99,5 +129,23 @@
 {% endblock %}
 {% block extra_js %}
 {% include 'partials/datatables_assets.html' %}
-<script nonce="{{ csp_nonce() }}">$(document).ready(()=> {if($.fn.DataTable&&!$.fn.DataTable.isDataTable('#attendanceTable')){$('#attendanceTable').DataTable({language:{url:{{ url_for("static", filename=("datatables/Arabic.json" if is_rtl else "datatables/English.json"))|tojson }}},pageLength:25})}});</script>
+<script nonce="{{ csp_nonce() }}">
+$(document).ready(()=> {
+  if($.fn.DataTable&&!$.fn.DataTable.isDataTable('#attendanceTable')){$('#attendanceTable').DataTable({language:{url:{{ url_for("static", filename=("datatables/Arabic.json" if is_rtl else "datatables/English.json"))|tojson }}},pageLength:25})}
+  const tabs = Array.from(document.querySelectorAll('#hrTabs [role="tab"]'));
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('keydown', (event) => {
+      const direction = event.key === 'ArrowRight' ? 1 : (event.key === 'ArrowLeft' ? -1 : 0);
+      if (!direction) return;
+      event.preventDefault();
+      const next = tabs[(index + direction + tabs.length) % tabs.length];
+      $(next).tab('show');
+      next.focus();
+    });
+    tab.addEventListener('shown.bs.tab', () => {
+      tabs.forEach((other) => other.setAttribute('aria-selected', String(other === tab)));
+    });
+  });
+});
+</script>
 {% endblock %}

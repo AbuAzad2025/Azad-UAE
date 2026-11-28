@@ -48,12 +48,34 @@ def _safe_vault_for_public(vault):
     return safe
 
 
+_BOT_UA_MARKERS = ("bot", "crawler", "spider", "slurp", "search engine", "bingpreview", "facebookexternalhit")
+
+
+def _is_human_request() -> bool:
+    """A crawler follows hreflang links without accepting a language cookie."""
+    ua = (request.headers.get("User-Agent") or "").lower()
+    return not any(marker in ua for marker in _BOT_UA_MARKERS)
+
+
+def _remember_donate_form() -> None:
+    """Keep the submitted donor fields for the redirect after a validation error."""
+    session["_donate_form_data"] = {
+        "amount": (request.form.get("amount") or "")[:40],
+        "payment_method": (request.form.get("payment_method") or "bank_transfer")[:40],
+        "donor_name": (request.form.get("donor_name") or "")[:100],
+        "donor_email": (request.form.get("donor_email") or "")[:120],
+        "donor_message": (request.form.get("donor_message") or "")[:500],
+    }
+
+
 @public_bp.route("/")
 def landing():
     """Root — marketing landing for visitors, dashboard redirect for authenticated users.
 
-    ``?lang=`` renders the requested language directly (no session write) so
-    hreflang variants stay indexable for cookieless clients.
+    ``?lang=`` still renders the requested language for every client (so the
+    hreflang variants stay indexable), and a human visitor's choice is also
+    persisted into the session. Crawlers are not given a cookie: they keep
+    following the explicit hreflang URL on each request.
     """
     from flask_login import current_user
 
@@ -62,6 +84,8 @@ def landing():
     lang = request.args.get("lang")
     if lang not in ("ar", "en"):
         lang = session.get("language", "ar")
+    elif _is_human_request():
+        session["language"] = lang
     packages = _public_plans()
 
     return render_template("public/landing.html", packages=packages, is_en=lang == "en", active_stores=_active_stores())
@@ -167,11 +191,15 @@ def donate_azad():
         from flask import abort
 
         abort(404)
+    # A rejected submission is redirected back here. Bring the donor's own
+    # values back with it so they only have to fix the field that failed.
+    form_data = session.pop("_donate_form_data", None) or {}
     return render_template(
         "public/donate_azad.html",
         vault=_safe_vault_for_public(vault),
         lang=lang,
         is_en=lang == "en",
+        form_data=form_data,
     )
 
 
@@ -224,11 +252,13 @@ def donate_azad_submit():
         # A validator's message is guidance for the donor, not a crash. The
         # governance layer logs it while showing the message as written.
         refuse(exc, context=__name__, category="validation")
+        _remember_donate_form()
         return redirect(url_for("public.donate_azad"))
     except Exception:
         import logging
 
         logging.getLogger(__name__).exception("Donation submit failed")
+        _remember_donate_form()
         flash(
             gettext("تعذر إرسال التبرع.") if not is_en else "Could not submit donation.",
             "danger",
@@ -394,6 +424,22 @@ Last update: 2026
     return Response(humans_content, mimetype="text/plain")
 
 
+@public_bp.route("/track", methods=["GET"])
+@limiter.limit("30 per minute")
+def track_lookup():
+    """GET lookup form — redirect to the canonical tracking URL."""
+    tn = (request.args.get("tracking_number") or "").strip()
+    if not tn:
+        return render_template(
+            "public/track_shipment.html",
+            shipment=None,
+            tracking_number="",
+            carrier_result=None,
+            events=[],
+        )
+    return redirect(url_for("public.track_shipment", tracking_number=tn))
+
+
 @public_bp.route("/track/<tracking_number>")
 @limiter.limit("30 per minute")
 def track_shipment(tracking_number):
@@ -405,7 +451,15 @@ def track_shipment(tracking_number):
         abort(404)
     shipment = Shipment.query.filter_by(tracking_number=tn).first()
     if shipment is None:
-        abort(404)
+        # Still a 404 for machines, but a helpful page for the human who
+        # mistyped a number: the lookup form and a route back are on the page.
+        return render_template(
+            "public/track_shipment.html",
+            shipment=None,
+            tracking_number=tn,
+            carrier_result=None,
+            events=[],
+        ), 404
 
     # Carrier sync (best-effort, no commit)
     carrier_result = None
@@ -423,6 +477,7 @@ def track_shipment(tracking_number):
     return render_template(
         "public/track_shipment.html",
         shipment=shipment,
+        tracking_number=tn,
         carrier_result=carrier_result,
         events=events,
     )

@@ -75,6 +75,42 @@
 		});
 	}
 
+	/**
+	 * Terminal actions (close, return, refund, cancel) are irreversible and post
+	 * to the GL. The page supplies a translated, action-specific message on
+	 * `data-confirm`; the form is only submitted once the operator accepts it.
+	 */
+	function initConfirmations(root) {
+		root.querySelectorAll("form[data-confirm]").forEach((form) => {
+			form.addEventListener("submit", (event) => {
+				if (form.dataset.confirmed === "1") return;
+				if (!window.confirm(form.dataset.confirm || "")) {
+					event.preventDefault();
+					return;
+				}
+				form.dataset.confirmed = "1";
+			});
+		});
+	}
+
+	/**
+	 * A job waiting for the customer cannot start on a status change alone.
+	 * The server enforces the recorded approval; this only tells the operator
+	 * before they submit a status they will be refused.
+	 */
+	function initApprovalHint(root) {
+		root.querySelectorAll("[data-maintenance-status-form]").forEach((form) => {
+			const select = form.querySelector("select[name='status']");
+			const hint = form.querySelector("[data-approval-hint]");
+			if (!select || !hint) return;
+			const update = () => {
+				hint.hidden = select.value !== "waiting_approval";
+			};
+			select.addEventListener("change", update);
+			update();
+		});
+	}
+
 	/** The warranty tag legend mirrors the settings page's colour choices. */
 	function initWarrantyLegend(root) {
 		root.querySelectorAll("[data-warranty-legend]").forEach((legend) => {
@@ -88,6 +124,8 @@
 		document.querySelectorAll("[data-maintenance-root]").forEach((root) => {
 			initLineRows(root);
 			initDiscountMode(root);
+			initConfirmations(root);
+			initApprovalHint(root);
 			initWarrantyLegend(root);
 		});
 	}

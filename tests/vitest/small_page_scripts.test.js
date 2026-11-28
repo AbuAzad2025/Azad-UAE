@@ -90,14 +90,15 @@ describe('landing.js', () => {
     vi.resetModules();
   });
 
-  it('smooth-scrolls to a matching anchor', async () => {
+  it('delegates smooth scrolling to landing.html instead of binding it here', async () => {
     await import('../../static/js/landing.js');
     const anchor = document.querySelector('a[href="#pricing"]');
     const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
     anchor.dispatchEvent(ev);
-    expect(ev.defaultPrevented).toBe(true);
-    expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth' });
-    expect(scrollSpy.mock.instances[0]).toBe(document.querySelector('#pricing'));
+    // landing.js only closes the sidebar; the inline bootstrap in landing.html
+    // owns smooth scrolling so anchors are not double-bound.
+    expect(ev.defaultPrevented).toBe(false);
+    expect(scrollSpy).not.toHaveBeenCalled();
   });
 
   it('does not scroll when the target is missing', async () => {
@@ -107,28 +108,21 @@ describe('landing.js', () => {
     expect(scrollSpy).not.toHaveBeenCalled();
   });
 
-  it('initialises feature/price cards hidden and observes them', async () => {
+  it('leaves scroll-reveal to the landing.html inline bootstrap', async () => {
     await import('../../static/js/landing.js');
     const fc = document.querySelector('#fc1');
     const pc = document.querySelector('#pc1');
-    expect(fc.style.opacity).toBe('0');
-    expect(fc.style.transform).toBe('translateY(50px)');
-    expect(pc.style.opacity).toBe('0');
-    expect(observed).toContain(fc);
-    expect(observed).toContain(pc);
+    expect(fc.style.opacity).toBe('');
+    expect(fc.style.transform).toBe('');
+    expect(pc.style.opacity).toBe('');
+    expect(observed).toHaveLength(0);
+    expect(observerCb).toBeNull();
   });
 
-  it('reveals observed cards when intersecting', async () => {
+  it('does not register an IntersectionObserver callback from landing.js', async () => {
     await import('../../static/js/landing.js');
-    const fc = document.querySelector('#fc1');
-    const pc = document.querySelector('#pc1');
-    observerCb([
-      { isIntersecting: true, target: fc },
-      { isIntersecting: false, target: pc },
-    ]);
-    expect(fc.style.opacity).toBe('1');
-    expect(fc.style.transform).toBe('translateY(0)');
-    expect(pc.style.opacity).toBe('0');
+    expect(observerCb).toBeNull();
+    expect(observed).toHaveLength(0);
   });
 
   it('opens the sidebar via the open button', async () => {

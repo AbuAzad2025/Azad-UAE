@@ -458,6 +458,21 @@ class PurchaseService:
             },
         ]
 
+        # Excise is an import tax, not part of the shelf cost: total_landed_cost
+        # excludes it, but the AP credit above includes it. Debit the duty
+        # unconditionally, whatever the landed-cost capitalisation setting.
+        if purchase.excise_amount > 0:
+            lines.append(
+                {
+                    "account": GLService.get_account_code_for_concept(
+                        "EXCISE_DUTY", tenant_id=tenant_id, branch_id=purchase_branch_id
+                    ),
+                    "concept_code": "EXCISE_DUTY",
+                    "debit": purchase.excise_amount,
+                    "description": gettext(f"رسوم انتقائية - {purchase.purchase_number}"),
+                }
+            )
+
         # إذا كانت التكاليف الإضافية لا تُرسمل، فترحيلها إلى حساباتها المناسبة
         if not capitalize_landed and total_landed > 0:
             if purchase.freight > 0:
@@ -480,17 +495,6 @@ class PurchaseService:
                         "concept_code": "CUSTOMS_DUTY",
                         "debit": purchase.customs_duty,
                         "description": gettext(f"رسوم جمركية - {purchase.purchase_number}"),
-                    }
-                )
-            if purchase.excise_amount > 0:
-                lines.append(
-                    {
-                        "account": GLService.get_account_code_for_concept(
-                            "EXCISE_DUTY", tenant_id=tenant_id, branch_id=purchase_branch_id
-                        ),
-                        "concept_code": "EXCISE_DUTY",
-                        "debit": purchase.excise_amount,
-                        "description": gettext(f"رسوم انتقائية - {purchase.purchase_number}"),
                     }
                 )
             if purchase.insurance > 0:
@@ -927,25 +931,59 @@ class PurchaseService:
         user_id: int | None = None,
     ):
         """Create a quick purchase with single line item (for AI wizard flows).
-        Returns the created purchase with stock addition."""
+
+        This is the same money path as :meth:`create_purchase`: stock, AP, VAT
+        and the supplier sub-ledger all move together in the caller's atomic
+        transaction. A purchase with no warehouse is left unposted, matching
+        the legacy "no warehouse, no stock" behaviour, rather than posting a
+        half entry.
+        """
         from models import Purchase, PurchaseLine, Warehouse
 
-        supplier = Supplier.query.filter_by(id=supplier_id).first()
+        wh = Warehouse.query.filter_by(tenant_id=tenant_id, is_active=True).first() if tenant_id else None
+        # Never fall back to a global lookup once a tenant is scoped — that
+        # would silently post another tenant's supplier to this tenant's AP.
+        if tenant_id:
+            supplier = Supplier.query.filter_by(id=supplier_id, tenant_id=tenant_id).first()
+        else:
+            supplier = Supplier.query.filter_by(id=supplier_id).first()
+
+        line_total = (Decimal(str(unit_cost)) * Decimal(str(quantity))).quantize(
+            Decimal("0.001"), rounding=ROUND_HALF_UP
+        )
         purchase = Purchase(
             supplier_id=supplier_id,
             purchase_number=generate_number("PUR", Purchase, "purchase_number", tenant_id=tenant_id),
             supplier_name=supplier.name if supplier else "",
             supplier_phone=supplier.phone if supplier else None,
             supplier_email=supplier.email if supplier else None,
-            total_amount=Decimal(str(unit_cost)) * Decimal(str(quantity)),
-            amount=Decimal(str(unit_cost)) * Decimal(str(quantity)),
-            amount_aed=Decimal(str(unit_cost)) * Decimal(str(quantity)),
+            total_amount=line_total,
+            amount=line_total,
+            amount_aed=line_total,
             currency="AED",
             exchange_rate=1,
             user_id=user_id,
         )
         if tenant_id:
             purchase.tenant_id = tenant_id
+        if wh:
+            purchase.warehouse_id = wh.id
+            if getattr(wh, "branch_id", None):
+                purchase.branch_id = wh.branch_id
+        # Statutory rate and VAT-inclusive pricing come from the tenant, never
+        # from the wizard payload — the same defaults create_purchase uses.
+        try:
+            purchase.tax_rate = normalize_tax_rate(None, tenant_id) if tenant_id else Decimal("0")
+            from utils.tax_settings import get_prices_include_vat
+
+            purchase.prices_include_vat = get_prices_include_vat(
+                tenant_id=tenant_id, branch_id=getattr(wh, "branch_id", None) if wh else None
+            )
+        except Exception:
+            current_app.logger.warning("Quick purchase tax profile resolution failed; using zero VAT", exc_info=True)
+            purchase.tax_rate = Decimal("0")
+            purchase.prices_include_vat = False
+
         db.session.add(purchase)
         db.session.flush()
 
@@ -955,22 +993,74 @@ class PurchaseService:
             product_id=product_id,
             quantity=quantity,
             unit_cost=Decimal(str(unit_cost)),
-            line_total=Decimal(str(unit_cost)) * Decimal(str(quantity)),
-            amount_aed=Decimal(str(unit_cost)) * Decimal(str(quantity)) * Decimal(str(purchase.exchange_rate or 1)),
+            line_total=line_total,
+            amount_aed=line_total * Decimal(str(purchase.exchange_rate or 1)),
         )
         db.session.add(purchase_line)
         db.session.flush()
+        if purchase_line not in purchase.lines:
+            purchase.lines.append(purchase_line)
 
-        wh = Warehouse.query.filter_by(tenant_id=tenant_id, is_active=True).first() if tenant_id else None
-        if wh:
-            StockService.add_stock(
-                product_id=product_id,
-                quantity=quantity,
-                reference_type=GLRef.PURCHASE,
-                reference_id=purchase.id,
-                warehouse_id=wh.id,
+        if wh is None:
+            return purchase
+
+        purchase.subtotal = line_total
+        purchase.calculate_totals()
+
+        StockService.add_stock(
+            product_id=product_id,
+            quantity=quantity,
+            reference_type=GLRef.PURCHASE,
+            reference_id=purchase.id,
+            warehouse_id=wh.id,
+        )
+
+        GLService.ensure_core_accounts(tenant_id=tenant_id)
+        inventory_debit = max((purchase.taxable_amount or Decimal("0")), Decimal("0"))
+        gl_lines = [
+            {
+                "account": GLService.get_account_code_for_concept(
+                    "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=purchase.branch_id
+                ),
+                "concept_code": "INVENTORY_ASSET",
+                "debit": inventory_debit,
+                "description": gettext(f"شراء بضاعة {purchase.purchase_number}"),
+            },
+            {
+                "account": GLService.get_account_code_for_concept(
+                    "AP", tenant_id=tenant_id, branch_id=purchase.branch_id
+                ),
+                "concept_code": "AP",
+                "credit": purchase.total_amount,
+                "description": gettext(f"ذمم دائنة - مورد: {purchase.supplier_name}"),
+            },
+        ]
+        if purchase.tax_amount > Decimal("0"):
+            gl_lines.append(
+                {
+                    "account": GLService.get_account_code_for_concept(
+                        "VAT_INPUT", tenant_id=tenant_id, branch_id=purchase.branch_id
+                    ),
+                    "concept_code": "VAT_INPUT",
+                    "debit": purchase.tax_amount,
+                    "description": gettext(f"ضريبة مدخلات (شراء) {purchase.purchase_number}"),
+                }
             )
+        post_or_fail(
+            gl_lines,
+            description=f"Purchase {purchase.purchase_number}",
+            reference_type=GLRef.PURCHASE,
+            reference_id=purchase.id,
+            currency=purchase.currency,
+            exchange_rate=purchase.exchange_rate,
+            branch_id=purchase.branch_id,
+            tenant_id=tenant_id,
+        )
 
+        if supplier:
+            supplier.apply_purchase(purchase.amount_aed)
+
+        db.session.flush()
         return purchase
 
     @staticmethod

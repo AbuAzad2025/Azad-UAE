@@ -28,6 +28,12 @@ def is_global_user(user=None):
     if not user or not getattr(user, "is_authenticated", False):
         return False
 
+    # A platform role only grants global branch scope when it is genuinely
+    # platform-level (tenant-less). A tenant-bound owner/developer must stay
+    # inside their own branch scope like any other tenant user.
+    if getattr(user, "tenant_id", None) is not None:
+        return False
+
     if getattr(user, "is_owner", False):
         return True
 
@@ -231,10 +237,20 @@ def get_accessible_warehouse_ids(user=None):
     return [warehouse.id for warehouse in get_accessible_warehouses(user)]
 
 
-def get_branch_stock_map(product_ids=None, warehouse_ids=None):
+def get_branch_stock_map(product_ids=None, warehouse_ids=None, user=None):
+    """Aggregate stock by product across the given warehouses.
+
+    When ``user`` is supplied the warehouse list is intersected with that
+    user's accessible warehouses, so a caller-supplied id can never widen the
+    scope of the stock figures. Callers that do not pass ``user`` keep the
+    historical behaviour (their warehouse list is already scoped upstream).
+    """
     from models import StockMovement
 
     warehouse_ids = list(warehouse_ids or [])
+    if user is not None:
+        accessible = set(get_accessible_warehouse_ids(user))
+        warehouse_ids = [wid for wid in warehouse_ids if wid in accessible]
     if not warehouse_ids:
         return {}
 

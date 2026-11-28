@@ -31,9 +31,15 @@ def _resolve_user(user=None):
 
 
 def is_platform_owner(user=None) -> bool:
-    """Platform operator (Azad) — may switch active tenant."""
-    user = _resolve_user(user)
-    return bool(user and getattr(user, "is_authenticated", False) and getattr(user, "is_owner", False))
+    """Platform operator (Azad) — may switch active tenant.
+
+    Delegates to the single ownership predicate so a tenant-scoped
+    ``is_owner`` user can never become a platform owner here while the route
+    guards correctly refuse them.
+    """
+    from utils.auth_helpers import is_global_owner_user
+
+    return is_global_owner_user(_resolve_user(user))
 
 
 def is_global_tenant_user(user=None) -> bool:
@@ -276,12 +282,23 @@ def set_active_tenant(tenant_id, user=None):
     if not user or not getattr(user, "is_authenticated", False):
         raise ValueError("Unauthenticated users cannot set tenant_id")
 
-    # Platform owner may set any active tenant
-    if is_platform_owner(user):
+    from utils.auth_helpers import is_platform_role_slug
+
+    slug = getattr(getattr(user, "role", None), "slug", None)
+    own_tenant_id = getattr(user, "tenant_id", None)
+    # A developer/owner/super_admin role that has been attached to a tenant is
+    # a tenant user, not a platform operator. It must never use the owner's
+    # tenant-switch privilege simply because of its slug.
+    tenant_bound_platform_role = is_platform_role_slug(slug) and own_tenant_id is not None
+
+    # Platform owner (tenantless) may set any active tenant; everyone else —
+    # including a tenant-bound platform-ish role — is locked to their tenant.
+    platform_owner = is_platform_owner(user) and not tenant_bound_platform_role
+    if platform_owner:
         pass  # Allow platform owner to set any tenant
     else:
         # Normal user may only set their own user.tenant_id
-        user_tenant_id = user.tenant_id if user is not None else None
+        user_tenant_id = own_tenant_id
         if user_tenant_id is None:
             raise ValueError("Normal users must have a tenant_id")
         try:
@@ -295,7 +312,10 @@ def set_active_tenant(tenant_id, user=None):
                 event="cross_tenant_attempt",
                 attempted_tenant_id=tenant_id,
                 user_id=getattr(user, "id", None),
+                platform_role_slug=slug if tenant_bound_platform_role else None,
             )
+            if tenant_bound_platform_role:
+                raise ValueError("Tenant-bound platform roles cannot switch tenants")
             raise ValueError("Normal users can only set their own tenant_id")
 
     # Validate tenant exists and is active

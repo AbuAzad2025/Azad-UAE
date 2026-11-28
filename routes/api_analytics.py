@@ -13,6 +13,14 @@ from utils.decorators import permission_required
 api_analytics_bp = Blueprint("api_analytics", __name__, url_prefix="/api/analytics")
 
 
+def _clamp_int(value, default: int, low: int, high: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(low, min(parsed, high))
+
+
 @api_analytics_bp.route("/overdue-payments")
 @login_required
 @permission_required("view_reports")
@@ -34,6 +42,7 @@ def overdue_payments():
 @api_analytics_bp.route("/daily-stats")
 @login_required
 @permission_required("view_reports")
+@limiter.limit("50 per minute")
 @cached_query(timeout=60, key_prefix="daily_stats")
 def daily_stats():
     today = datetime.now().date()
@@ -58,9 +67,10 @@ def daily_stats():
 @api_analytics_bp.route("/top-customers")
 @login_required
 @permission_required("view_reports")
+@limiter.limit("50 per minute")
 @cached_query(timeout=600, key_prefix="top_customers")
 def top_customers():
-    limit = request.args.get("limit", 10, type=int)
+    limit = _clamp_int(request.args.get("limit"), 10, 1, 100)
 
     customers = PlatformQueryService.analytics_top_customers(current_user, limit)
 
@@ -83,6 +93,7 @@ def top_customers():
 @api_analytics_bp.route("/low-stock-products")
 @login_required
 @permission_required("view_reports")
+@limiter.limit("50 per minute")
 @cached_query(timeout=120, key_prefix="low_stock_products")
 def low_stock_products():
     products = PlatformQueryService.analytics_low_stock_products(current_user)
@@ -107,9 +118,10 @@ def low_stock_products():
 @api_analytics_bp.route("/revenue-trend")
 @login_required
 @permission_required("view_reports")
+@limiter.limit("50 per minute")
 @cached_query(timeout=300, key_prefix="revenue_trend")
 def revenue_trend():
-    days = request.args.get("days", 30, type=int)
+    days = _clamp_int(request.args.get("days"), 30, 1, 365)
     since = datetime.now() - timedelta(days=days)
 
     daily_revenue = PlatformQueryService.analytics_revenue_trend_rows(current_user, since)

@@ -86,22 +86,28 @@
         {% endif %}
       </form>
       <div class="btn-group">
-        <button type="button" class="btn btn-outline-primary active" id="filterAll">
+        <button type="button" class="btn btn-outline-primary active" id="filterAll" aria-pressed="true" data-movement-filter="">
           <i class="fas fa-list mr-1" aria-hidden="true"></i>{{ t('filter_all') }}
         </button>
-        <button type="button" class="btn btn-outline-success" id="filterIn">
+        <button type="button" class="btn btn-outline-success" id="filterIn" aria-pressed="false" data-movement-filter="in">
           <i class="fas fa-arrow-down mr-1" aria-hidden="true"></i>{{ t('movement_type_in') }}
         </button>
-        <button type="button" class="btn btn-outline-danger" id="filterOut">
+        <button type="button" class="btn btn-outline-danger" id="filterOut" aria-pressed="false" data-movement-filter="out">
           <i class="fas fa-arrow-up mr-1" aria-hidden="true"></i>{{ t('movement_type_out') }}
         </button>
-        <button type="button" class="btn btn-outline-warning" id="filterAdjust">
+        <button type="button" class="btn btn-outline-warning" id="filterAdjust" aria-pressed="false" data-movement-filter="adjustment">
           <i class="fas fa-edit mr-1" aria-hidden="true"></i>{{ t('movement_type_adjustment') }}
         </button>
       </div>
     </div>
   </div>
   <div class="card-body">
+    {% if not movements %}
+    <div class="text-center text-muted py-5" role="status">
+      <i class="fas fa-exchange-alt fa-3x mb-3 d-block text-muted" aria-hidden="true"></i>
+      {{ t('no_products_found') }}
+    </div>
+    {% else %}
     <div class="table-responsive">
       <table id="movementsTable" class="table table-hover">
         <thead class="ic-mov-header">
@@ -204,6 +210,7 @@
         </tbody>
       </table>
     </div>
+    {% endif %}
 
     {% if pagination %}
     {% set endpoint = 'warehouse.movements' %}
@@ -223,7 +230,7 @@ $(document).ready(() => {
       placeholder: $('#warehouseFilter').data('placeholder') || '{{ t('filter_by_warehouse') }}',
       allowClear: true,
       width: 'resolve',
-      dir: 'rtl'
+      dir: document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr'
     });
   }
 
@@ -240,29 +247,20 @@ $(document).ready(() => {
     ]
   });
 
-  // Filter buttons by data-type attribute instead of translated text
-  $('#filterAll').on('click', function() {
-    table.column(2).search('').draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
+  // Filter on the machine-readable data-type on each row, never on the
+  // translated movement label (which changes with the UI language).
+  let movementTypeFilter = '';
+  $.fn.dataTable.ext.search.push((settings, data, dataIndex) => {
+    if (settings.nTable.id !== 'movementsTable' || !movementTypeFilter) return true;
+    const row = table.row(dataIndex).node();
+    return $(row).attr('data-type') === movementTypeFilter;
   });
 
-  $('#filterIn').on('click', function() {
-    table.column(2).search('in').draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-  });
-
-  $('#filterOut').on('click', function() {
-    table.column(2).search('out').draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-  });
-
-  $('#filterAdjust').on('click', function() {
-    table.column(2).search('adjustment').draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
+  $('[data-movement-filter]').on('click', function() {
+    movementTypeFilter = $(this).data('movement-filter') || '';
+    $('[data-movement-filter]').removeClass('active').attr('aria-pressed', 'false');
+    $(this).addClass('active').attr('aria-pressed', 'true');
+    table.draw();
   });
 });
 </script>

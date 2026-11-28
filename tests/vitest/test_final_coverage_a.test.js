@@ -245,7 +245,7 @@ describe("quotation-form.js", () => {
           <option value="w1" selected>W1</option>
           <option value="w2">W2</option>
         </select>
-        <input name="form-0-unit_price">
+        <input name="lines-0-unit_price">
         <div class="price-hint">
           <span class="cost-val"></span>
           <span class="margin-val"></span>
@@ -259,7 +259,7 @@ describe("quotation-form.js", () => {
       <div class="quotation-line" data-index="__IDX__">
         <select class="product-select" data-line="__IDX__"></select>
         <select class="wh-select" data-line="__IDX__"><option value="w2" selected>W2</option></select>
-        <input name="form-__IDX__-unit_price">
+        <input name="lines-__IDX__-unit_price">
         <div class="price-hint">
           <span class="cost-val"></span><span class="margin-val"></span>
           <button type="button" class="use-cost-margin"></button>
@@ -451,7 +451,11 @@ describe("quotation-form.js", () => {
     expect(document.querySelector('.quotation-line[data-index="3"]')).not.toBeNull();
 
     window.removeLine(0);
-    expect(document.querySelector('.quotation-line[data-index="0"]')).toBeNull();
+    // Indices are renumbered after deletion so the route parser (which collects
+    // every numeric suffix) never drops the surviving lines.
+    const survivor = document.querySelector('#lines-container .quotation-line[data-index="0"]');
+    expect(survivor).not.toBeNull();
+    expect(survivor.querySelector('[name^="lines-0-"]')).not.toBeNull();
     // removing a missing index is a no-op
     expect(() => window.removeLine(999)).not.toThrow();
   });

@@ -204,17 +204,17 @@
   <tbody>
     {% for t_row in transactions %}
     <tr>
-      <td>
+      <td class="date"><bdi dir="ltr">
         {% if t_row.date is string %}{{ t_row.date }}
         {% elif t_row.date and t_row.date.strftime %}{{ t_row.date.strftime('%Y-%m-%d') }}
         {% else %}—{% endif %}
-      </td>
-      <td class="code">{{ t_row.reference | default('—', true) }}</td>
+      </bdi></td>
+      <td class="code"><bdi dir="ltr">{{ t_row.reference | default('—', true) }}</bdi></td>
       <td>{{ t_row.type | default('—', true) }}</td>
       <td>{{ t_row.description | default('—', true) }}</td>
-      <td class="amount-cell">{% if t_row.debit %}{{ format_currency(t_row.debit, currency) }}{% else %}—{% endif %}</td>
-      <td class="amount-cell">{% if t_row.credit %}{{ format_currency(t_row.credit, currency) }}{% else %}—{% endif %}</td>
-      <td class="amount-cell font-bold">{{ format_currency(t_row.balance, currency) }}</td>
+      <td class="amount-cell">{% if t_row.debit %}<bdi dir="ltr">{{ format_currency(t_row.debit, currency) }}</bdi>{% else %}—{% endif %}</td>
+      <td class="amount-cell">{% if t_row.credit %}<bdi dir="ltr">{{ format_currency(t_row.credit, currency) }}</bdi>{% else %}—{% endif %}</td>
+      <td class="amount-cell font-bold"><bdi dir="ltr">{{ format_currency(t_row.balance, currency) }}</bdi></td>
     </tr>
     {% else %}
     <tr>
@@ -223,7 +223,7 @@
     {% endfor %}
     <tr style="background:#e2e8f0;">
       <td colspan="6" class="text-center font-bold">{{ t('final_balance') }}</td>
-      <td class="amount-cell font-bold">{{ format_currency(final_balance, currency) }}</td>
+      <td class="amount-cell font-bold"><bdi dir="ltr">{{ format_currency(final_balance, currency) }}</bdi></td>
     </tr>
   </tbody>
 </table>

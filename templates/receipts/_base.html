@@ -16,8 +16,8 @@
 <style nonce="{{ csp_nonce() }}">
   :root {
     /* ألوان افتراضية - تُعاد تعريفها في كل تنويع */
-    --header-color: {{ settings.header_color or '#28a745' }};
-    --accent-color: {{ settings.accent_color or '#20c997' }};
+    --header-color: {{ (settings.header_color or '#28a745') | hex_color }};
+    --accent-color: {{ (settings.accent_color or '#20c997') | hex_color }};
     --font-family: 'Tajawal', 'Arial', sans-serif;
     --font-size-base: 9px;
   }
@@ -30,6 +30,10 @@
 {% endblock %}
 
 {% block content %}
+{# Derive incoming/outgoing from the stored receipt direction when the route
+   doesn't pass it explicitly — otherwise every voucher prints as "payment". #}
+{% set is_incoming = is_incoming if (is_incoming is defined) else (receipt.direction is defined and receipt.direction != 'outgoing') %}
+
 {# =============================================================================
    HEADER — الهيدر المشترك (شعار، بيانات الشركة، الفرع)
    ============================================================================= #}
@@ -81,9 +85,9 @@
    AMOUNT DISPLAY — عرض المبلغ
    ============================================================================= #}
 {{ render_voucher_amount_box(
-     amount=receipt.base_amount,
+     amount=receipt.amount,
      currency=receipt.currency or tenant_default_currency,
-     amount_words=amount_in_words,
+     amount_words=none,
      label=t('Amount_Received') if is_incoming else t('Amount_Paid')
    ) }}
 
@@ -182,6 +186,8 @@
   <p>✨ {{ t('We_Wish_You_Excellent_Experience') }} ✨</p>
   {% if settings and settings.website and settings.website != 'None' %}<p class="p-mt-4">🌐 {{ settings.website }}</p>{% endif %}
 
+  {# Audit meta (printed-by + timestamp) is added once by layouts/base_print.html. #}
+
   {% if settings and (settings.facebook_url or settings.instagram_url or settings.whatsapp_number) %}
   <div class="p-actions">
     {% if settings.facebook_url %}<a href="{{ settings.facebook_url }}" class="p-social-fb">Facebook</a>{% endif %}
@@ -191,19 +197,10 @@
   {% endif %}
 </div>
 
-{# Watermark #}
+{# Watermark — single source (the second identical block was removed). #}
 {% if settings and settings.enable_watermark %}
   {% if settings.watermark_image_path %}
-    <div class="watermark-img"><img src="{{ url_for('static', filename=settings.watermark_image_path) }}" alt="Watermark"></div>
-  {% elif settings.watermark_text %}
-    <div class="watermark-text">{{ settings.watermark_text }}</div>
-  {% endif %}
-{% endif %}
-
-{# Watermark #}
-{% if settings and settings.enable_watermark %}
-  {% if settings.watermark_image_path %}
-    <div class="watermark-img"><img src="{{ url_for('static', filename=settings.watermark_image_path) }}" alt="Watermark"></div>
+    <div class="watermark-img"><img src="{{ url_for('static', filename=settings.watermark_image_path) }}" alt="{{ t('Watermark') }}"></div>
   {% elif settings.watermark_text %}
     <div class="watermark-text">{{ settings.watermark_text }}</div>
   {% endif %}

@@ -48,11 +48,22 @@
       </div>
     </div>
     <h5 class="mb-3">{{ t('Budget Lines') }}</h5>
+    {% set existing_lines = budget.lines if budget else [] %}
     <div id="budget-lines">
+      {# Render every persisted line. The route parses only submitted rows and the
+         service replaces the whole collection, so omitting them deletes them. #}
+      {% for line in existing_lines %}
       <div class="row g-2 mb-2 budget-line-row">
-        <div class="col-md-3"><input type="text" name="line_0_account_code" class="form-control" aria-label="{{ t('Account Code') }}" placeholder="{{ t('Account Code') }}" required></div>
-        <div class="col-md-3"><input type="number" step="0.001" name="line_0_budgeted_amount" class="form-control" aria-label="{{ t('Budgeted Amount') }}" placeholder="{{ t('Budgeted Amount') }}" required></div>
-        <div class="col-md-4"><input type="text" name="line_0_notes" class="form-control" aria-label="{{ t('Notes') }}" placeholder="{{ t('Notes') }}"></div>
+        <div class="col-md-3"><input type="text" name="line_{{ loop.index0 }}_account_code" class="form-control" aria-label="{{ t('Account Code') }}" placeholder="{{ t('Account Code') }}" value="{{ line.account.code if line.account else '' }}" required></div>
+        <div class="col-md-3"><input type="number" step="0.001" name="line_{{ loop.index0 }}_budgeted_amount" class="form-control" aria-label="{{ t('Budgeted Amount') }}" placeholder="{{ t('Budgeted Amount') }}" value="{{ line.budgeted_amount }}" required></div>
+        <div class="col-md-4"><input type="text" name="line_{{ loop.index0 }}_notes" class="form-control" aria-label="{{ t('Notes') }}" placeholder="{{ t('Notes') }}" value="{{ line.notes or '' }}"></div>
+        <div class="col-md-2"><button type="button" class="btn btn-sm btn-danger remove-line">{{ t('Remove') }}</button></div>
+      </div>
+      {% endfor %}
+      <div class="row g-2 mb-2 budget-line-row">
+        <div class="col-md-3"><input type="text" name="line_{{ existing_lines|length }}_account_code" class="form-control" aria-label="{{ t('Account Code') }}" placeholder="{{ t('Account Code') }}" required></div>
+        <div class="col-md-3"><input type="number" step="0.001" name="line_{{ existing_lines|length }}_budgeted_amount" class="form-control" aria-label="{{ t('Budgeted Amount') }}" placeholder="{{ t('Budgeted Amount') }}" required></div>
+        <div class="col-md-4"><input type="text" name="line_{{ existing_lines|length }}_notes" class="form-control" aria-label="{{ t('Notes') }}" placeholder="{{ t('Notes') }}"></div>
         <div class="col-md-2"><button type="button" class="btn btn-sm btn-danger remove-line">{{ t('Remove') }}</button></div>
       </div>
     </div>

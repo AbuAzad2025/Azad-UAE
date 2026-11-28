@@ -39,7 +39,9 @@ def create_campaign():
             flash(gettext(f"حدث خطأ: {safe_error(e, context=__name__)}"), "danger")
     list_data = EmailMarketingService.list_lists(current_user)
     template_data = EmailMarketingService.list_templates(current_user)
-    return render_template("marketing/campaign_form.html", lists=list_data, templates=template_data)
+    return render_template(
+        "marketing/campaign_form.html", lists=list_data, templates=template_data, form_data=request.form
+    )
 
 
 @email_marketing_bp.route("/campaigns/<int:campaign_id>")
@@ -51,13 +53,30 @@ def campaign_detail(campaign_id):
     except ValueError as e:
         flash(safe_error(e, context=__name__), "danger")
         return redirect(url_for("email_marketing.campaigns"))
-    return render_template("marketing/stats.html", stats=stats)
+    # Review data for the send confirmation step, sourced through the service
+    # so the route never reaches into another tenant's rows itself.
+    campaign = next(
+        (c for c in EmailMarketingService.list_campaigns(current_user) if c.id == stats["campaign"]["id"]),
+        None,
+    )
+    review = None
+    if campaign and campaign.status == "draft":
+        subscribers = campaign.list.subscribers if campaign.list else []
+        review = {
+            "list_name": campaign.list.name if campaign.list else "",
+            "subject": campaign.template.subject if campaign.template else "",
+            "recipient_count": len([s for s in subscribers if s.status == "subscribed"]),
+        }
+    return render_template("marketing/stats.html", stats=stats, review=review, form_data=request.form)
 
 
 @email_marketing_bp.route("/campaigns/<int:campaign_id>/send", methods=["POST"])
 @login_required
 @permission_required("marketing.manage")
 def send_campaign(campaign_id):
+    if request.form.get("confirm_send") != "1":
+        flash(gettext("يرجى مراجعة عدد المستلمين والموضوع ثم تأكيد الإرسال."), "danger")
+        return redirect(url_for("email_marketing.campaign_detail", campaign_id=campaign_id))
     try:
         with atomic_transaction("marketing_send_campaign"):
             EmailMarketingService.send_campaign(campaign_id, current_user)
@@ -72,7 +91,14 @@ def send_campaign(campaign_id):
 @permission_required("marketing.manage")
 def lists():
     list_data = EmailMarketingService.list_lists(current_user)
-    return render_template("marketing/campaign_form.html", lists=list_data, tab="lists")
+    return render_template(
+        "marketing/campaign_list.html",
+        campaigns=EmailMarketingService.list_campaigns(current_user),
+        lists=list_data,
+        templates=EmailMarketingService.list_templates(current_user),
+        tab="lists",
+        form_data=request.form,
+    )
 
 
 @email_marketing_bp.route("/lists/create", methods=["POST"])
@@ -93,7 +119,14 @@ def create_list():
 @permission_required("marketing.manage")
 def templates():
     template_data = EmailMarketingService.list_templates(current_user)
-    return render_template("marketing/campaign_form.html", templates=template_data, tab="templates")
+    return render_template(
+        "marketing/campaign_list.html",
+        campaigns=EmailMarketingService.list_campaigns(current_user),
+        lists=EmailMarketingService.list_lists(current_user),
+        templates=template_data,
+        tab="templates",
+        form_data=request.form,
+    )
 
 
 @email_marketing_bp.route("/templates/create", methods=["POST"])

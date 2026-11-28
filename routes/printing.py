@@ -23,9 +23,17 @@ from flask_login import current_user, login_required
 
 from extensions import db
 from services.invoice_profile_service import resolve_print_profile
+from services.logging_core import LoggingCore
 from services.print_service import PrintService
 from utils.api_response import error_response, success_response
 from utils.branching import branch_scope_id
+from utils.color_validation import (
+    DEFAULT_ACCENT_COLOR,
+    DEFAULT_HEADER_COLOR,
+    normalize_hex_color,
+    normalize_orientation,
+    normalize_paper_size,
+)
 from utils.db_safety import atomic_transaction
 from utils.decorators import admin_required, permission_required
 from utils.tenanting import get_active_tenant_id
@@ -335,7 +343,15 @@ def print_preview_api():
     if not obj:
         return error_response(message="Document not found", status_code=404)
 
-    html = PrintService.render_print(entry["template"], {entry["context_key"]: obj}, tenant_id=tid)
+    # sale/receipt entries deliberately carry template=None so the generic
+    # print route can resolve the tenant's active template. Passing that None
+    # straight to the renderer made the preview endpoint answer 500; resolve
+    # the same way the print route does, honouring an explicit ?template=.
+    requested = (request.args.get("template") or "").strip().lower()
+    template = entry["template"]
+    if template is None:
+        template = PrintService.resolve_template(doc_type, tenant_id=tid, requested_template=requested)
+    html = PrintService.render_print(template, {entry["context_key"]: obj}, tenant_id=tid)
     return success_response(data={"html": html})
 
 
@@ -671,12 +687,15 @@ def print_settings():
         if tenant is None:
             abort(404)
         with atomic_transaction("print_settings"):
+            # Print settings are free-text form fields interpolated into CSS.
+            # Validate against the allow-lists so an unexpected token falls
+            # back to the model default instead of breaking a rendered sheet.
             values = {
-                "paper_size": request.form.get("paper_size", "A4"),
-                "orientation": request.form.get("orientation", "portrait"),
+                "paper_size": normalize_paper_size(request.form.get("paper_size")),
+                "orientation": normalize_orientation(request.form.get("orientation")),
                 "active_invoice_template": request.form.get("active_template", "modern"),
-                "invoice_header_color": request.form.get("header_color", "#667eea"),
-                "invoice_accent_color": request.form.get("accent_color", "#764ba2"),
+                "invoice_header_color": normalize_hex_color(request.form.get("header_color"), DEFAULT_HEADER_COLOR),
+                "invoice_accent_color": normalize_hex_color(request.form.get("accent_color"), DEFAULT_ACCENT_COLOR),
             }
             for key, value in values.items():
                 setattr(tenant, key, value)
@@ -688,6 +707,12 @@ def print_settings():
                 show_terms=request.form.get("show_terms") == "on",
             )
             db.session.flush()
+            LoggingCore.log_audit(
+                "print_overlay_saved",
+                "tenants",
+                tenant.id,
+                {"tenant_id": tenant.id, "fields": sorted(values)},
+            )
             flash(gettext("تم حفظ إعدادات الطباعة"), "success")
             return redirect(url_for("printing.print_settings"))
 

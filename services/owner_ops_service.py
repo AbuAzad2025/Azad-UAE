@@ -400,16 +400,62 @@ class OwnerOpsService:
         }
 
     @staticmethod
-    def delete_old_audit_logs(cutoff_date):
+    def _write_purge_record(action, cutoff_date, deleted_count, sample_ids, actor_id):
+        """Leave a durable, queryable trace before rows are physically removed."""
+        from datetime import UTC, datetime
+
+        from extensions import db
         from models import AuditLog
 
-        return AuditLog.query.filter(AuditLog.created_at < cutoff_date).delete()
+        record = AuditLog(
+            tenant_id=None,
+            user_id=actor_id,
+            action=action,
+            table_name="audit_purge_record",
+            record_id=None,
+            changes={
+                "cutoff": cutoff_date.isoformat() if hasattr(cutoff_date, "isoformat") else str(cutoff_date),
+                "deleted": int(deleted_count or 0),
+                "sample_ids": [int(i) for i in (sample_ids or [])[:50]],
+                "actor_id": actor_id,
+                "purged_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        db.session.add(record)
+        db.session.flush()
+        return record
 
     @staticmethod
-    def delete_old_archived_records(cutoff_date):
+    def delete_old_audit_logs(cutoff_date, *, actor_id=None, reason=""):
+        """Archive a purge summary first, then delete only rows older than cutoff."""
+        from extensions import db
+        from models import AuditLog
+
+        stale = AuditLog.query.filter(AuditLog.created_at < cutoff_date)
+        sample_ids = [
+            row[0] for row in db.session.query(AuditLog.id).filter(AuditLog.created_at < cutoff_date).limit(50).all()
+        ]
+        deleted = stale.delete(synchronize_session=False)
+        OwnerOpsService._write_purge_record("purge_audit_logs", cutoff_date, deleted, sample_ids, actor_id)
+        return deleted
+
+    @staticmethod
+    def delete_old_archived_records(cutoff_date, *, actor_id=None, reason=""):
+        """Archive a purge summary first, then delete only rows older than cutoff."""
+        from extensions import db
         from models import ArchivedRecord
 
-        return ArchivedRecord.query.filter(ArchivedRecord.archived_at < cutoff_date).delete()
+        stale = ArchivedRecord.query.filter(ArchivedRecord.archived_at < cutoff_date)
+        sample_ids = [
+            row[0]
+            for row in db.session.query(ArchivedRecord.id)
+            .filter(ArchivedRecord.archived_at < cutoff_date)
+            .limit(50)
+            .all()
+        ]
+        deleted = stale.delete(synchronize_session=False)
+        OwnerOpsService._write_purge_record("purge_archived_records", cutoff_date, deleted, sample_ids, actor_id)
+        return deleted
 
     @staticmethod
     def recent_maintenance_audit_logs():

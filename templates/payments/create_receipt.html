@@ -284,6 +284,7 @@
   <form class="needs-validation receipt-create-form" method="POST" action="{% if sale %}{{ url_for('payments.create_from_sale', sale_id=sale.id) }}{% elif purchase %}{{ url_for('payments.create_payment', purchase_id=purchase.id) }}{% else %}{{ url_for('payments.create_receipt') }}{% endif %}">
 
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+    <input type="hidden" name="allocate_to_sales_json" id="allocate_to_sales_json" value="">
 
 
 
@@ -966,9 +967,9 @@ function loadCustomerBalance() {
       }
 
 
-      // Display unpaid invoices
-
-      let html = '<strong>{{ _('فواتير غير مدفوعة') }}:</strong><ul class="mb-0">';
+      // Display unpaid invoices with a per-invoice allocation amount.
+      
+      let html = '<strong>{{ _('فواتير غير مدفوعة') }}:</strong><div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>{{ _('تخصيص') }}</th><th>{{ _('الفاتورة') }}</th><th>{{ _('المبلغ المخصص') }}</th></tr></thead><tbody>';
 
       {% if current_user.has_permission('manage_sales') %}
         const saleUrlTemplate = "{{ url_for('sales.view', id=0) }}";
@@ -981,17 +982,22 @@ function loadCustomerBalance() {
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       data.unpaid_sales.forEach((sale) => {
         const label = escSale(sale.sale_number);
+        const balance = parseFloat(sale.balance_due_aed || sale.balance_due || 0).toFixed(2);
         {% if current_user.has_permission('manage_sales') %}
         const saleUrl = saleUrlTemplate.replace('0', encodeURIComponent(sale.id));
-        html += '<li><a href="' + saleUrl + '" target="_blank" rel="noopener noreferrer">' + label + '</a>: ' + parseFloat(sale.balance_due_aed || sale.balance_due).toFixed(2) + ' {{ tenant_currency_symbol }}</li>';
+        const invoice = '<a href="' + saleUrl + '" target="_blank" rel="noopener noreferrer">' + label + '</a> (' + balance + ' {{ tenant_currency_symbol }})';
         {% else %}
-        html += '<li>' + label + ': ' + parseFloat(sale.balance_due_aed || sale.balance_due).toFixed(2) + ' {{ tenant_currency_symbol }}</li>';
+        const invoice = label + ' (' + balance + ' {{ tenant_currency_symbol }})';
         {% endif %}
+        html += '<tr><td class="text-center"><input type="checkbox" class="js-allocate-sale" data-sale-id="' + encodeURIComponent(sale.id) + '" aria-label="{{ _('تخصيص') }} ' + label + '"></td>' +
+                '<td>' + invoice + '</td>' +
+                '<td><input type="number" class="form-control form-control-sm js-allocation-amount" min="0" step="0.01" value="' + balance + '" aria-label="{{ _('المبلغ المخصص') }} ' + label + '" disabled></td></tr>';
       });
 
-      html += '</ul>';
+      html += '</tbody></table></div>';
 
       $('#unpaidSales').html(html);
+      syncAllocations();
 
     } else {
 
@@ -1002,6 +1008,34 @@ function loadCustomerBalance() {
   }).fail(() => {  });
 
 }
+
+function syncAllocations() {
+  const allocations = {};
+  document.querySelectorAll('.js-allocate-sale').forEach((checkbox) => {
+    if (!checkbox.checked) return;
+    const row = checkbox.closest('tr');
+    const input = row && row.querySelector('.js-allocation-amount');
+    const amount = input ? parseFloat(input.value) : NaN;
+    if (Number.isFinite(amount) && amount > 0) {
+      allocations[checkbox.dataset.saleId] = amount;
+    }
+  });
+  const field = document.getElementById('allocate_to_sales_json');
+  if (field) field.value = JSON.stringify(allocations);
+}
+
+document.addEventListener('change', (e) => {
+  const checkbox = e.target.closest('.js-allocate-sale');
+  if (!checkbox) return;
+  const row = checkbox.closest('tr');
+  const input = row && row.querySelector('.js-allocation-amount');
+  if (input) input.disabled = !checkbox.checked;
+  syncAllocations();
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.closest('.js-allocation-amount')) syncAllocations();
+});
 
 </script>
 

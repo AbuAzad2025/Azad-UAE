@@ -11,6 +11,23 @@
   </div>
 </div>
 
+<div class="card mb-3">
+  <div class="card-body">
+    <form method="get" action="{{ url_for('users.index') }}" class="form-inline" role="search">
+      <label class="mr-2" for="user-status-filter">{{ t('Status') }}</label>
+      <select class="form-control form-control-sm mr-2" id="user-status-filter" name="status">
+        <option value="active" {% if status_filter == 'active' %}selected{% endif %}>{{ t('Active') }}</option>
+        <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>{{ t('Inactive') }}</option>
+        <option value="all" {% if status_filter == 'all' %}selected{% endif %}>{{ t('All') }}</option>
+      </select>
+      <label class="mr-2" for="user-search">{{ t('Search') }}</label>
+      <input class="form-control form-control-sm mr-2" id="user-search" type="search" name="search"
+             value="{{ request.args.get('search', '') }}" aria-label="{{ t('Search') }}">
+      <button type="submit" class="btn btn-sm btn-primary">{{ t('Filter') }}</button>
+    </form>
+  </div>
+</div>
+
 <div class="card">
   <div class="card-body">
     <div class="table-responsive"><table class="table table-bordered table-striped">

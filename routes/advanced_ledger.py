@@ -29,7 +29,7 @@ from utils.db_safety import atomic_transaction
 from utils.decorators import admin_required, permission_required
 from utils.feature_guards import install_feature_gate
 from utils.gl_tenant import active_tenant_id, gl_account_query, gl_entry_query
-from utils.tenanting import get_active_tenant_id, tenant_get_or_404
+from utils.tenanting import get_active_tenant_id, require_active_tenant_id, tenant_get_or_404
 
 advanced_ledger_bp = Blueprint("advanced_ledger", __name__, url_prefix="/ledger/advanced")
 # Analytics, journal management and GL writes here all require the GL module.
@@ -336,7 +336,7 @@ def journal_management():
         .paginate(page=page, per_page=per_page, error_out=False)
     )
 
-    return render_template("ledger/advanced/journal_management.html", entries=entries)
+    return render_template("ledger/advanced/journal_management.html", entries=entries, pagination=entries)
 
 
 @advanced_ledger_bp.route("/journal-management/<int:entry_id>/reverse", methods=["POST"])
@@ -353,6 +353,7 @@ def reverse_journal_entry(entry_id):
                 reversed_by=current_user.id,
                 reason=reason,
                 create_reversal_entry=True,
+                tenant_id=require_active_tenant_id(),
             )
 
         flash(
@@ -378,7 +379,12 @@ def delete_journal_entry(entry_id):
         reason = request.form.get("reason", gettext("حذف القيد"))
 
         with atomic_transaction("delete_journal_entry"):
-            AdvancedJournalEntryManager.delete_entry(entry_id=entry_id, deleted_by=current_user.id, reason=reason)
+            AdvancedJournalEntryManager.delete_entry(
+                entry_id=entry_id,
+                deleted_by=current_user.id,
+                reason=reason,
+                tenant_id=require_active_tenant_id(),
+            )
 
         flash(gettext("✅ تم إلغاء القيد بنجاح"), "success")
 
@@ -404,6 +410,7 @@ def approve_journal_entry(entry_id):
                 entry_id=entry_id,
                 approved_by=current_user.id,
                 approval_notes=approval_notes,
+                tenant_id=require_active_tenant_id(),
             )
 
         flash(gettext("✅ تم الموافقة على القيد وترحيله بنجاح"), "success")

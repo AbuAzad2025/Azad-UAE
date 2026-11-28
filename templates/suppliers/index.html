@@ -152,21 +152,35 @@
         <i class="fas fa-list mr-2" aria-hidden="true"></i>{{ t('List') }} {{ t('Suppliers') }}
       </h3>
       <div class="btn-group flex-wrap">
-        <button type="button" class="btn btn-outline-info" id="printSuppliersBtn">
-          <i class="fas fa-print mr-1" aria-hidden="true"></i>{{ t('Print') }}
+        <button type="button" class="btn btn-outline-info" id="printSuppliersBtn"
+                title="{{ t('Print') }} — {{ t('Page') }} {{ t('Current') }}">
+          <i class="fas fa-print mr-1" aria-hidden="true"></i>{{ t('Print') }} <small>({{ t('Page') }} {{ t('Current') }})</small>
         </button>
-        <button type="button" class="btn btn-outline-primary" data-filter="all">
+        <a role="button" class="btn btn-outline-primary {% if not type_filter and not verified_filter %}active{% endif %}"
+           aria-pressed="{{ 'true' if not type_filter and not verified_filter else 'false' }}"
+           href="{{ url_for('suppliers.index', search=search, include_inactive=(1 if include_inactive else 0)) }}">
           <i class="fas fa-list mr-1" aria-hidden="true"></i>{{ t('All') }}
-        </button>
-        <button type="button" class="btn btn-outline-success" data-filter="verified">
+        </a>
+        <a role="button" class="btn btn-outline-success {% if verified_filter == 'verified' %}active{% endif %}"
+           aria-pressed="{{ 'true' if verified_filter == 'verified' else 'false' }}"
+           href="{{ url_for('suppliers.index', verified='verified', type=type_filter, search=search, include_inactive=(1 if include_inactive else 0)) }}">
           <i class="fas fa-check-circle mr-1" aria-hidden="true"></i>{{ t('verified') }}
-        </button>
-        <button type="button" class="btn btn-outline-warning" data-filter="parts">
+        </a>
+        <a role="button" class="btn btn-outline-warning {% if type_filter == 'parts' %}active{% endif %}"
+           aria-pressed="{{ 'true' if type_filter == 'parts' else 'false' }}"
+           href="{{ url_for('suppliers.index', type='parts', verified=verified_filter, search=search, include_inactive=(1 if include_inactive else 0)) }}">
           <i class="fas fa-cogs mr-1" aria-hidden="true"></i>{{ t('spare_parts') }}
-        </button>
-        <button type="button" class="btn btn-outline-info" data-filter="equipment">
+        </a>
+        <a role="button" class="btn btn-outline-info {% if type_filter == 'equipment' %}active{% endif %}"
+           aria-pressed="{{ 'true' if type_filter == 'equipment' else 'false' }}"
+           href="{{ url_for('suppliers.index', type='equipment', verified=verified_filter, search=search, include_inactive=(1 if include_inactive else 0)) }}">
           <i class="fas fa-tools mr-1" aria-hidden="true"></i>{{ t('equipment') }}
-        </button>
+        </a>
+        <a role="button" class="btn btn-outline-secondary {% if include_inactive %}active{% endif %}"
+           aria-pressed="{{ 'true' if include_inactive else 'false' }}"
+           href="{{ url_for('suppliers.index', include_inactive=(0 if include_inactive else 1), type=type_filter, verified=verified_filter, search=search) }}">
+          <i class="fas fa-eye mr-1" aria-hidden="true"></i>{{ t('inactive') }}
+        </a>
       </div>
     </div>
   </div>
@@ -174,17 +188,18 @@
   <div class="card-body">
     <div class="table-responsive">
       <table id="suppliersTable" class="table table-hover">
+        <caption class="sr-only">{{ t('List') }} {{ t('Suppliers') }}</caption>
         <thead class="ic-1">
           <tr>
-            <th><i class="fas fa-building mr-2" aria-hidden="true"></i>{{ t('supplier') }}</th>
-            <th><i class="fas fa-tag mr-2" aria-hidden="true"></i>{{ t('type') }}</th>
-            <th><i class="fas fa-star mr-2" aria-hidden="true"></i>{{ t('rating') }}</th>
-            <th><i class="fas fa-phone mr-2" aria-hidden="true"></i>{{ t('phone') }}</th>
-            <th><i class="fas fa-globe mr-2" aria-hidden="true"></i>{{ t('country') }}</th>
-            <th><i class="fas fa-coins mr-2" aria-hidden="true"></i>{{ t('total_purchases') }}</th>
-            <th><i class="fas fa-wallet mr-2" aria-hidden="true"></i>{{ t('balance') }}</th>
-            <th><i class="fas fa-code-branch mr-2" aria-hidden="true"></i>{{ t('branch') }}</th>
-            <th class="text-center"><i class="fas fa-cog mr-2" aria-hidden="true"></i>{{ t('actions') }}</th>
+            <th scope="col"><i class="fas fa-building mr-2" aria-hidden="true"></i>{{ t('supplier') }}</th>
+            <th scope="col"><i class="fas fa-tag mr-2" aria-hidden="true"></i>{{ t('type') }}</th>
+            <th scope="col"><i class="fas fa-star mr-2" aria-hidden="true"></i>{{ t('rating') }}</th>
+            <th scope="col"><i class="fas fa-phone mr-2" aria-hidden="true"></i>{{ t('phone') }}</th>
+            <th scope="col"><i class="fas fa-globe mr-2" aria-hidden="true"></i>{{ t('country') }}</th>
+            <th scope="col"><i class="fas fa-coins mr-2" aria-hidden="true"></i>{{ t('total_purchases') }}</th>
+            <th scope="col"><i class="fas fa-wallet mr-2" aria-hidden="true"></i>{{ t('balance') }}</th>
+            <th scope="col"><i class="fas fa-code-branch mr-2" aria-hidden="true"></i>{{ t('branch') }}</th>
+            <th scope="col" class="text-center"><i class="fas fa-cog mr-2" aria-hidden="true"></i>{{ t('actions') }}</th>
           </tr>
         </thead>
         <tbody>

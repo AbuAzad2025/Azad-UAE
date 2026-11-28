@@ -227,7 +227,9 @@ document.querySelectorAll(".flash-message").forEach((alert) => {
 	if (isPermanent) {
 		duration = null;
 	} else if (isDanger) {
-		duration = 9000;
+		// Danger messages stay until the user dismisses them: an error must
+		// not disappear while the user is still reading it.
+		duration = null;
 	} else if (isWarning) {
 		duration = 7000;
 	} else if (isSuccess) {
@@ -237,7 +239,9 @@ document.querySelectorAll(".flash-message").forEach((alert) => {
 	}
 
 	const progressBar = alert.querySelector(".flash-timer");
-	if (progressBar && duration !== null) {
+	if (progressBar && duration === null) {
+		progressBar.hidden = true;
+	} else if (progressBar) {
 		requestAnimationFrame(() => {
 			progressBar.style.transition = `width ${Math.max(150, duration - 350)}ms linear`;
 			progressBar.style.width = "0%";

@@ -2,6 +2,14 @@
 	const INDUSTRY_SELECT = "#product_industry";
 	const CONTAINER = "#industryFieldsContainer";
 	const API_URL = "/api/industry-fields";
+	const t = (key, ar) => {
+		if (typeof window.t === "function") {
+			const translated = window.t(key);
+			if (translated && translated !== key) return translated;
+		}
+		const lang = (window.I18N_LANG || document.documentElement.lang || "ar").split("-")[0];
+		return lang === "en" ? key : ar || key;
+	};
 	function esc(v) {
 		if (window.AzadUtils && typeof window.AzadUtils.escapeHtml === "function") {
 			return window.AzadUtils.escapeHtml(v);
@@ -17,7 +25,9 @@
 		const container = document.querySelector(CONTAINER);
 		if (!container) return;
 		container.innerHTML =
-			'<div class="text-muted small"><i class="fas fa-spinner fa-spin"></i> جاري التحميل...</div>';
+			'<div class="text-muted small" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ' +
+			t("loading", "جاري التحميل...") +
+			"</div>";
 		fetch(`${API_URL}?industry=${encodeURIComponent(industryCode)}`, {
 			headers: { Accept: "application/json" },
 		})
@@ -28,7 +38,9 @@
 					return;
 				}
 				let html =
-					'<hr><h5 class="text-info"><i class="fas fa-cogs"></i> حقول إضافية (' +
+					'<hr><h5 class="text-info"><i class="fas fa-cogs" aria-hidden="true"></i> ' +
+					t("Additional_Fields", "حقول إضافية") +
+					" (" +
 					esc(data.industry) +
 					')</h5><div class="row">';
 				data.fields.forEach((f) => {
@@ -39,21 +51,26 @@
 					const code = esc(f.field_code);
 					html += '<div class="col-md-6 col-lg-4">';
 					html += '<div class="form-group">';
+					const fieldId = `industry_field_${code}`;
 					html +=
-						'<label><i class="fas fa-sliders-h text-muted"></i> ' +
+						'<label for="' +
+						fieldId +
+						'"><i class="fas fa-sliders-h text-muted" aria-hidden="true"></i> ' +
 						esc(label) +
 						reqStar +
 						"</label>";
 					if (f.field_type === "textarea") {
 						html +=
-							'<textarea name="extra_' +
+							'<textarea id="' +
+							fieldId +
+							'" name="extra_' +
 							code +
 							'" class="form-control" rows="2"' +
 							requiredAttr +
 							"></textarea>";
 					} else if (f.field_type === "select" && f.field_options) {
-						html += `<select name="extra_${code}" class="form-control"${requiredAttr}>`;
-						html += '<option value="">-- اختر --</option>';
+						html += `<select id="${fieldId}" name="extra_${code}" class="form-control"${requiredAttr}>`;
+						html += '<option value="">-- ' + t("Choose", "اختر") + ' --</option>';
 						f.field_options.split(",").forEach((opt) => {
 							const o = opt.trim();
 							html += `<option value="${esc(o)}">${esc(o)}</option>`;
@@ -61,21 +78,27 @@
 						html += "</select>";
 					} else if (f.field_type === "number") {
 						html +=
-							'<input type="number" name="extra_' +
+							'<input type="number" id="' +
+							fieldId +
+							'" name="extra_' +
 							code +
 							'" class="form-control" step="0.01"' +
 							requiredAttr +
 							">";
 					} else if (f.field_type === "date") {
 						html +=
-							'<input type="date" name="extra_' +
+							'<input type="date" id="' +
+							fieldId +
+							'" name="extra_' +
 							code +
 							'" class="form-control"' +
 							requiredAttr +
 							">";
 					} else {
 						html +=
-							'<input type="text" name="extra_' +
+							'<input type="text" id="' +
+							fieldId +
+							'" name="extra_' +
 							code +
 							'" class="form-control"' +
 							requiredAttr +

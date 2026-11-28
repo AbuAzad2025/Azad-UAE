@@ -6,7 +6,7 @@
 <div class="container-fluid">
   <div class="row mb-3">
     <div class="col-12">
-      <h2><i class="fas fa-undo-alt {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i> {{ t('Return') }} {{ t('Purchases') }} — {{ t('Invoice') }} #{{ purchase.purchase_number }}</h2>
+      <h2><i class="fas fa-undo-alt {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i> {{ t('Return') }} {{ t('Purchases') }} — {{ t('Invoice') }} <bdi dir="ltr">#{{ purchase.purchase_number }}</bdi></h2>
       <p class="text-muted">{{ t('Supplier') }}: {{ purchase.supplier.name if purchase.supplier else '—' }}</p>
     </div>
   </div>
@@ -34,12 +34,12 @@
                 <tr>
                   <td><input type="checkbox" name="line_ids" value="{{ line.id }}" class="line-check" data-qty="{{ line.quantity }}" data-cost="{{ line.unit_cost }}" aria-label="{{ t('Return') }} {{ t('Product_2') }} {{ line.product.name if line.product else '' }}"></td>
                   <td>{{ line.product.name if line.product else '—' }}</td>
-                  <td>{{ line.quantity }}</td>
+                  <td><bdi dir="ltr">{{ line.quantity }}</bdi></td>
                   <td>
                     <input type="number" name="return_qty_{{ line.id }}"class="form-control form-control-sm return-qty w-90px" min="0" step="1" max="{{ line.quantity }}" value="{{ line.quantity }}" disabled aria-label="{{ t('Quantity') }} {{ t('Return') }}">
                   </td>
-                  <td>{{ line.unit_cost }}</td>
-                  <td class="line-total">{{ line.line_total }}</td>
+                  <td><bdi dir="ltr">{{ line.unit_cost }}</bdi></td>
+                  <td class="line-total"><bdi dir="ltr">{{ line.line_total }}</bdi></td>
                 </tr>
                 {% endfor %}
               </tbody>
@@ -71,8 +71,8 @@
           <ul class="list-group list-group-flush">
             {% for r in returns %}
             <li class="list-group-item d-flex justify-content-between">
-              <span>{{ r.return_number }}</span>
-              <span class="text-muted small">{{ format_date(r.created_at) if r.created_at else '' }}</span>
+              <span><bdi dir="ltr">{{ r.return_number }}</bdi></span>
+              <span class="text-muted small"><bdi dir="ltr">{{ format_date(r.created_at) if r.created_at else '' }}</bdi></span>
             </li>
             {% endfor %}
           </ul>
@@ -105,10 +105,10 @@ document.getElementById('returnForm').addEventListener('submit', (e) => {
   const checked = document.querySelectorAll('.line-check:checked');
   if (checked.length === 0) {
     e.preventDefault();
-    notify('{{ t("Please_Select_At_Least_One_Product_To_Return") }}');
+    notify({{ t("Please_Select_At_Least_One_Product_To_Return") | tojson }});
     return;
   }
-  if (!confirm('{{ t("Confirm_Create_Purchase_Return") }}')) {
+  if (!confirm({{ t("Confirm_Create_Purchase_Return") | tojson }})) {
     e.preventDefault();
   }
 });

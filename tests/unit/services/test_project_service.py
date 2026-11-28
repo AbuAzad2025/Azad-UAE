@@ -174,6 +174,11 @@ class TestTimesheet:
         ts = ProjectService.log_timesheet(task.id, {"hours": "2.5", "description": "dev"}, sample_user)
         assert ts.hours == Decimal("2.5")
         db_session.refresh(task)
+        # A logged timesheet is provisional: it counts toward effective hours
+        # only after approval.
+        assert task.effective_hours == Decimal("0")
+        ProjectService.approve_timesheet(ts.id, sample_user)
+        db_session.refresh(task)
         assert task.effective_hours == Decimal("2.5")
 
     def test_log_timesheet_zero_hours(self, db_session, sample_user, sample_tenant, mocker):

@@ -30,8 +30,44 @@
         </div>
       </div>
       <a href="{{ url_for('crm.edit_lead', lead_id=lead.id) }}" class="btn btn-primary">{{ t('Edit') }}</a>
-      <button type="button" class="btn btn-danger" data-delete-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|tojson }}">{{ t('Delete') }}</button>
+      {% if current_user.has_permission('crm.manage') and not lead.customer_id %}
+      <form class="d-inline" method="POST" action="{{ url_for('crm.convert_lead', lead_id=lead.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+        <button type="submit" class="btn btn-success"><i class="fas fa-user-check mr-1" aria-hidden="true"></i>{{ _('تحويل إلى عميل') }}</button>
+      </form>
+      {% endif %}
+      {% if current_user.has_permission('crm.manage') and not lead.is_active %}
+      <button type="button" class="btn btn-outline-success" data-restore-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|tojson|forceescape }}">{{ _('استعادة') }}</button>
+      {% endif %}
+      <button type="button" class="btn btn-danger" data-delete-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|tojson|forceescape }}">{{ t('Delete') }}</button>
       <a href="{{ url_for('crm.leads_list') }}" class="btn btn-secondary">{{ t('عودة') }}</a>
+      {% if activities is defined and activities %}
+      <div class="card mt-4">
+        <div class="card-header">{{ _('الأنشطة') }}</div>
+        <div class="card-body p-0">
+          <table class="table table-sm mb-0">
+            <thead><tr><th>{{ _('النوع') }}</th><th>{{ _('الملخص') }}</th><th>{{ _('الحالة') }}</th><th>{{ _('الإجراءات') }}</th></tr></thead>
+            <tbody>
+              {% for activity in activities %}
+              <tr>
+                <td>{{ activity.activity_type }}</td>
+                <td>{{ activity.summary or '—' }}</td>
+                <td>{{ _('مكتمل') if activity.is_done else _('قيد الانتظار') }}</td>
+                <td>
+                  {% if current_user.has_permission('crm.manage') and not activity.is_done %}
+                  <form class="d-inline" method="POST" action="{{ url_for('crm.api_mark_activity_done', activity_id=activity.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                    <button type="submit" class="btn btn-sm btn-success">{{ _('تم') }}</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% endif %}
       {% else %}
       <form method="POST" class="needs-validation" action="{{ url_for('crm.create_lead') if not lead else url_for('crm.edit_lead', lead_id=lead.id) }}" novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

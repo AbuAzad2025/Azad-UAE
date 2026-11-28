@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -25,14 +26,29 @@ from utils.api_response import error_response, success_response
 from utils.branching import get_accessible_branches, user_can_access_branch
 from utils.currency_utils import get_system_default_currency, resolve_default_currency
 from utils.db_safety import atomic_transaction
-from utils.decorators import branch_scope_id, finance_admin_required, permission_required
+from utils.decorators import (
+    branch_scope_id,
+    finance_admin_required,
+    permission_required,
+    report_branch_scope_id,
+)
 from utils.error_messages import safe_error
 from utils.feature_guards import install_feature_gate
+from utils.gl_tenant import active_tenant_id
 from utils.tenanting import get_active_tenant_id
 
 ledger_bp = Blueprint("ledger", __name__, url_prefix="/ledger")
 
 install_feature_gate(ledger_bp, "gl")
+
+# Mirrors the posting tolerance in services/advanced_journal_manager.py and
+# services.gl_posting.py. The manual-entry form enables Save at the same
+# threshold, so what the browser accepts is what the server will post.
+MANUAL_ENTRY_BALANCE_TOLERANCE = "0.001"
+
+
+class ManualEntryFieldError(ValueError):
+    """A form-field validation error whose message is safe to flash verbatim."""
 
 
 def _effective_branch_id():
@@ -184,6 +200,34 @@ def gl_periods():
         year = request.form.get("year", type=int)
         month = request.form.get("month", type=int)
         action = request.form.get("action", "close")
+        if not year or not month or not 1 <= month <= 12:
+            flash(gettext("سنة أو شهر الفترة المحاسبية غير صالح."), "warning")
+            return redirect(url_for("ledger.gl_periods"))
+        if action != "close":
+            # A fiscal-year closing entry moves the year's P&L into retained
+            # earnings. Reopening any month of that year would put the result
+            # back into the P&L without reversing the closing entry — a second
+            # close would then double the retained earnings.
+            from models.tenant import Tenant
+            from services.gl_service import FiscalYearService
+
+            tenant = db.session.get(Tenant, tenant_id)
+            try:
+                start_month = int(getattr(tenant, "fiscal_year_start", 1) or 1)
+            except (TypeError, ValueError):
+                start_month = 1
+            if not 1 <= start_month <= 12:
+                start_month = 1
+            fiscal_year = year if month >= start_month else year - 1
+            if FiscalYearService.has_posted_closing_entry(tenant_id, fiscal_year):
+                flash(
+                    gettext(
+                        f"لا يمكن إعادة فتح الفترة: السنة المالية {fiscal_year} مُقفلة بقيد إقفال مرحّل. "
+                        "عكس قيد الإقفال أولاً."
+                    ),
+                    "warning",
+                )
+                return redirect(url_for("ledger.gl_periods"))
         with atomic_transaction("update_gl_period"):
             period = GLService.get_gl_period(tenant_id, year, month)
             if not period:
@@ -194,7 +238,11 @@ def gl_periods():
             period.is_closed = action == "close"
             period.closed_at = datetime.now(UTC) if period.is_closed else None
             period.closed_by = current_user.id if period.is_closed else None
-        flash(gettext("تم تحديث حالة الفترة المحاسبية."), "success")
+        period_label = f"{year}/{month:02d}" if month is not None else str(year)
+        if action == "close":
+            flash(gettext(f"تم إقفال الفترة المحاسبية {period_label} بنجاح."), "success")
+        else:
+            flash(gettext(f"تم فتح الفترة المحاسبية {period_label} بنجاح."), "success")
         return redirect(url_for("ledger.gl_periods"))
 
     periods = GLService.list_gl_periods(tenant_id, limit=24)
@@ -241,11 +289,15 @@ def run_fx_revaluation():
     tenant_id = require_active_tenant_id()
     from services.fx_revaluation_service import revaluate_open_items
 
+    data = request.get_json(silent=True) or {}
+    period_month = data.get("period_month") or request.form.get("period_month") or request.args.get("period_month")
     with atomic_transaction("fx_revaluation"):
-        summary = revaluate_open_items(tenant_id=tenant_id)
+        summary = revaluate_open_items(tenant_id=tenant_id, period_month=period_month)
         db.session.flush()
     return success_response(
         data={
+            "period": summary.get("period"),
+            "reversed_periods": summary.get("reversed_periods") or [],
             "ar_count": summary.get("ar_count", 0),
             "ap_count": summary.get("ap_count", 0),
             "ar_diff": float(summary.get("ar_diff") or 0),
@@ -443,15 +495,29 @@ def account_statement(account_id):
 
 
 def _manual_entry_lines_from_form(form):
-    """Parse repeated line_N_* fields into posting lines."""
+    """Parse repeated line_N_* fields into posting lines.
+
+    The client counts every DOM row when it computes its totals, so stopping at
+    the first empty account silently discarded every later row. A gap is now a
+    validation error naming the field, which the route flashes back to the user.
+    """
+    indices = sorted({int(match.group(1)) for key in form if (match := re.fullmatch(r"line_(\d+)_account", key))})
+    populated = [i for i in indices if (form.get(f"line_{i}_account") or "").strip()]
+    if not populated:
+        return []
+
     lines = []
-    i = 0
-    while True:
-        account_code = form.get(f"line_{i}_account")
-        if not account_code:
-            break
+    # Only trailing rows may be empty. An empty row before the last populated
+    # one is a gap: the client would have counted it, the server cannot post it.
+    for i in range(max(populated) + 1):
+        account_code = (form.get(f"line_{i}_account") or "").strip()
         debit = form.get(f"line_{i}_debit") or ""
         credit = form.get(f"line_{i}_credit") or ""
+        description = form.get(f"line_{i}_description", "")
+        if not account_code:
+            raise ManualEntryFieldError(
+                gettext(f"خطأ في الحقل line_{i}_account: الحساب مطلوب للسطر {i + 1} قبل إدخال السطور التالية.")
+            )
         try:
             debit_value = Decimal(debit.strip()) if debit.strip() else Decimal("0")
             credit_value = Decimal(credit.strip()) if credit.strip() else Decimal("0")
@@ -464,10 +530,9 @@ def _manual_entry_lines_from_form(form):
                     "account_code": account_code,
                     "debit": debit_value,
                     "credit": credit_value,
-                    "description": form.get(f"line_{i}_description", ""),
+                    "description": description,
                 }
             )
-        i += 1
     return lines
 
 
@@ -525,6 +590,10 @@ def manual_entry():
             flash(gettext(f"✅ تم إنشاء القيد {entry.entry_number} بنجاح"), "success")
             return redirect(url_for("ledger.view_entry", entry_id=entry.id))
 
+        except ManualEntryFieldError as e:
+            # A named field error is the user's mistake, not a system failure:
+            # show it instead of hiding it behind an error reference.
+            flash(gettext(str(e)), "danger")
         except ValueError as e:
             flash(
                 gettext(
@@ -557,6 +626,7 @@ def manual_entry():
         accounts_json=accounts_json,
         branches=branches,
         today=date.today(),
+        journal_tolerance=MANUAL_ENTRY_BALANCE_TOLERANCE,
     )
 
 
@@ -1159,30 +1229,29 @@ def admin_income_statement():
         date_from = date.today() - timedelta(days=30)
         date_to = date.today()
 
-    from services.gl_service import GLService
-    from utils.gl_tenant import gl_account_query
+    # Use the same builder as /ledger/income-statement: the old abs()-on-revenue
+    # totals disagreed with the shared statement template and hid ordinary
+    # revenue rows. The template now reads revenues/expenses/net_profit.
+    scoped_branch_id = report_branch_scope_id()
+    requested_branch_id = request.args.get("branch_id", type=int)
+    if scoped_branch_id is not None:
+        branch_id = scoped_branch_id
+    elif requested_branch_id is not None and user_can_access_branch(requested_branch_id, current_user):
+        branch_id = requested_branch_id
+    else:
+        branch_id = None
 
-    _all_balances = GLService.get_all_account_balances(start_date=date_from, end_date=date_to)
-
-    revenues = (
-        gl_account_query().filter_by(type="revenue", is_active=True, is_header=False).order_by(GLAccount.code).all()
-    )
-    revenues_total = sum(abs(_all_balances.get(a.id, 0)) for a in revenues)
-
-    expenses = (
-        gl_account_query().filter_by(type="expense", is_active=True, is_header=False).order_by(GLAccount.code).all()
-    )
-    expenses_total = sum(_all_balances.get(a.id, 0) for a in expenses)
-
-    net_income = revenues_total - expenses_total
+    result = GLService.build_income_statement(active_tenant_id(), date_from, date_to, branch_id)
 
     return render_template(
         "admin/ledger/income_statement.html",
-        revenues=revenues,
-        revenues_total=revenues_total,
-        expenses=expenses,
-        expenses_total=expenses_total,
-        net_income=net_income,
+        revenues=result["revenues"],
+        expenses=result["expenses"],
+        total_revenue=float(result["total_revenue"]),
+        total_expense=float(result["total_expense"]),
+        net_profit=float(result["net_profit"]),
+        branches=get_accessible_branches(current_user),
+        selected_branch=branch_id,
         date_from=date_from,
         date_to=date_to,
     )

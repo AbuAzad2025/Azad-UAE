@@ -970,6 +970,18 @@ async function loadSession() {
 	} catch (_) {}
 }
 
+// Money actions must carry a stable idempotency key: the server replays the
+// original response on a retry instead of opening/closing a second drawer.
+const actionIdemKey = (action) => {
+	const storageKey = `pos:idem:${action}`;
+	let key = sessionStorage.getItem(storageKey);
+	if (!key) {
+		key = newCartKey();
+		sessionStorage.setItem(storageKey, key);
+	}
+	return { key, release: () => sessionStorage.removeItem(storageKey) };
+};
+
 qs("#openSessionBtn").addEventListener("click", () => {
 	qs("#openSessionBalance").value = "0";
 	qs("#openSessionNotes").value = "";
@@ -981,21 +993,29 @@ qs("#openSessionConfirm").addEventListener("click", async () => {
 	const notes = qs("#openSessionNotes").value.trim();
 	hideModalAlert("openSession");
 	qs("#openSessionConfirm").disabled = true;
+	const idem = actionIdemKey("session_open");
 	try {
 		const r = await fetch("/pos/api/session/open", {
 			method: "POST",
-			headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+			headers: {
+				"Content-Type": "application/json",
+				"X-CSRFToken": csrf,
+				"Idempotency-Key": idem.key,
+			},
 			credentials: "same-origin",
 			body: JSON.stringify({
 				opening_balance: balance,
 				notes: notes || undefined,
+				idempotency_key: idem.key,
 			}),
 		});
 		const j = await r.json();
 		if (!r.ok || !j.success) {
 			showModalAlert("openSession", j.message || j.error || "فشل فتح الجلسة", "danger");
+			if (r.status !== 409) idem.release();
 			return;
 		}
+		idem.release();
 		const openedToken = j.data?.session_token ?? j.session_token;
 		if (openedToken) {
 			state.sessionToken = openedToken;
@@ -1051,25 +1071,30 @@ qs("#closeSessionConfirm").addEventListener("click", async () => {
 	const notes = qs("#closeSessionNotes").value.trim();
 	hideModalAlert("closeSession");
 	qs("#closeSessionConfirm").disabled = true;
+	const idem = actionIdemKey("session_close");
 	try {
 		const r = await fetch("/pos/api/session/close", {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 				"X-CSRFToken": csrf,
+				"Idempotency-Key": idem.key,
 				...sessionHeaders(),
 			},
 			credentials: "same-origin",
 			body: JSON.stringify({
 				closing_balance: balance,
 				notes: notes || undefined,
+				idempotency_key: idem.key,
 			}),
 		});
 		const j = await r.json();
 		if (!r.ok || !j.success) {
 			showModalAlert("closeSession", j.message || j.error || "فشل إغلاق الجلسة", "danger");
+			if (r.status !== 409) idem.release();
 			return;
 		}
+		idem.release();
 		state.sessionToken = null;
 		sessionStorage.removeItem("posSessionToken");
 		window.$("#closeSessionModal").modal("hide");

@@ -1,15 +1,22 @@
-"""Pin the statutory payroll rates — the exact 2025 statutory figures.
+"""Pin the statutory payroll rates — dated 2025 and 2026 figures.
 
 These tests fail if anyone edits a rate, ceiling or floor in
 ``utils/country_tax.py`` without deliberately bumping the legal constants.
-Each block cites the instrument the rate comes from.
+IL social bands are selected by payroll date: 2025 keeps 3.50/12.00 with
+7,522/50,695; from 2026-01-01 BTL publishes 4.27/12.17 with 7,703/51,910.
 """
 
+from datetime import date
 from decimal import Decimal
 
 from utils.country_tax import (
+    compute_payroll_amounts,
+    national_flag_default_for_country,
     payroll_income_tax_amount,
+    payroll_tax_ytd,
+    pension_enabled_by_default,
     social_insurance_amount,
+    statutory_rates_for_country,
 )
 
 
@@ -34,27 +41,70 @@ def test_ps_nssf_cap_applies():
 
 # IL — Bituach Leumi + Mas Briut, two tiers. 2025: reduced-rate threshold
 # 7,522 NIS, max insurable salary 50,695 NIS.
-def test_il_two_tier_rates_low_band():
-    result = _si(Decimal("7000"), "IL")
+_IL_2025 = date(2025, 8, 1)
+_IL_2026 = date(2026, 8, 1)
+
+
+def test_il_two_tier_rates_low_band_2025():
+    result = _si(Decimal("7000"), "IL", payroll_date=_IL_2025)
     assert result["employee"] == Decimal("245.000")  # 7000 * 3.5%
     assert result["employer"] == Decimal("315.700")  # 7000 * 4.51%
 
 
-def test_il_two_tier_rates_across_threshold():
-    result = _si(Decimal("8000"), "IL")
+def test_il_two_tier_rates_across_threshold_2025():
+    result = _si(Decimal("8000"), "IL", payroll_date=_IL_2025)
     expected_emp = Decimal("7522") * Decimal("0.035") + Decimal("478") * Decimal("0.12")
     expected_er = Decimal("7522") * Decimal("0.0451") + Decimal("478") * Decimal("0.076")
     assert result["employee"] == expected_emp.quantize(Decimal("0.001"))
     assert result["employer"] == expected_er.quantize(Decimal("0.001"))
 
 
-def test_il_above_max_insurable_salary_is_capped():
-    result = _si(Decimal("80000"), "IL")
+def test_il_above_max_insurable_salary_is_capped_2025():
+    result = _si(Decimal("80000"), "IL", payroll_date=_IL_2025)
     # Above the 50,695 ceiling, no additional contributions on the excess.
     assert result["ceiling"] == Decimal("50695")
-    capped = _si(Decimal("50695"), "IL")
+    capped = _si(Decimal("50695"), "IL", payroll_date=_IL_2025)
     assert result["employee"] == capped["employee"]
     assert result["employer"] == capped["employer"]
+
+
+# 2026 BTL rates: 4.27% / 12.17%, bands 7,703 / 51,910.
+def test_il_two_tier_rates_low_band_2026():
+    result = _si(Decimal("7000"), "IL", payroll_date=_IL_2026)
+    assert result["employee"] == Decimal("298.900")  # 7000 * 4.27%
+    assert result["employer"] == Decimal("315.700")  # 7000 * 4.51% (unchanged)
+    assert result["floor"] == Decimal("7703")
+
+
+def test_il_two_tier_rates_across_threshold_2026():
+    result = _si(Decimal("8000"), "IL", payroll_date=_IL_2026)
+    expected_emp = Decimal("7703") * Decimal("0.0427") + Decimal("297") * Decimal("0.1217")
+    expected_er = Decimal("7703") * Decimal("0.0451") + Decimal("297") * Decimal("0.076")
+    assert result["employee"] == expected_emp.quantize(Decimal("0.001"))
+    assert result["employer"] == expected_er.quantize(Decimal("0.001"))
+
+
+def test_il_2026_ceiling_is_51910():
+    result = _si(Decimal("80000"), "IL", payroll_date=_IL_2026)
+    assert result["ceiling"] == Decimal("51910")
+    capped = _si(Decimal("51910"), "IL", payroll_date=_IL_2026)
+    assert result["employee"] == capped["employee"]
+    assert result["employer"] == capped["employer"]
+
+
+def test_statutory_rates_for_country_selects_dated_revision():
+    rates_2025 = statutory_rates_for_country("IL", _IL_2025)
+    rates_2026 = statutory_rates_for_country("IL", _IL_2026)
+    assert rates_2025["social_employee_rate"] == Decimal("3.50")
+    assert rates_2025["social_floor"] == Decimal("7522")
+    assert rates_2026["social_employee_rate"] == Decimal("4.27")
+    assert rates_2026["social_employee_rate_upper"] == Decimal("12.17")
+    assert rates_2026["social_ceiling"] == Decimal("51910")
+    # The returned mapping is a copy: mutating it cannot change the profile.
+    rates_2026["social_employee_rate"] = Decimal("0")
+    assert statutory_rates_for_country("IL", _IL_2026)["social_employee_rate"] == Decimal("4.27")
+    # Countries without revisions get a plain copy of their profile.
+    assert statutory_rates_for_country("AE", _IL_2026)["vat_rate"] == Decimal("5")
 
 
 # KSA — GOSI (2025). New social insurance law applies from 2024-07-03.
@@ -160,3 +210,55 @@ def test_unknown_country_returns_zero():
     assert result["employee"] == Decimal("0")
     assert result["employer"] == Decimal("0")
     assert payroll_income_tax_amount(Decimal("60000"), "XX")["tax"] == Decimal("0")
+
+
+def test_payroll_tax_ytd_prorates_and_credits_prior_withholding():
+    ytd = payroll_tax_ytd(Decimal("1200"), tax_period_index=3, prior_tax_withheld=Decimal("150"))
+    assert ytd["cumulative"] == Decimal("300.000")
+    assert ytd["prior_withheld"] == Decimal("150")
+    assert ytd["instalment"] == Decimal("150.000")
+    # A period before the employee joined is never negative.
+    assert payroll_tax_ytd(Decimal("1200"), 1, Decimal("500"))["instalment"] == Decimal("0.000")
+
+
+def test_statutory_flag_defaults():
+    # IL pension is mandatory by extension order; Gulf pension is opt-in.
+    assert pension_enabled_by_default("IL") is True
+    assert pension_enabled_by_default("AE") is False
+    assert pension_enabled_by_default("SA") is False
+    # NSSF and Bituach Leumi cover every employee; GPSSA/GOSI annuities do not.
+    assert national_flag_default_for_country("PS") is True
+    assert national_flag_default_for_country("IL") is True
+    assert national_flag_default_for_country("AE") is False
+    assert national_flag_default_for_country("SA") is False
+
+
+def test_compute_payroll_amounts_il_2026_deducts_social_and_pension_from_tax_base():
+    """The single preview/post formula uses dated rates and a net tax base."""
+    result = compute_payroll_amounts(
+        Decimal("6000"),
+        country_code="IL",
+        payroll_date=_IL_2026,
+        pension_enabled=True,
+    )
+    assert result["social_employee"] == Decimal("256.200")
+    assert result["pension_employee"] == Decimal("360.000")
+    assert result["pension_employer"] == Decimal("390.000")
+    # Taxable base is gross minus both employee-side statutory shares.
+    assert result["annual_taxable"] == (Decimal("6000") - Decimal("256.200") - Decimal("360.000")) * Decimal("12")
+    assert result["income_tax_monthly"] == Decimal("0.000")
+    assert result["withholding_total"] == Decimal("616.200")
+    assert result["net_salary"] == Decimal("5383.800")
+    assert result["unpayable"] is False
+
+
+def test_compute_payroll_amounts_advances_are_capped_by_take_home_pay():
+    result = compute_payroll_amounts(
+        Decimal("6000"),
+        country_code="IL",
+        payroll_date=_IL_2026,
+        deductions=Decimal("100"),
+        advance_deduction_total=Decimal("99999"),
+    )
+    assert result["advances_deducted"] == result["max_deductible"]
+    assert result["net_salary"] >= Decimal("0")

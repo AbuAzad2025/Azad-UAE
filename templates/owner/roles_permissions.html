@@ -44,6 +44,54 @@
       <i class="fas fa-info-circle mr-2" aria-hidden="true"></i>{{ t('Roles_Description') }}
     </div>
 
+    <div class="card card-primary mb-4">
+      <div class="card-header">
+        <h3 class="card-title"><i class="fas fa-user-shield mr-2" aria-hidden="true"></i>{{ t('Create') }}</h3>
+      </div>
+      <form method="POST" action="{{ url_for('owner.create_role') }}" class="form-horizontal">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+        <div class="card-body">
+          <div class="form-row">
+            <div class="form-group col-md-3">
+              <label for="role_name">{{ t('Name') }}</label>
+              <input type="text" class="form-control" id="role_name" name="name" required maxlength="50">
+            </div>
+            <div class="form-group col-md-3">
+              <label for="role_name_ar">{{ t('Name') }} ({{ t('Arabic') }})</label>
+              <input type="text" class="form-control" id="role_name_ar" name="name_ar" maxlength="50">
+            </div>
+            <div class="form-group col-md-3">
+              <label for="role_slug">{{ t('Slug') }}</label>
+              <input type="text" class="form-control" id="role_slug" name="slug" required maxlength="50"
+                     pattern="[a-z][a-z0-9_]{2,49}" title="{{ t('Slug') }}">
+            </div>
+            <div class="form-group col-md-3">
+              <label for="role_description">{{ t('Description') }}</label>
+              <input type="text" class="form-control" id="role_description" name="description" maxlength="255">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="role_permissions">{{ t('Permissions') }}</label>
+            <select class="form-control" id="role_permissions" name="permission_ids" multiple size="6">
+              {% for category, perms in perm_categories.items() %}
+              <optgroup label="{{ category }}">
+                {% for perm in perms %}
+                {% if perm.code not in retired_permission_codes %}
+                <option value="{{ perm.id }}">{{ perm.name_ar or perm.name }} ({{ perm.code }})</option>
+                {% endif %}
+                {% endfor %}
+              </optgroup>
+              {% endfor %}
+            </select>
+            <small class="form-text text-muted">{{ t('Roles_Description') }}</small>
+          </div>
+        </div>
+        <div class="card-footer">
+          <button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1" aria-hidden="true"></i>{{ t('Create') }}</button>
+        </div>
+      </form>
+    </div>
+
     <div class="row">
       {% for role in roles %}
       <div class="col-md-6 mb-4">
@@ -56,6 +104,9 @@
             </h3>
             <span class="badge badge-dark float-left">
               <i class="fas fa-users" aria-hidden="true"></i> {{ role_user_counts.get(role.id, 0) }} {{ t('Users') }}</span>
+            {% if not role.is_active %}
+            <span class="badge badge-danger float-left ml-1">{{ t('Inactive') }}</span>
+            {% endif %}
           </div>
           <div class="card-body">
             <p class="text-muted">{{ role.description or t('No_Description') }}</p>
@@ -74,6 +125,50 @@
             </div>
             {% else %}
             <div class="alert alert-warning small">{{ t('No_Permissions_For_Role') }}</div>
+            {% endif %}
+
+            <hr>
+            <h6 class="font-weight-bold mt-3">{{ t('Edit') }}</h6>
+            <form method="POST" action="{{ url_for('owner.edit_role', role_id=role.id) }}" class="mb-2">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+              <div class="form-row">
+                <div class="col-md-4">
+                  <input type="text" class="form-control form-control-sm" name="name" value="{{ role.name }}" required maxlength="50" aria-label="{{ t('Name') }}">
+                </div>
+                <div class="col-md-4">
+                  <input type="text" class="form-control form-control-sm" name="slug" value="{{ role.slug }}" required maxlength="50"
+                         pattern="[a-z][a-z0-9_]{2,49}" aria-label="{{ t('Slug') }}">
+                </div>
+                <div class="col-md-4">
+                  <input type="text" class="form-control form-control-sm" name="description" value="{{ role.description or '' }}" maxlength="255" aria-label="{{ t('Description') }}">
+                </div>
+              </div>
+              <div class="form-group mt-2">
+                <select class="form-control form-control-sm" name="permission_ids" multiple size="4" aria-label="{{ t('Permissions') }}">
+                  {% for category, perms in perm_categories.items() %}
+                  <optgroup label="{{ category }}">
+                    {% for perm in perms %}
+                    {% if perm.code not in retired_permission_codes %}
+                    <option value="{{ perm.id }}" {% if role.has_permission(perm.code) %}selected{% endif %}>{{ perm.name_ar or perm.name }}</option>
+                    {% endif %}
+                    {% endfor %}
+                  </optgroup>
+                  {% endfor %}
+                </select>
+              </div>
+              <button type="submit" class="btn btn-sm btn-primary"><i class="fas fa-save mr-1" aria-hidden="true"></i>{{ t('Save') }}</button>
+            </form>
+            {% if role.slug not in global_role_slugs %}
+            <form method="POST" action="{{ url_for('owner.toggle_role_active', role_id=role.id) }}" class="d-inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+              <button type="submit" class="btn btn-sm btn-warning"><i class="fas fa-power-off mr-1" aria-hidden="true"></i>{{ t('Active') if role.is_active else t('Inactive') }}</button>
+            </form>
+            {% if role_user_counts.get(role.id, 0) == 0 %}
+            <form method="POST" action="{{ url_for('owner.delete_role', role_id=role.id) }}" class="d-inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+              <button type="submit" class="btn btn-sm btn-danger"><i class="fas fa-trash mr-1" aria-hidden="true"></i>{{ t('Delete') }}</button>
+            </form>
+            {% endif %}
             {% endif %}
           </div>
         </div>

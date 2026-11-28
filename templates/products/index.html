@@ -40,6 +40,9 @@
   0%, 100% { background-color: #dc3545; }
   50% { background-color: #ff6b6b; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .stock-low { animation: none !important; }
+}
 .stock-good {
   background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
 }
@@ -138,19 +141,47 @@
         <button type="button" class="btn btn-outline-info" id="printProductsBtn">
           <i class="fas fa-print mr-1" aria-hidden="true"></i>{{ t('Print') }}
         </button>
-        <button type="button" class="btn btn-outline-success active" id="filterAll">
+        <button type="button" class="btn btn-outline-success active" id="filterAll" aria-pressed="true">
           <i class="fas fa-boxes mr-1" aria-hidden="true"></i>{{ t('All') }}
         </button>
-        <button type="button" class="btn btn-outline-danger" id="filterLow">
+        <button type="button" class="btn btn-outline-danger" id="filterLow" aria-pressed="false">
           <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>{{ t('Low_Inventory') }}
         </button>
-        <button type="button" class="btn btn-outline-warning" id="filterOut">
+        <button type="button" class="btn btn-outline-warning" id="filterOut" aria-pressed="false">
           <i class="fas fa-ban mr-1" aria-hidden="true"></i>{{ t('Out_Of_Stock') }}
         </button>
       </div>
     </div>
   </div>
   <div class="card-body">
+    {# Server-side filters: the route paginates 20 rows, so filtering only the
+       DataTable's current page would silently skip most of the catalog. #}
+    <form id="catalogFilterForm" method="get" action="{{ url_for('products.index') }}" class="form-row align-items-end mb-3">
+      <div class="form-group col-md-4 mb-2">
+        <label for="catalogSearch">{{ t('search') }}</label>
+        <input type="search" id="catalogSearch" name="search" class="form-control" value="{{ search or '' }}" placeholder="{{ t('search') }}" aria-label="{{ t('search') }}">
+      </div>
+      <div class="form-group col-md-3 mb-2">
+        <label for="catalogCategory">{{ t('Category') }}</label>
+        <select id="catalogCategory" name="category" class="form-control">
+          <option value="">{{ t('All') }}</option>
+          {% for cat in categories %}
+          <option value="{{ cat.id }}" {% if category_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group col-md-3 mb-2">
+        <label for="catalogStock">{{ t('Status') }}</label>
+        <select id="catalogStock" name="stock" class="form-control">
+          <option value="" {% if not stock_filter %}selected{% endif %}>{{ t('All') }}</option>
+          <option value="low" {% if stock_filter == 'low' %}selected{% endif %}>{{ t('Low_Inventory') }}</option>
+          <option value="out" {% if stock_filter == 'out' %}selected{% endif %}>{{ t('Out_Of_Stock') }}</option>
+        </select>
+      </div>
+      <div class="form-group col-md-2 mb-2">
+        <button type="submit" class="btn btn-primary btn-block">{{ t('filter_all') }}</button>
+      </div>
+    </form>
     <div class="table-responsive">
       <table id="productsTable" class="table table-hover table-bordered">
         <thead class="ic-1">
@@ -245,7 +276,7 @@
                   <i class="fas fa-edit" aria-hidden="true"></i>
                 </a>
                 <button type="button" class="btn btn-danger" 
-                        data-delete-item="{{product.id}}" data-item-type="products" data-item-name="{{product.name|tojson}}" 
+                        data-delete-item="{{product.id}}" data-item-type="products" data-item-name="{{product.name|tojson|forceescape}}" 
                         title="{{ t('Delete') }}">
                   <i class="fas fa-trash" aria-hidden="true"></i>
                 </button>
@@ -255,7 +286,7 @@
                 </a>
                 {% endif %}
                 <button type="button" class="btn btn-primary" title="{{ t('Add_Quantity') }}"
-                        data-action="adjust-stock" data-product-id="{{ product.id }}" data-product-name="{{ product.name|tojson }}" data-current-stock="{{ shown_stock }}">
+                        data-action="adjust-stock" data-product-id="{{ product.id }}" data-product-name="{{ product.name|tojson|forceescape }}" data-current-stock="{{ shown_stock }}">
                   <i class="fas fa-plus" aria-hidden="true"></i>
                 </button>
               </div>
@@ -295,6 +326,15 @@
           <div class="form-group">
             <label for="currentStock">{{ t('Current_Inventory') }}</label>
             <input type="number" id="currentStock" name="current_stock" class="form-control" readonly autocomplete="off" aria-label="current stock">
+          </div>
+          <div class="form-group">
+            <label for="adjustmentWarehouse">{{ t('Warehouse') }}</label>
+            <select id="adjustmentWarehouse" name="warehouse_id" class="form-control" aria-label="{{ t('Warehouse') }}">
+              <option value="">{{ t('None') }} — {{ t('current_inventory') }}</option>
+              {% for wh in warehouses %}
+              <option value="{{ wh.id }}">{{ wh.name_ar or wh.name }}</option>
+              {% endfor %}
+            </select>
           </div>
           <div class="form-group">
             <label for="adjustmentType">{{ t('Adjustment_Type') }}</label>
@@ -369,10 +409,14 @@ $(document).ready(() => {
   });
 
   // Smart filtering
+  $('#catalogCategory, #catalogStock').on('change', function() {
+    document.getElementById('catalogFilterForm').submit();
+  });
+
   $('#filterAll').off('click.smartPrint').on('click.smartPrint', function() {
     table.search('').column(7).search('').draw();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
+    $('.btn-group .btn').removeClass('active').attr('aria-pressed', 'false');
+    $(this).addClass('active').attr('aria-pressed', 'true');
   });
 
   $('#filterLow').off('click.smartPrint').on('click.smartPrint', function() {
@@ -384,16 +428,16 @@ $(document).ready(() => {
     });
     table.draw();
     $.fn.dataTable.ext.search.pop();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
+    $('.btn-group .btn').removeClass('active').attr('aria-pressed', 'false');
+    $(this).addClass('active').attr('aria-pressed', 'true');
   });
 
   $('#filterOut').off('click.smartPrint').on('click.smartPrint', function() {
     $.fn.dataTable.ext.search.push((settings, data) => data[7].includes('{{ t("Out_Of_Stock") }}'));
     table.draw();
     $.fn.dataTable.ext.search.pop();
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
+    $('.btn-group .btn').removeClass('active').attr('aria-pressed', 'false');
+    $(this).addClass('active').attr('aria-pressed', 'true');
   });
 });
 
@@ -447,6 +491,7 @@ function saveStockAdjustment() {
       quantity: quantity,
       reason: reason,
       notes: notes,
+      warehouse_id: $('#adjustmentWarehouse').val(),
       csrf_token: $('meta[name=csrf-token]').attr('content')
     },
     success: (response) => {

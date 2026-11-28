@@ -30,6 +30,7 @@
         <a href="{{ url_for('partners.distributions', status='draft') }}" class="btn btn-outline-secondary {% if request.args.get('status') == 'draft' %}active{% endif %}">{{ _('مسودة') }}</a>
         <a href="{{ url_for('partners.distributions', status='approved') }}" class="btn btn-outline-secondary {% if request.args.get('status') == 'approved' %}active{% endif %}">{{ _('معتمد') }}</a>
         <a href="{{ url_for('partners.distributions', status='paid') }}" class="btn btn-outline-secondary {% if request.args.get('status') == 'paid' %}active{% endif %}">{{ _('مدفوع') }}</a>
+        <a href="{{ url_for('partners.distributions', status='cancelled') }}" class="btn btn-outline-secondary {% if request.args.get('status') == 'cancelled' %}active{% endif %}">{{ _('ملغي') }}</a>
       </div>
     </div>
   </div>
@@ -54,23 +55,35 @@
             <td class="text-center">{{ format_currency(d.net_profit or 0) }}</td>
             <td class="text-center"><strong>{{ format_currency(d.net_due or 0) }}</strong></td>
             <td class="text-center">
-              <span class="badge bg-{{ {'draft':'secondary','approved':'info','paid':'success','cancelled':'danger'}[d.status] }}">{{ d.status_label }}</span>
+              <span class="badge bg-{{ {'draft':'secondary','approved':'info','paid':'success','cancelled':'danger'}.get(d.status, 'secondary') }}">{{ d.status_label }}</span>
             </td>
             <td class="text-center">
-              {% if d.status == 'draft' and current_user.has_permission('manage_users') %}
+              {% if d.status == 'draft' and current_user.has_permission('manage_approvals') %}
               <form class="needs-validation inline-form" method="POST" action="{{ url_for('partners.approve_distribution', dist_id=d.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                <button type="submit" class="btn btn-info" title="{{ _('اعتماد') }}"><i class="fas fa-check" aria-hidden="true"></i></button>
+                <button type="submit" class="btn btn-info" title="{{ _('اعتماد') }}" aria-label="{{ _('اعتماد') }}"><i class="fas fa-check" aria-hidden="true"></i></button>
               </form>
               {% elif d.status == 'draft' %}
               <span class="text-muted">{{ _('بانتظار الاعتماد') }}</span>
               {% elif d.status == 'approved' and current_user.has_permission('manage_payments') %}
               <form method="POST" action="{{ url_for('partners.pay_distribution', dist_id=d.id) }}" class="inline-form">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                <button type="submit" class="btn btn-success" title="{{ _('تسجيل الدفع') }}"><i class="fas fa-money-bill-wave" aria-hidden="true"></i></button>
+                <button type="submit" class="btn btn-success" title="{{ _('تسجيل الدفع') }}" aria-label="{{ _('تسجيل الدفع') }}"><i class="fas fa-money-bill-wave" aria-hidden="true"></i></button>
               </form>
               {% elif d.status == 'approved' %}
               <span class="text-muted">{{ _('بانتظار الدفع') }}</span>
+              {% endif %}
+              {% if current_user.has_permission('manage_payments') and d.status in ('draft', 'approved') %}
+              <form method="POST" action="{{ url_for('partners.cancel_distribution', dist_id=d.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                <button type="submit" class="btn btn-outline-danger" title="{{ _('إلغاء التوزيع') }}" aria-label="{{ _('إلغاء التوزيع') }}"><i class="fas fa-ban" aria-hidden="true"></i></button>
+              </form>
+              {% if d.status == 'approved' %}
+              <form method="POST" action="{{ url_for('partners.reverse_distribution', dist_id=d.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                <button type="submit" class="btn btn-outline-warning" title="{{ _('عكس التوزيع') }}" aria-label="{{ _('عكس التوزيع') }}"><i class="fas fa-undo" aria-hidden="true"></i></button>
+              </form>
+              {% endif %}
               {% endif %}
             </td>
           </tr>
@@ -81,5 +94,18 @@
       </table>
     </div>
   </div>
+  {% if pagination is defined and pagination.pages > 1 %}
+  <div class="card-footer d-flex justify-content-between align-items-center">
+    <span class="text-muted">{{ _('صفحة') }} {{ pagination.page }} / {{ pagination.pages }}</span>
+    <div class="btn-group btn-group-sm">
+      {% if pagination.page > 1 %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('partners.distributions', status=pagination.status, page=pagination.page - 1, per_page=pagination.per_page) }}">{{ _('السابق') }}</a>
+      {% endif %}
+      {% if pagination.page < pagination.pages %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('partners.distributions', status=pagination.status, page=pagination.page + 1, per_page=pagination.per_page) }}">{{ _('التالي') }}</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

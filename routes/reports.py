@@ -14,7 +14,7 @@ from utils.decorators import (
     report_branch_scope_id,
     require_subscription_feature,
 )
-from utils.feature_guards import install_feature_gate
+from utils.feature_guards import deny_if_locked, install_feature_gate
 from utils.tenanting import (
     get_active_tenant_id,
     require_report_tenant_id,
@@ -27,13 +27,16 @@ install_feature_gate(reports_bp, "reports")
 
 @reports_bp.before_request
 def _enforce_report_tenant_scope():
-    from utils.auth_helpers import is_global_owner_user
+    """Every report answers for one tenant, including for a platform owner.
 
+    The old owner bypass let an owner with no tenant selected read unscoped
+    dropdowns and rows: the report filters are tenant-scoped only when a
+    tenant_id is present. An owner must pick the tenant they are reporting on,
+    exactly like any other caller.
+    """
     if request.endpoint == "reports.index":
         return
     if request.endpoint and request.endpoint.startswith("reports."):
-        if is_global_owner_user(current_user):
-            return
         require_report_tenant_id()
 
 
@@ -123,7 +126,11 @@ def sales():
 
     customers = ReportsQueryService.fetch_report_customers(tenant_id, scoped_branch_id)
 
-    sellers = [current_user] if current_user.is_seller() else ReportsQueryService.fetch_report_sellers(scoped_branch_id)
+    sellers = (
+        [current_user]
+        if current_user.is_seller()
+        else ReportsQueryService.fetch_report_sellers(scoped_branch_id, tenant_id)
+    )
 
     return render_template(
         "reports/sales.html",
@@ -145,6 +152,12 @@ def sales_export():
     from flask import send_file
 
     from services.export_service import ExportService
+
+    # The tenant opted out of exporting its data. deny_if_locked is the shared
+    # refusal helper: a translated 403, before any report rows are read.
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
 
     fmt = (request.args.get("format") or "csv").strip().lower()
     date_from = request.args.get("date_from", "", type=str)
@@ -304,6 +317,10 @@ def purchases_export():
     from flask import send_file
 
     from services.export_service import ExportService
+
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
 
     if current_user.is_seller():
         return render_template("errors/403.html"), 403
@@ -471,6 +488,10 @@ def inventory_reconciliation_export():
     from services.export_service import ExportService
     from services.inventory_reconciliation_service import InventoryReconciliationService
     from utils.branching import get_accessible_warehouse_ids, user_can_access_branch
+
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
 
     fmt = (request.args.get("format") or "xlsx").strip().lower()
     branch_id = request.args.get("branch_id", type=int)
@@ -641,6 +662,10 @@ def receivables_export():
 
     from services.export_service import ExportService
 
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
+
     fmt = (request.args.get("format") or "csv").strip().lower()
     customer_id = request.args.get("customer", type=int)
 
@@ -772,6 +797,10 @@ def ap_aging_export():
     from flask import Response
 
     from services.print_service import PrintService
+
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
 
     if current_user.is_seller():
         return render_template("errors/403.html"), 403
@@ -940,6 +969,10 @@ def inventory_export():
 
     from services.export_service import ExportService
     from utils.branching import user_can_access_branch
+
+    denial = deny_if_locked("allow_data_export")
+    if denial is not None:
+        return denial
 
     fmt = (request.args.get("format") or "csv").strip().lower()
     category_id = request.args.get("category", type=int)

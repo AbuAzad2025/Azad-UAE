@@ -81,6 +81,9 @@ def compute_amounts(
 
     if gross_lines > 0:
         ratio = (gross_lines - discount - promo + shipping) / gross_lines
+        # A discount/promo larger than the goods value must not produce a
+        # negative taxable base (and therefore a negative VAT/GL line).
+        ratio = max(ratio, Decimal("0"))
         std_base = std_net * ratio
         zero_base = zero_net * ratio
         exempt_base = exempt_net * ratio

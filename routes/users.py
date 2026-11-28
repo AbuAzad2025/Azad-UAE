@@ -102,8 +102,24 @@ def index():
     page = request.args.get("page", 1, type=int)
     per_page = request.args.get("per_page", 20, type=int)
     search = request.args.get("search", "", type=str)
+    # Deactivated users stay in the database for the audit trail. Without an
+    # explicit filter they were unreachable from this page, so a manager could
+    # neither find nor reactivate them. ``include_inactive`` is the legacy
+    # boolean form of the same intent; ``status`` is the precise filter.
+    include_inactive = request.args.get("include_inactive") in ("1", "true", "yes", "on")
+    status = (request.args.get("status") or "").strip().lower()
+    if status not in ("", "active", "inactive", "all"):
+        status = ""
+    if not status and include_inactive:
+        status = "all"
+    if not status:
+        status = "active"
 
-    query = scoped_user_query(exclude_owners=True, active_only=True)
+    query = scoped_user_query(exclude_owners=True)
+    if status == "active":
+        query = query.filter(User.is_active.is_(True))
+    elif status == "inactive":
+        query = query.filter(User.is_active.is_(False))
     scoped_branch_id = branch_scope_id_for(current_user)
     if scoped_branch_id is not None:
         query = query.filter(User.branch_id == scoped_branch_id)
@@ -128,6 +144,8 @@ def index():
         "users/index.html",
         users=pagination.items,
         pagination=pagination,
+        status_filter=status,
+        include_inactive=include_inactive,
     )
 
 

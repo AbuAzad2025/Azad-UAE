@@ -196,6 +196,16 @@
 
       </div>
 
+      <form method="GET" action="{{ url_for('payments.receipts') }}" class="form-inline ml-2">
+        <input type="hidden" name="direction" value="{{ request.args.get('direction', '') }}">
+        <label class="sr-only" for="receiptsSearch">{{ _('بحث') }}</label>
+        <input type="search" class="form-control form-control-sm" id="receiptsSearch" name="search"
+               value="{{ request.args.get('search', '') }}" placeholder="{{ _('رقم السند أو اسم الجهة') }}">
+        <button type="submit" class="btn btn-sm btn-outline-primary ml-1" aria-label="{{ _('بحث') }}">
+          <i class="fas fa-search" aria-hidden="true"></i>
+        </button>
+      </form>
+
     </div>
 
   </div>
@@ -286,7 +296,7 @@
 
             <strong>{{ format_currency(item.amount, item.currency) }}</strong>
 
-            {% if item.currency != tenant_default_currency %}
+            {% if item.currency != tenant_default_currency and item.base_amount is not none %}
 
               <br><small class="text-muted">{{ format_currency(item.base_amount) }}</small>
 
@@ -380,7 +390,7 @@
 
           </td>
 
-          <td><span class="badge badge-info">{{ item.payment_method }}</span></td>
+          <td><span class="badge badge-info">{% if item.payment_method == 'cash' %}{{ _('نقدي') }}{% elif item.payment_method == 'card' %}{{ _('بطاقة ائتمان') }}{% elif item.payment_method == 'bank_transfer' %}{{ _('تحويل بنكي') }}{% elif item.payment_method == 'cheque' %}{{ _('شيك') }}{% elif item.payment_method == 'e_wallet' %}{{ _('محفظة إلكترونية') }}{% else %}{{ item.payment_method }}{% endif %}</span></td>
 
           {% if show_branch_columns %}
 
@@ -430,7 +440,7 @@
 
                 <a href="{{ url_for('payments.view_receipt', id=item.id) }}" 
 
-                   class="btn btn-info" title="{{ _('عرض') }}">
+                   class="btn btn-info" title="{{ _('عرض') }}" aria-label="{{ _('عرض السند') }} {{ item.number }}">
 
                   <i class="fas fa-eye" aria-hidden="true"></i>
 
@@ -438,7 +448,7 @@
 
                 <a href="{{ url_for('payments.print_receipt', id=item.id) }}" 
 
-                   class="btn btn-secondary" target="_blank" rel="noopener noreferrer" title="{{ _('طباعة') }}">
+                   class="btn btn-secondary" target="_blank" rel="noopener noreferrer" title="{{ _('طباعة') }}" aria-label="{{ _('طباعة السند') }} {{ item.number }}">
 
                   <i class="fas fa-print" aria-hidden="true"></i>
 
@@ -456,7 +466,7 @@
 
                 <a href="{{ url_for('payments.print_payment', id=item.id) }}" 
 
-                   class="btn btn-secondary" target="_blank" rel="noopener noreferrer" title="{{ _('طباعة') }}">
+                   class="btn btn-secondary" target="_blank" rel="noopener noreferrer" title="{{ _('طباعة') }}" aria-label="{{ _('طباعة السند') }} {{ item.number }}">
 
                   <i class="fas fa-print" aria-hidden="true"></i>
 
@@ -494,6 +504,12 @@
 
         </tr>
 
+        {% else %}
+        <tr>
+          <td colspan="10" class="text-center text-muted py-4">
+            <i class="fas fa-inbox mr-2" aria-hidden="true"></i>{{ _('لا توجد سندات مطابقة للبحث أو التصفية الحالية') }}
+          </td>
+        </tr>
         {% endfor %}
 
       </tbody>

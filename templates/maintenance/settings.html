@@ -45,8 +45,9 @@
               <input type="checkbox" class="form-check-input" id="mntSetEngineerDiscount"
                      name="allow_engineer_discount" {% if setting.allow_engineer_discount %}checked{% endif %}>
               <label class="form-check-label" for="mntSetEngineerDiscount">
-                {{ t('Allow Engineers to Apply Discounts') }}
+                {{ t('Allow Technicians to Apply Discounts') }}
               </label>
+              <small class="form-text text-muted">{{ t('A technician with maintenance_work may discount only while this is on; the discount permission is the normal gate.') }}</small>
             </div>
             <div class="mb-3">
               <label class="form-label" for="mntSetHourlyRate">{{ t('Engineer Hourly Rate') }}</label>
@@ -76,8 +77,9 @@
                      name="require_manager_approval_above_discount"
                      {% if setting.require_manager_approval_above_discount %}checked{% endif %}>
               <label class="form-check-label" for="mntSetApproval">
-                {{ t('Require Manager Approval Above the Limit') }}
+                {{ t('Require Override Permission Above Discount Limits') }}
               </label>
+              <small class="form-text text-muted">{{ t('Legacy toggle: the service always requires the maintenance_override_discount permission (held by managers) for an over-limit discount. There is no pending-approval queue; this checkbox does not create one.') }}</small>
             </div>
           </div>
         </div>

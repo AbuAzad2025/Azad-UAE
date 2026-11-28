@@ -33,7 +33,9 @@ class TestTenantAiLevel:
         mocker.patch("utils.ai_access.SystemSettings.get_current", side_effect=RuntimeError("db"))
         from utils.ai_access import get_tenant_ai_level
 
-        assert get_tenant_ai_level(3) == "execute"
+        # Fail closed: an unreadable settings row degrades to 'basic', never
+        # to the most capable tier.
+        assert get_tenant_ai_level(3) == "basic"
 
     def test_set_tenant_ai_level_normalizes(self, mocker):
         settings = MagicMock()
@@ -61,6 +63,8 @@ class TestAiAccessState:
         state = get_ai_access_state(user=None)
         assert state["allowed"] is False
         assert state["reason"] == "unauthenticated"
+        assert state["global_enabled"] is False
+        assert state["ai_level"] == "basic"
 
     def test_platform_owner_allowed(self, mocker):
         user = MagicMock(is_authenticated=True)
@@ -139,7 +143,29 @@ class TestAiAccessState:
         mocker.patch("utils.ai_access.SystemSettings.get_current", side_effect=RuntimeError("x"))
         from utils.ai_access import get_ai_access_state
 
-        assert get_ai_access_state(user=user)["allowed"] is True
+        # The platform-owner bypass still works, and explicitly re-enables the
+        # global flag rather than inheriting the fail-closed default.
+        state = get_ai_access_state(user=user)
+        assert state["allowed"] is True
+        assert state["global_enabled"] is True
+        assert state["ai_level"] == "execute"
+
+    def test_settings_exception_fails_closed_for_tenant_user(self, mocker):
+        user = MagicMock(is_authenticated=True)
+        mocker.patch("utils.ai_access.is_global_owner_user", return_value=False)
+        mocker.patch("utils.ai_access.get_active_tenant_id", return_value=1)
+        mocker.patch(
+            "utils.ai_access.db.session.get",
+            return_value=MagicMock(is_active=True, enable_ai=True),
+        )
+        mocker.patch("utils.ai_access.SystemSettings.get_current", side_effect=RuntimeError("x"))
+        from utils.ai_access import get_ai_access_state
+
+        state = get_ai_access_state(user=user)
+        assert state["allowed"] is False
+        assert state["global_enabled"] is False
+        assert state["ai_level"] == "basic"
+        assert state["reason"] == "global_disabled"
 
 
 class TestAiLevelAllows:

@@ -199,20 +199,17 @@ class TestCheckoutPromotionIntegration:
         # No explicit price in payload → priced via PricingService (regular_price 50)
         assert lines_data[0]["unit_price"] == Decimal("50.000")
 
-    def test_checkout_survives_promotion_engine_failure(self, pos_client):
+    def test_checkout_refuses_promotion_engine_failure(self, pos_client):
+        """A failed promotion evaluation must refuse the sale with 409."""
         with (
             _pos_api_patches(),
             patch("services.pos_checkout_service.PromotionService.evaluate_cart", side_effect=RuntimeError("boom")),
             patch("services.pos_checkout_service.SaleService.create_sale") as create_sale,
         ):
-            create_sale.return_value = MagicMock(id=100, sale_number="S-100", tenant_id=1, total_amount=Decimal("50"))
             resp = pos_client.post("/pos/api/checkout", json=self._checkout_payload())
-        data = resp.get_json()
-        assert data["success"] is True
-        assert create_sale.call_args.kwargs["promotion_evaluation"] is None
-        assert data["data"]["promotion_discount"] == 0.0
-        assert data["data"]["promotions_applied"] == []
-        assert data["data"]["upsell_prompts"] == []
+        assert resp.status_code == 409
+        assert resp.get_json()["success"] is False
+        create_sale.assert_not_called()
 
     def test_checkout_manual_price_override_still_guarded(self, pos_client, bypass_permission_auth):
         bypass_permission_auth.has_permission.return_value = False

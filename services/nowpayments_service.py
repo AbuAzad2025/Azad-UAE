@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import json
 import logging
-from datetime import UTC, datetime
 from decimal import Decimal
 
 import requests
@@ -40,6 +39,7 @@ class NOWPaymentsService:
         donor_name=None,
         donor_email=None,
         donor_message=None,
+        tenant_id=None,
     ):
         try:
             if amount < 1:
@@ -76,6 +76,7 @@ class NOWPaymentsService:
                 payment_data = response.json()
 
                 donation = Donation(
+                    tenant_id=tenant_id,
                     amount_usd=Decimal(str(amount)),
                     payment_method="crypto",
                     crypto_type=crypto_currency,
@@ -286,16 +287,24 @@ class NOWPaymentsService:
             if not donation:
                 return False
 
-            if status == "finished":
-                donation.status = "completed"
-                donation.completed_at = datetime.now(UTC)
-            elif status == "failed":
-                donation.status = "failed"
-            elif status == "refunded":
-                donation.status = "refunded"
+            from services.donation_gl_service import DonationGLService
+            from services.webhook_service import normalize_gateway_status
 
-            with atomic_transaction("nowpayments_process_callback"):
-                db.session.flush()
+            normalized_status = normalize_gateway_status(status)
+            # The callback payload came from the signed gateway channel: keep
+            # its own status, independent of the local record's status.
+            donation.gateway_status = normalized_status
+            db.session.flush()
+
+            if normalized_status == "completed":
+                DonationGLService.complete_donation(donation, source="nowpayments_callback")
+            else:
+                if status == "failed":
+                    donation.status = "failed"
+                elif status == "refunded":
+                    donation.status = "refunded"
+                with atomic_transaction("nowpayments_process_callback"):
+                    db.session.flush()
 
             return True
 

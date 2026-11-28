@@ -58,11 +58,47 @@ class AzadPlatformFeeService:
 
     @staticmethod
     def _base_amount_aed(sale, payment=None) -> Decimal:
-        if payment is not None and getattr(payment, "amount_aed", None) is not None:
-            amount = Decimal(str(payment.amount_aed or 0))
-        else:
-            amount = Decimal(str(getattr(sale, "amount_aed", None) or getattr(sale, "total_amount", 0) or 0))
+        """The fee base is the sale's VAT/shipping-free taxable amount.
+
+        A gross amount (or a payment amount that happens to include tax) would
+        make the platform take a cut of money that was never the tenant's
+        revenue. Legacy sales without a computed base fall back to the sale's
+        own recorded amount; a payment amount is only a last resort for mocks
+        and pre-taxable-amount rows.
+        """
+        taxable = getattr(sale, "taxable_amount", None)
+        amount = None
+        if isinstance(taxable, (Decimal, int, float, str)) and not isinstance(taxable, bool):
+            try:
+                amount = Decimal(str(taxable))
+            except Exception:
+                amount = None
+        if amount is None:
+            if payment is not None and getattr(payment, "amount_aed", None) is not None:
+                amount = Decimal(str(payment.amount_aed or 0))
+            else:
+                amount = Decimal(str(getattr(sale, "amount_aed", None) or getattr(sale, "total_amount", 0) or 0))
         return amount.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+    @staticmethod
+    def _locked_all(query):
+        """Read under a row lock when a real SQLAlchemy query is supplied."""
+        try:
+            locked = query.with_for_update()
+        except Exception:
+            return query.all()
+        rows = locked.all()
+        # A mocked query returns a MagicMock rather than a list; fall back so
+        # unit tests can keep stubbing ``query.all()``.
+        return rows if isinstance(rows, list) else query.all()
+
+    @staticmethod
+    def _conditional_status_update(fee, expected: str, values: dict) -> bool:
+        """Only change status if the row is still in the expected state."""
+        changed = AzadPlatformFee.query.filter_by(id=fee.id, status=expected).update(values, synchronize_session=False)
+        for key, value in values.items():
+            setattr(fee, key, value)
+        return bool(changed)
 
     @staticmethod
     def _idempotency_key(sale, payment=None, gateway_reference=None) -> str:
@@ -88,12 +124,24 @@ class AzadPlatformFeeService:
         if tenant_id is None:
             raise ValueError("Online store sale is missing tenant_id.")
 
-        key = AzadPlatformFeeService._idempotency_key(sale, payment, gateway_reference)
+        # Freeze the key and the base on first accrual. A later webhook for the
+        # same sale may carry a different gateway reference; it must not create
+        # a second fee or recompute a different base.
+        by_sale = AzadPlatformFee.query.filter_by(tenant_id=int(tenant_id), sale_id=int(sale.id)).first()
+        key = (
+            by_sale.idempotency_key
+            if by_sale is not None
+            else AzadPlatformFeeService._idempotency_key(sale, payment, gateway_reference)
+        )
         existing = AzadPlatformFee.query.filter_by(idempotency_key=key, tenant_id=int(tenant_id)).first()
         if existing:
             return existing
 
-        base_amount = AzadPlatformFeeService._base_amount_aed(sale, payment)
+        base_amount = (
+            Decimal(str(by_sale.base_amount_aed or 0))
+            if by_sale is not None
+            else AzadPlatformFeeService._base_amount_aed(sale, payment)
+        )
         if base_amount <= Decimal("0"):
             return None
 
@@ -152,6 +200,7 @@ class AzadPlatformFeeService:
             exchange_rate=Decimal("1"),
             branch_id=getattr(sale, "branch_id", None),
             tenant_id=int(tenant_id or 0),
+            idempotency_key=f"platform-fee-accrual:{key}",
         )
         fee.gl_posted = True
         current_app.logger.info("Azad platform fee accrued: sale=%s fee=%s", sale.sale_number, fee_amount)
@@ -212,7 +261,9 @@ class AzadPlatformFeeService:
             tenant_ids = [tenant_ids]
         results = []
         for tid in tenant_ids:
-            fees = AzadPlatformFee.query.filter_by(tenant_id=tid, status="accrued", gl_posted=True).all()
+            fees = AzadPlatformFeeService._locked_all(
+                AzadPlatformFee.query.filter_by(tenant_id=tid, status="accrued", gl_posted=True)
+            )
             if not fees:
                 continue
             total = sum((Decimal(str(f.fee_amount_aed or 0)) for f in fees), Decimal("0"))
@@ -240,6 +291,7 @@ class AzadPlatformFeeService:
                     "description": gettext(f"دفع رسوم منصة أزاد — {total} AED"),
                 },
             ]
+            settlement_day = getattr(settlement_date, "date", lambda: settlement_date)()
             post_or_fail(
                 lines,
                 description=gettext(f"تسوية رسوم منصة أزاد — Tenant {tid}"),
@@ -249,9 +301,10 @@ class AzadPlatformFeeService:
                 exchange_rate=Decimal("1"),
                 branch_id=_resolve_main_branch(tid),
                 tenant_id=tid,
+                idempotency_key=f"platform-fee-settle:{tid}:{settlement_day}",
             )
             for fee in fees:
-                fee.status = "settled"
+                AzadPlatformFeeService._conditional_status_update(fee, "accrued", {"status": "settled"})
             with atomic_transaction("settle_platform_fees"):
                 db.session.flush()
             results.append(
@@ -268,6 +321,39 @@ class AzadPlatformFeeService:
                 total,
             )
         return results
+
+    @staticmethod
+    def _post_confirmation_entries(fees) -> None:
+        """Platform-side GL on confirmation: revenue plus 2180 → 2182."""
+        from services.donation_gl_service import DonationGLService
+
+        for fee in fees:
+            tenant_id = getattr(fee, "tenant_id", None)
+            fee_id = getattr(fee, "id", None)
+            if not isinstance(tenant_id, int) or not isinstance(fee_id, int):
+                continue  # no chart to post into (mocked / legacy row)
+            amount = Decimal(str(getattr(fee, "fee_amount_aed", 0) or 0)).quantize(
+                Decimal("0.001"), rounding=ROUND_HALF_UP
+            )
+            DonationGLService.post_platform_side_revenue(
+                tenant_id=tenant_id,
+                amount=amount,
+                revenue_concept="AZAD_SUBSCRIPTION_REVENUE",
+                reference_type=GLRef.AZAD_PLATFORM_FEE,
+                reference_id=fee_id,
+                idempotency_key=f"platform-fee-revenue:{fee_id}",
+                description=f"Azad platform fee revenue #{fee_id}",
+                post_fn=post_or_fail,
+            )
+            DonationGLService.post_platform_payable_transfer(
+                tenant_id=tenant_id,
+                amount=amount,
+                reference_type=GLRef.AZAD_PLATFORM_FEE,
+                reference_id=fee_id,
+                idempotency_key=f"platform-fee-transfer:{fee_id}",
+                description=f"Azad platform fee paid #{fee_id}",
+                post_fn=post_or_fail,
+            )
 
     @staticmethod
     def confirm_settlement_paid(fee_ids, confirmed_by=None):
@@ -291,10 +377,12 @@ class AzadPlatformFeeService:
 
         if isinstance(fee_ids, int):
             fee_ids = [fee_ids]
-        fees = AzadPlatformFee.query.filter(
-            AzadPlatformFee.id.in_(fee_ids),
-            AzadPlatformFee.status == "settled",
-        ).all()
+        fees = AzadPlatformFeeService._locked_all(
+            AzadPlatformFee.query.filter(
+                AzadPlatformFee.id.in_(fee_ids),
+                AzadPlatformFee.status == "settled",
+            )
+        )
         if not fees:
             raise ValueError("No settled fees found for the given IDs.")
         vault = PaymentVault.get_platform_vault()
@@ -303,6 +391,10 @@ class AzadPlatformFeeService:
         total_aed = sum((Decimal(str(f.fee_amount_aed or 0)) for f in fees), Decimal("0"))
         if total_aed <= Decimal("0"):
             raise ValueError("Total payout amount is zero.")
+        # Platform books its own revenue and clears the tenant payable on
+        # confirmation, not when the fee merely accrues. Both legs carry a key
+        # derived from the fee id, so a retried confirmation cannot double-post.
+        AzadPlatformFeeService._post_confirmation_entries(fees)
         # Every vault report sums amount_usd as USD. Writing the AED total
         # there inflated reported platform revenue by the AED/USD factor.
         from services.exchange_rate_service import ExchangeRateService
@@ -329,9 +421,15 @@ class AzadPlatformFeeService:
         vault.transactions.append(txn)
         collected_at = datetime.now(UTC)
         for fee in fees:
-            fee.status = "paid"
-            fee.collected_at = collected_at
-            fee.confirmed_by = confirmed_by
+            AzadPlatformFeeService._conditional_status_update(
+                fee,
+                "settled",
+                {
+                    "status": "paid",
+                    "collected_at": collected_at,
+                    "confirmed_by": confirmed_by,
+                },
+            )
         # The vault receipt is tenant-less: bypass the ORM auto-stamp or
         # the row would inherit the session's active tenant.
         with without_tenant_scope(), atomic_transaction("confirm_settlement_paid"):

@@ -8,8 +8,8 @@
 {% block document_css_vars %}
 <style nonce="{{ csp_nonce() }}">
   :root {
-    --header-color: {{ settings.header_color or '#c9a961' }};
-    --accent-color: {{ settings.accent_color or '#8b7355' }};
+    --header-color: {{ (settings.header_color or '#c9a961') | hex_color }};
+    --accent-color: {{ (settings.accent_color or '#8b7355') | hex_color }};
     --accent-gradient: linear-gradient(135deg, var(--header-color) 0%, var(--accent-color) 100%);
     --font-family: 'Tajawal', 'Arial', sans-serif;
     --font-size-base: 9px;
@@ -18,4 +18,4 @@
 {% endblock %}
 
 {% block receipt_extra_css %}{% endblock %}
-{% block content %}{% endblock %}
+{% block content %}{{ super() }}{% endblock %}

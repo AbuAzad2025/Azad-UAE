@@ -79,29 +79,40 @@
       <i class="fas fa-file-invoice-dollar {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i>{{ t('Purchase_Log') }}
     </h3>
     <div class="btn-group">
-      <button type="button" class="btn btn-outline-info" id="printPurchasesBtn">
-        <i class="fas fa-print {% if is_rtl %}ml-1{% else %}mr-1{% endif %}" aria-hidden="true"></i>{{ t('Print') }}
+      <button type="button" class="btn btn-outline-info" id="printPurchasesBtn"
+              title="{{ t('Print') }} — {{ t('Page') }} {{ t('Current') }}">
+        <i class="fas fa-print {% if is_rtl %}ml-1{% else %}mr-1{% endif %}" aria-hidden="true"></i>{{ t('Print') }} <small>({{ t('Page') }} {{ t('Current') }})</small>
       </button>
       <a href="{{ url_for('purchases.create') }}" class="btn btn-primary">
         <i class="fas fa-plus {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i>{{ t('New_Purchase_Invoice') }}
       </a>
     </div>
   </div>
+  <div class="card-header border-top-0 py-2">
+    <nav aria-label="{{ t('Status') }}" class="nav nav-pills">
+      {% for key, label in [('all', t('All')), ('confirmed', t('Confirmed')), ('cancelled', t('Cancelled')), ('draft', t('Draft'))] %}
+      <a role="button" class="nav-link {% if status_filter == key %}active{% endif %}"
+         aria-pressed="{{ 'true' if status_filter == key else 'false' }}"
+         href="{{ url_for('purchases.index', status=key, search=search) }}">{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </div>
   <div class="card-body">
     <div class="table-responsive">
       <table id="purchasesTable" class="table table-bordered table-striped">
+      <caption class="sr-only">{{ t('Purchase_Log') }}</caption>
       <thead>
         <tr>
-          <th>{{ t('Invoice_Number') }}</th>
-          <th>{{ t('Supplier') }}</th>
-          <th>{{ t('Date') }}</th>
-          <th>{{ t('Total_Amount') }}</th>
-          <th>{{ t('Paid') }}</th>
-          <th>{{ t('Remaining') }}</th>
-          <th>{{ t('Status') }}</th>
-          <th>{{ t('Currency') }}</th>
-          <th>{{ t('Branch') }}</th>
-          <th>{{ t('Actions') }}</th>
+          <th scope="col">{{ t('Invoice_Number') }}</th>
+          <th scope="col">{{ t('Supplier') }}</th>
+          <th scope="col">{{ t('Date') }}</th>
+          <th scope="col">{{ t('Total_Amount') }}</th>
+          <th scope="col">{{ t('Paid') }}</th>
+          <th scope="col">{{ t('Remaining') }}</th>
+          <th scope="col">{{ t('Status') }}</th>
+          <th scope="col">{{ t('Currency') }}</th>
+          <th scope="col">{{ t('Branch') }}</th>
+          <th scope="col">{{ t('Actions') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -145,20 +156,18 @@
           <td>
             <div class="btn-group btn-group-sm">
               <a href="{{ url_for('purchases.view', id=purchase.id) }}" 
-                 class="btn btn-info" title="{{ t('View') }}">
+                 class="btn btn-info" title="{{ t('View') }}" aria-label="{{ t('View') }}">
                 <i class="fas fa-eye" aria-hidden="true"></i>
               </a>
               {% set balance = (purchase.total_amount - purchase.get_paid_amount()) %}
-              {% if balance > 0 %}
-              {% if current_user.has_permission('manage_payments') %}
+              {% if balance > 0 and current_user.has_permission('manage_payments') %}
               <a href="{{ url_for('payments.create_payment', purchase_id=purchase.id) }}"
-              {% endif %}
-                 class="btn btn-danger" title="{{ t('Payment_Voucher') }}">
+                 class="btn btn-danger" title="{{ t('Payment_Voucher') }}" aria-label="{{ t('Payment_Voucher') }}">
                 <i class="fas fa-money-bill-wave" aria-hidden="true"></i>
               </a>
               {% endif %}
               <button type="button" class="btn btn-danger" 
-                      data-delete-item="{{ purchase.id }}" data-item-type="purchases" data-item-name="{{ purchase.purchase_number }}" title="{{ t('Delete') }}">
+                      data-delete-item="{{ purchase.id }}" data-item-type="purchases" data-item-name="{{ purchase.purchase_number }}" title="{{ t('Delete') }}" aria-label="{{ t('Delete') }}">
                 <i class="fas fa-trash" aria-hidden="true"></i>
               </button>
             </div>

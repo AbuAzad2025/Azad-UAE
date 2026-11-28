@@ -1146,10 +1146,29 @@ def api_carts_park():
 @login_required
 @permission_required(PermissionEnum.MANAGE_SALES)
 def api_cart_retrieve(cart_id):
-    """Resume a parked cart — atomic single-resume semantics (409 on double-resume)."""
+    """Resume a parked cart — atomic single-resume semantics (409 on double-resume).
+
+    A tab belongs to the drawer that parked it: a cashier cannot resume
+    another session's tab after switching registers.
+    """
+    session = get_active_session(current_user)
+    if not session:
+        if get_paused_session(current_user):
+            return _paused_session_error_response()
+        return error_response(message=gettext("لا توجد جلسة كاشير مفتوحة. يرجى فتح جلسة أولاً."), status_code=403)
+    token_error = _require_session_token(session)
+    if token_error:
+        return token_error
     try:
         with atomic_transaction("pos_cart_resume"):
             cart = PosCartService.resume_cart(user=current_user, cart_id=cart_id)
+            cart_session_id = getattr(cart, "session_id", None)
+            if (
+                isinstance(cart_session_id, int)
+                and isinstance(getattr(session, "id", None), int)
+                and cart_session_id != session.id
+            ):
+                raise LookupError(gettext("السلة لا تنتمي إلى الجلسة الحالية."))
     except LookupError as exc:
         return error_response(message=str(exc), status_code=404)
     except PosCartConflictError as exc:
@@ -1254,12 +1273,6 @@ def api_session_open():
     notes = (payload.get("notes") or "").strip() or None
     terminal_id = (payload.get("terminal_id") or "").strip() or None
 
-    existing = get_active_session(current_user)
-    if existing:
-        return error_response(
-            message=gettext(f"توجد جلسة مفتوحة بالفعل: {existing.session_number}. يرجى إغلاقها أولاً."), status_code=409
-        )
-
     branch_id = get_active_branch_id(current_user)
     if not branch_id:
         # Fallback: use tenant's main branch for global users or users without branch
@@ -1291,7 +1304,30 @@ def api_session_open():
                         meta={"idempotent_replay": True},
                         status_code=stored_status,
                     )
-            session = create_pos_session(current_user, branch_id, opening_balance, notes, terminal_id=terminal_id)
+            # Serialize drawer opening on (tenant, user, branch) and re-check
+            # under the lock — an unlocked pre-check lets two requests both
+            # pass and open two drawers. A paused drawer is live too.
+            live = get_active_session_locked(current_user, branch_id)
+            if not live:
+                live = get_paused_session_locked(current_user, branch_id)
+            if live:
+                if idempotency_key:
+                    return _idempotency_conflict_response()
+                state = gettext("موقوفة") if live.status == "paused" else gettext("مفتوحة")
+                return error_response(
+                    message=gettext("توجد جلسة {state} بالفعل: {number}. يرجى التعامل معها أولاً.").format(
+                        state=state, number=live.session_number
+                    ),
+                    status_code=409,
+                )
+            session = create_pos_session(
+                current_user,
+                branch_id,
+                opening_balance,
+                notes,
+                terminal_id=terminal_id,
+                refuse_existing=True,
+            )
 
             session_token = None
             if session.terminal_id:
@@ -1310,6 +1346,9 @@ def api_session_open():
             }
             if idem_record is not None:
                 IdempotencyService.complete(idem_record, response, 201)
+    except ValueError as exc:
+        # The locked duplicate guard rejects a second live drawer.
+        return error_response(message=str(exc), status_code=409)
     except IntegrityError:
         if idempotency_key:
             return _idempotency_conflict_response()

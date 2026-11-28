@@ -213,6 +213,10 @@ class MaintenanceOrder(db.Model):
     customer = db.relationship("Customer", foreign_keys=[customer_id])
     warranty_sale = db.relationship("Sale", foreign_keys=[warranty_sale_id])
     received_by_user = db.relationship("User", foreign_keys=[received_by])
+    # The warranty check names a person. Exposed so the detail page can show
+    # who actually inspected the device; cancelling/restoring a warranty must
+    # never rewrite it (the actor of that change lives on the audit row).
+    warranty_checked_by_user = db.relationship("User", foreign_keys=[warranty_checked_by])
     engineer = db.relationship("User", foreign_keys=[engineer_id])
     service_advisor = db.relationship("User", foreign_keys=[service_advisor_id])
     closed_by_user = db.relationship("User", foreign_keys=[closed_by])
@@ -397,6 +401,40 @@ class MaintenanceOrderLine(db.Model):
         else:
             discounted = price - disc_val
         return qty * discounted
+
+    # A line carries its ORIGINAL taxable amount and tax for the whole
+    # quantity. A partial return must only reverse what is still outstanding,
+    # so the amount already credited by earlier returns is derived from the
+    # return lines that point at this line. No new column (and therefore no
+    # migration) is needed: maintenance_return_lines already records the net
+    # (line_total - line_total_tax) and the tax of every reversal.
+    @property
+    def returned_taxable_amount(self) -> Decimal:
+        """Net revenue already reversed by returns of this line."""
+        total = Decimal("0")
+        order = self.order
+        if order is None:
+            return total
+        for maintenance_return in order.returns:
+            for return_line in maintenance_return.lines:
+                if return_line.order_line_id == self.id:
+                    gross = Decimal(str(return_line.line_total or 0))
+                    tax = Decimal(str(return_line.line_total_tax or 0))
+                    total += gross - tax
+        return total
+
+    @property
+    def returned_tax_amount(self) -> Decimal:
+        """Tax already reversed by returns of this line."""
+        total = Decimal("0")
+        order = self.order
+        if order is None:
+            return total
+        for maintenance_return in order.returns:
+            for return_line in maintenance_return.lines:
+                if return_line.order_line_id == self.id:
+                    total += Decimal(str(return_line.line_total_tax or 0))
+        return total
 
 
 class MaintenanceOrderService(db.Model):

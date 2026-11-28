@@ -21,11 +21,14 @@ from utils.currency_utils import (
     resolve_tenant_base_currency,
 )
 from utils.field_validators import FieldValidationError
+from utils.gl_tenant import assert_caller_tenant
 
 logger = logging.getLogger(__name__)
 
 _BASE_QUANTUM = Decimal("0.001")
-_ROUNDING_PLUG_MAX = Decimal("0.01")
+# The ledger stores money to 3 decimals (0.001 = one fil/agora), so the
+# deterministic rounding plug must not silently absorb a 0.01 discrepancy.
+_ROUNDING_PLUG_MAX = Decimal("0.001")
 
 
 class GlPostingError(Exception):
@@ -46,7 +49,7 @@ def _normalize_lines_to_base(lines, *, currency, exchange_rate, base_currency, t
     ``original_credit`` so the persisted line keeps both perspectives.
 
     Independent per-line rounding can drift the totals by a few fils; a
-    deterministic plug moves the residual (up to 0.01) onto the largest line
+    deterministic plug moves the residual (up to 0.001) onto the largest line
     of the heavier side so Sum(debit) == Sum(credit) holds exactly in base.
     """
     converted = []
@@ -115,6 +118,12 @@ def post_or_fail(
                 Use True for standalone calls (e.g. admin UI journal entry)
                 that are not wrapped in an outer atomic_transaction.
     """
+    # A caller-supplied tenant must match the active request tenant. This is a
+    # write gateway: a mismatch is a cross-tenant posting attempt, not a case
+    # for a silent fallback to the tenant that happens to own the account.
+    if tenant_id is not None:
+        assert_caller_tenant(tenant_id)
+
     # Resolve currency from tenant if not explicitly provided
     if currency is None:
         try:

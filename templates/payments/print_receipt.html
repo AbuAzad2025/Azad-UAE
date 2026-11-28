@@ -1,37 +1,61 @@
+{% from 'macros/print_components.html' import render_voucher_amount_box, render_signatures, render_partner_card %}
+{# Derive the document direction from the stored field first, then from the
+   explicit is_payment flag. A missing/undefined field never turns a receipt
+   into a payment (or the other way round). #}
+{%- set _stored_direction = receipt.direction if (receipt.direction is defined and receipt.direction) else none -%}
+{%- set _payment_flag = is_payment if is_payment is defined else none -%}
+{%- set _direction = _stored_direction or ('outgoing' if _payment_flag else 'incoming') -%}
+{%- set is_incoming = _direction != 'outgoing' -%}
+{%- set _receipt_no = receipt.receipt_number if receipt.receipt_number is defined else none -%}
+{%- set _payment_no = receipt.payment_number if receipt.payment_number is defined else none -%}
+{%- set doc_number = doc_number or _receipt_no or _payment_no or '-' -%}
+{%- set doc_title = t('Receipt_Voucher') if is_incoming else t('Payment_Voucher') -%}
+{%- set _doc_date = receipt.receipt_date if (receipt.receipt_date is defined and receipt.receipt_date) else (receipt.payment_date if (receipt.payment_date is defined and receipt.payment_date) else none) -%}
+{% if _doc_date and _doc_date.strftime is defined %}
+  {%- set _date_text = _doc_date.strftime('%Y-%m-%d') -%}
+{% else %}
+  {%- set _date_text = _doc_date if _doc_date else '-' -%}
+{% endif %}
+{%- set _currency = receipt.currency or tenant_default_currency or get_system_default_currency() -%}
+{%- set _base_amount = receipt.base_amount if receipt.base_amount is defined else none -%}
+{%- set _party = receipt.customer if is_incoming else receipt.supplier -%}
+{%- set _supplier_name = receipt.supplier_name if receipt.supplier_name is defined else none -%}
+{%- set _customer_name = receipt.customer_name if receipt.customer_name is defined else none -%}
+{%- set _party_name = (_party.name if (_party and _party.name) else none) or (_customer_name if is_incoming else _supplier_name) or t('Not_Available') -%}
+{%- set _party_phone = _party.phone if (_party and _party.phone is defined) else none -%}
+{%- set _party_address = _party.address if (_party and _party.address is defined) else none -%}
+{%- set _method = receipt.payment_method if receipt.payment_method is defined else '' -%}
 <!DOCTYPE html>
-<html lang="{{ current_language or 'ar' }}" dir="{{ 'rtl' if is_rtl else 'ltr' }}">
+<html lang="{% if current_language %}{{ current_language }}{% else %}ar{% endif %}" dir="{% if is_rtl %}rtl{% else %}ltr{% endif %}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ _('طباعة الإيصال') }} - {{ doc_number or receipt.receipt_number or receipt.payment_number }}</title>
+  <title>{{ t('Voucher') }} - {{ doc_number }}</title>
   <link rel="stylesheet" href="{{ dist_url('css/erp-theme-unified.css') }}">
   {% include 'partials/print_styles.html' %}
+  {# One consolidated stylesheet — the four duplicated @media/semantic blocks
+     that used to live here are now a single copy. #}
   <style nonce="{{ csp_nonce() }}">
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 10px;
       font-family: 'Tajawal', 'Arial', sans-serif;
-      direction: rtl;
-      text-align: right;
-      background: #e5e7eb;
       font-size: 9px;
-    }
-    @page {
-      size: {{ settings.paper_size if settings else 'A4' }} {{ settings.orientation if settings else 'portrait' }};
-      margin: 5mm;
+      color: #1f2937;
+      background: #e5e7eb;
     }
     .receipt {
-      {% if settings and settings.paper_size == 'A5' %}
+      {%- if settings and settings.paper_size == 'A5' %}
       --page-width: 212mm;
       --page-min-height: {{ '210mm' if settings.orientation == 'portrait' else '148mm' }};
-      {% elif settings and settings.paper_size == 'Letter' %}
+      {%- elif settings and settings.paper_size == 'Letter' %}
       --page-width: 212mm;
       --page-min-height: {{ '279mm' if settings.orientation == 'portrait' else '216mm' }};
-      {% else %}
+      {%- else %}
       --page-width: {{ '210mm' if (not settings or settings.orientation == 'portrait') else '297mm' }};
       --page-min-height: {{ '297mm' if (not settings or settings.orientation == 'portrait') else '210mm' }};
-      {% endif %}
+      {%- endif %}
       width: var(--page-width);
       min-height: var(--page-min-height);
       margin: 0 auto;
@@ -41,18 +65,8 @@
       overflow: visible;
       box-shadow: 0 0 16px rgba(0,0,0,0.25);
     }
-    .header {
-      text-align: center;
-      border-bottom: 2px solid #0f766e;
-      padding-bottom: 10px;
-      margin-bottom: 10px;
-    }
-    .header h1 {
-      margin: 0 0 5px 0;
-      color: #0f766e;
-      font-size: 18px;
-    }
-    .header p { margin: 2px 0; }
+    .rtl-doc { direction: rtl; text-align: right; }
+    .ltr-doc { direction: ltr; text-align: left; }
     .info-row {
       display: flex;
       justify-content: space-between;
@@ -61,112 +75,45 @@
       flex-wrap: wrap;
     }
     .info-label { font-weight: 700; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 12px 0;
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 10px 0;
     }
-    th, td {
-      padding: 8px;
-      border: 1px solid #d1d5db;
-      text-align: right;
+    .info-box {
+      background: #f8f9fa;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border-inline-start: 4px solid #0f766e;
+    }
+    .info-box h3 { color: #0f766e; margin: 0 0 6px 0; font-size: 9px; font-weight: 700; }
+    .info-box p { margin: 4px 0; font-size: 9px; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+    th, td { padding: 8px; border: 1px solid #d1d5db; text-align: start; font-size: 9px; }
+    th { background: #0f766e; color: #fff; }
+    .total { font-weight: 700; background: #f3f4f6; }
+    /* Numbers stay LTR in either document direction and never get reordered. */
+    .amount, .number { direction: ltr; unicode-bidi: embed; white-space: nowrap; }
+    .cheque-info, .allocation-box, .notes-section {
+      margin: 10px 0;
+      padding: 8px 10px;
+      border-radius: 6px;
       font-size: 9px;
     }
-    th {
-      background: #0f766e;
-      color: #fff;
-    }
-    .total {
-      font-weight: 700;
-      background: #f3f4f6;
-    }
-    .footer {
-      text-align: center;
-      margin-top: 14px;
-      padding-top: 8px;
-      border-top: 1px solid #cbd5e1;
-    }
-    @media print {
-      body { background: #fff; padding: 0; margin: 0; }
-      .no-print { display: none !important; }
-      .receipt {
-        width: 100% !important;
-        height: auto !important;
-        max-width: none !important;
-        margin: 0 !important;
-        box-shadow: none !important;
-        border: none !important;
-        padding: 6mm 5mm !important;
-      }
-    }
-
-    /* Semantic CSS class names */
-    .logo-container { margin-bottom: 8px; }
-    .doc-title { margin: 8px 0 0 0; font-size: 14px; }
-    .amount-in-words { margin: 10px 0; padding: 8px 10px; background: #f8fafc; border-right: 4px solid #64748b; border-radius: 6px; font-size: 9px; color: #1f2937; }
-    .qr-container { margin: 10px 0 6px 0; text-align: center; }
-    .qr-image { width: 110px; height: 110px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; background: #fff; }
-    .qr-label { font-size: 8px; color: #64748b; margin-top: 4px; }
-    .notes-section { margin-top: 20px; }
-    .print-meta { font-size: 0.9em; color: #666; }
+    .cheque-info { background: #fff3cd; border: 1px solid #ffc107; }
+    .allocation-box { background: #e7f3ff; border-inline-start: 4px solid #007bff; }
+    .notes-section { background: #fffbeb; border: 1px solid #fcd34d; }
+    .cheque-info h4, .allocation-box h4 { margin: 0 0 6px 0; font-size: 9px; }
+    .cheque-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .cheque-item span { display: block; }
+    .cheque-label { color: #856404; font-weight: 700; }
+    .cheque-value { font-weight: 700; }
+    .company-registration { margin-top: 10px; font-size: 8px; }
+    .footer { text-align: center; margin-top: 14px; padding-top: 8px; border-top: 1px solid #cbd5e1; }
     .no-print-actions { text-align: center; margin-top: 20px; }
-    .btn-print { padding: 10px 30px; font-size: 1.1em; }
-    .btn-close { padding: 10px 30px; font-size: 1.1em; margin-right: 10px; }
-
-    @media print {
-      body { background: #fff; padding: 0; margin: 0; }
-      .no-print { display: none !important; }
-      .receipt {
-        width: 100% !important;
-        height: auto !important;
-        max-width: none !important;
-        margin: 0 !important;
-        box-shadow: none !important;
-        border: none !important;
-        padding: 6mm 5mm !important;
-      }
-    }
-
-    /* Semantic CSS class names */
-    .logo-container { margin-bottom: 8px; }
-    .doc-title { margin: 8px 0 0 0; font-size: 14px; }
-    .amount-in-words { margin: 10px 0; padding: 8px 10px; background: #f8fafc; border-right: 4px solid #64748b; border-radius: 6px; font-size: 9px; color: #1f2937; font-weight: 500; }
-    .qr-container { margin: 10px 0 6px 0; text-align: center; }
-    .qr-image { width: 110px; height: 110px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; background: #fff; }
-    .qr-label { font-size: 8px; color: #64748b; margin-top: 4px; }
-    .notes-section { margin-top: 20px; }
-    .print-meta { font-size: 0.9em; color: #666; }
-    .no-print-actions { text-align: center; margin-top: 20px; }
-    .btn-print { padding: 10px 30px; font-size: 1.1em; }
-    .btn-close { padding: 10px 30px; font-size: 1.1em; margin-right: 10px; }
-
-    @media print {
-      body { background: #fff; padding: 0; margin: 0; }
-      .no-print { display: none !important; }
-      .receipt {
-        width: 100% !important;
-        height: auto !important;
-        max-width: none !important;
-        margin: 0 !important;
-        box-shadow: none !important;
-        border: none !important;
-        padding: 6mm 5mm !important;
-      }
-    }
-
-    /* Semantic CSS class names */
-    .logo-container { margin-bottom: 8px; }
-    .doc-title { margin: 8px 0 0 0; font-size: 14px; }
-    .amount-in-words { margin: 10px 0; padding: 8px 10px; background: #f8fafc; border-right: 4px solid #64748b; border-radius: 6px; font-size: 9px; color: #1f2937; font-weight: 500; }
-    .qr-container { margin: 10px 0 6px 0; text-align: center; }
-    .qr-image { width: 110px; height: 110px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; background: #fff; }
-    .qr-label { font-size: 8px; color: #64748b; margin-top: 4px; }
-    .notes-section { margin-top: 20px; }
-    .print-meta { font-size: 0.9em; color: #666; }
-    .no-print-actions { text-align: center; margin-top: 20px; }
-    .btn-print { padding: 10px 30px; font-size: 1.1em; }
-    .btn-close { padding: 10px 30px; font-size: 1.1em; margin-right: 10px; }
-
+    .btn-print, .btn-close { padding: 10px 30px; font-size: 1.1em; }
+    .btn-close { margin-inline-start: 10px; }
     @media print {
       body { background: #fff; padding: 0; margin: 0; }
       .no-print { display: none !important; }
@@ -183,97 +130,132 @@
   </style>
 </head>
 <body class="receipt-print payment-receipt">
-  <div class="receipt">
-    {% set doc_title = (_('سند صرف') if is_payment else _('سند قبض')) %}
-    {% set doc_number = doc_number or receipt.receipt_number or receipt.payment_number %}
+  <div class="receipt {% if is_rtl %}rtl-doc{% else %}ltr-doc{% endif %}">
+    {# Shared logo + unified banner: issuer identity, document number, user and
+       branch all come from the same partial every other print document uses. #}
+    <div class="logo-container">{% include 'partials/print_tenant_logo.html' %}</div>
     {% include 'partials/print_unified_banner.html' %}
 
     <div class="info-row">
-      <div><span class="info-label">{{ _('رقم السند') }}:</span> {{ doc_number or receipt.receipt_number or receipt.payment_number }}</div>
-      <div><span class="info-label">{{ _('التاريخ') }}:</span> {{ (receipt.receipt_date or receipt.payment_date).strftime('%Y-%m-%d') if (receipt.receipt_date or receipt.payment_date) else '' }}</div>
+      <div><span class="info-label">{{ t('Date') }}:</span> <span class="number" dir="ltr">{{ _date_text }}</span></div>
+      <div><span class="info-label">{{ t('Document_Number') }}:</span> <span class="number" dir="ltr">{{ doc_number }}</span></div>
     </div>
 
-    <div class="info-row">
-      <div>
-        <span class="info-label">{{ _('المورد') if is_payment else _('العميل') }}:</span>
-        {{ receipt.supplier_name if is_payment else (receipt.customer.name if receipt.customer else _('عميل نقدي')) }}
+    {# Partner identity is rendered by the shared card macro, not hand-built. #}
+    {{ render_partner_card(t('Customer') if is_incoming else t('Supplier'), _party_name, phone=_party_phone, address=_party_address) }}
+
+    <div class="info-grid">
+      <div class="info-box">
+        <h3>{{ t('Data_2') }} {{ t('Voucher') }}</h3>
+        <p><strong>{{ t('User') }}:</strong> {{ print_user_name or t('Not_Available') }}</p>
+        {% if receipt.reference_number is defined and receipt.reference_number %}
+        <p><strong>{{ t('رقم') }} {{ t('المرجع') }}:</strong> <span class="number" dir="ltr">{{ receipt.reference_number }}</span></p>
+        {% endif %}
       </div>
-      <div><span class="info-label">{{ _('المستخدم') }}:</span> {{ print_user_name or (receipt.user.full_name if receipt.user else _('موظف')) }}</div>
+      <div class="info-box">
+        <h3>{{ t('Data_2') }} {{ t('Payment_Method') }}</h3>
+        <p>
+          {%- if _method == 'cash' -%}{{ t('Cash_2') }}
+          {%- elif _method == 'card' -%}{{ t('Card') }} {{ t('Credit') }}
+          {%- elif _method == 'bank_transfer' -%}{{ t('Transfer') }} {{ t('Bank_3') }}
+          {%- elif _method == 'cheque' -%}{{ t('Cheque_3') }} {{ t('Bank_3') }}
+          {%- elif _method == 'e_wallet' -%}{{ t('Wallet') }} {{ t('Electronic') }}
+          {%- else -%}{{ _method or t('Not_Available') }}{%- endif -%}
+        </p>
+      </div>
     </div>
 
-    <div class="table-responsive"><table>
-      <thead>
-        <tr>
-          <th>{{ _('الوصف') }}</th>
-          <th>{{ _('المبلغ') }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td>{{ _('المبلغ') }} ({{ receipt.currency or tenant_currency_symbol }})</td>
-          <td>{{ "%.2f"|format(receipt.amount) }} {{ receipt.currency or tenant_currency_symbol }}</td>
-        </tr>
-        {% if receipt.currency and receipt.currency != tenant_default_currency %}
-        <tr>
-          <td>{{ _('المبلغ') }} ({{ tenant_default_currency }})</td>
-          <td>{{ "%.2f"|format(receipt.base_amount) }} {{ tenant_default_currency }}</td>
-        </tr>
-        {% endif %}
-        {% if receipt.payment_method %}
-        <tr>
-          <td>{{ _('طريقة الدفع') }}</td>
-          <td>
-            {% if receipt.payment_method == 'cash' %}{{ _('نقدي') }}
-            {% elif receipt.payment_method == 'card' %}{{ _('بطاقة') }}
-            {% elif receipt.payment_method == 'bank_transfer' %}{{ _('تحويل بنكي') }}
-            {% elif receipt.payment_method == 'cheque' %}{{ _('شيك') }}
-            {% elif receipt.payment_method == 'e_wallet' %}{{ _('محفظة إلكترونية') }}
-            {% else %}{{ receipt.payment_method }}{% endif %}
-          </td>
-        </tr>
-        {% endif %}
-        {% if receipt.reference_number %}
-        <tr>
-          <td>{{ _('رقم المرجع') }}</td>
-          <td>{{ receipt.reference_number }}</td>
-        </tr>
-        {% endif %}
-      </tbody>
-      <tfoot>
-        <tr class="total">
-          <td>{{ _('الإجمالي') }}</td>
-          <td>{{ "%.2f"|format(receipt.amount) }} {{ receipt.currency or tenant_currency_symbol }}</td>
-        </tr>
-        {% if receipt.currency and receipt.currency != tenant_default_currency %}
-        <tr class="total">
-          <td>{{ _('الإجمالي') }} ({{ tenant_default_currency }})</td>
-          <td>{{ "%.2f"|format(receipt.base_amount) }} {{ tenant_default_currency }}</td>
-        </tr>
-        {% endif %}
-      </tfoot>
-    </table></div>
+    {# Voucher amount uses the shared macro. The amount in words is deliberately
+       NOT passed here — the unified QR partial below renders it exactly once. #}
+    {{ render_voucher_amount_box(
+         amount=receipt.amount,
+         currency=_currency,
+         amount_words=none,
+         label=t('Amount_Received') if is_incoming else t('Amount_Paid')
+       ) }}
 
-    {% set _payment_words = amount_in_words or (number_to_arabic_words(receipt.amount or 0, receipt.currency or tenant_default_currency or get_system_default_currency()) if number_to_arabic_words is defined else '') %}
-    <div class="amount-in-words">
-      <strong>{{ _('المبلغ بالحروف') }}:</strong> {{ _payment_words or ("{:.2f}".format(receipt.amount) + " " + (receipt.currency or tenant_currency_symbol)) }}
+    {% if _currency != tenant_default_currency and _base_amount %}
+    <div class="info-row">
+      <div><span class="info-label">{{ t('Amount') }} ({{ tenant_default_currency }}):</span>
+        <span class="amount" dir="ltr">{{ format_currency(_base_amount, tenant_default_currency) }}</span></div>
     </div>
-    {% if qr_data_url %}
-    <div class="qr-container">
-      <img src="{{ qr_data_url }}" alt="QR" class="qr-image">
-      <div class="qr-label">{{ _('رمز التحقق من السند') }}</div>
-    </div>
+    {% endif %}
+
+    {% if _method == 'cheque' %}
+      {% set _cheque_no = receipt.cheque_number if receipt.cheque_number is defined else none %}
+      {% set _cheque_date = receipt.cheque_date if receipt.cheque_date is defined else none %}
+      {% set _bank_name = receipt.bank_name if receipt.bank_name is defined else none %}
+      {% if _cheque_no or _cheque_date or _bank_name %}
+      <div class="cheque-info">
+        <h4>{{ t('Info_2') }} {{ t('Cheque') }}</h4>
+        <div class="cheque-grid">
+          <div class="cheque-item">
+            <span class="cheque-label">{{ t('رقم') }} {{ t('Cheque') }}</span>
+            <span class="cheque-value number" dir="ltr">{{ _cheque_no or '-' }}</span>
+          </div>
+          <div class="cheque-item">
+            <span class="cheque-label">{{ t('History') }} {{ t('Due') }}</span>
+            <span class="cheque-value number" dir="ltr">{{ (_cheque_date.strftime('%Y-%m-%d') if (_cheque_date and _cheque_date.strftime is defined) else (_cheque_date if _cheque_date else '-')) }}</span>
+          </div>
+          <div class="cheque-item">
+            <span class="cheque-label">{{ t('Bank') }}</span>
+            <span class="cheque-value">{{ _bank_name or '-' }}</span>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+    {% endif %}
+
+    {# Source allocation (only documents that expose get_source_info()). #}
+    {% if receipt.get_source_info is defined %}
+      {% set _source_info = receipt.get_source_info() %}
+      {% if _source_info %}
+      <div class="allocation-box">
+        <h4>{{ t('Details') }} {{ t('Invoice_2') }}</h4>
+        <div class="info-row">
+          <div>{{ _source_info.type or '' }} #<span class="number" dir="ltr">{{ _source_info.number or '' }}</span>
+            {%- if _source_info.date %} ({{ _source_info.date }}){% endif %}</div>
+          <div class="amount" dir="ltr">{{ format_currency(receipt.amount, _currency) }}</div>
+        </div>
+      </div>
+      {% endif %}
     {% endif %}
 
     {% if receipt.notes %}
     <div class="notes-section">
-      <strong>{{ _('ملاحظات') }}:</strong> {{ receipt.notes }}
+      <strong>{{ t('Notes_And_Payment_Reason') }}:</strong> {{ receipt.notes }}
     </div>
     {% endif %}
 
+    {# Single source of truth for amount-in-words + verification QR. #}
+    {% include 'partials/print_unified_amount_qr.html' %}
+
+    {{ render_signatures([t('المحصل'), t('العميل')] if is_incoming else [t('الصرف'), t('المورد')]) }}
+
+    {# Issuer registration details come from the tenant's unified print profile. #}
+    {% if settings %}
+      {% set _tax_no = settings.tax_number if (settings.tax_number is defined and settings.tax_number and settings.tax_number != 'None') else none %}
+      {% set _cr_no = settings.commercial_register if (settings.commercial_register is defined and settings.commercial_register and settings.commercial_register != 'None') else none %}
+      {% set _licence_no = settings.license_number if (settings.license_number is defined and settings.license_number and settings.license_number != 'None') else none %}
+      {% if _tax_no or _cr_no or _licence_no %}
+      <div class="company-registration">
+        {% if _tax_no %}<div>{{ t('Tax_Register_Number') }}: <span class="number" dir="ltr">{{ _tax_no }}</span></div>{% endif %}
+        {% if _cr_no %}<div>{{ t('CR') }}: <span class="number" dir="ltr">{{ _cr_no }}</span></div>{% endif %}
+        {% if _licence_no %}<div>{{ t('رخصة') }}: <span class="number" dir="ltr">{{ _licence_no }}</span></div>{% endif %}
+      </div>
+      {% endif %}
+    {% endif %}
+
     <div class="footer">
-      <p>{{ _('شكراً لتعاملكم معنا') }}</p>
-      <p class="print-meta">تم {{ _('الطباعة') }}: {{ printed_at.strftime('%Y-%m-%d %H:%M') }}</p>
+      <p>{{ settings.payment_terms_ar if (settings and settings.payment_terms_ar) else t('Thank_You_For_Your_Trust') }}</p>
+      {% if settings and settings.default_receipt_note_ar and settings.default_receipt_note_ar != 'None' %}
+      <p>{{ settings.default_receipt_note_ar }}</p>
+      {% endif %}
     </div>
+
+    {# Printed-by + timestamp, added once by the shared audit partial (which
+       guards printed_at against undefined/None). #}
+    {% include 'partials/print_meta_line.html' %}
     {% include 'partials/print_developer_footer.html' %}
   </div>
 
@@ -285,6 +267,6 @@
       {{ _('إغلاق') }}
     </button>
   </div>
-{% include 'partials/print_handlers.html' %}
+  {% include 'partials/print_handlers.html' %}
 </body>
 </html>

@@ -42,6 +42,7 @@ _EXTRA_PERMISSION_CODES = [
     "grn:manage",
     "hr:leave_manage",
     "hr.view",
+    "hr.manage",
     "hr:manage",
     "marketing.manage",
     "manage_ledger",

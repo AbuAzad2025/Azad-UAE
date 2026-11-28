@@ -166,7 +166,10 @@ def register_error_handlers(app):
     def handle_generic_exception(exc):
         if isinstance(exc, HTTPException):
             return exc
-        # Tenant isolation violation → 403 Forbidden
+        # Tenant isolation violation → 403 Forbidden. Details stay in the
+        # server-side log: echoing the exception back would disclose tenant
+        # ids, table names and filters to the caller probing for a cross-tenant
+        # read.
         if exc.__class__.__name__ == "TenantIsolationError":
             LoggingCore.log_error(
                 message=str(exc),
@@ -176,8 +179,8 @@ def register_error_handlers(app):
                 exception=exc,
             )
             if _wants_json_error_response():
-                return jsonify({"success": False, "error": str(exc)}), 403
-            flash(str(exc), "danger")
+                return jsonify({"success": False, "error": "Forbidden"}), 403
+            flash("طلب غير مسموح: تعذر الوصول إلى المورد المطلوب.", "danger")
             return render_template("errors/403.html"), 403
         category = "DATABASE" if isinstance(exc, SQLAlchemyError) else "BACKEND"
         source = "app.errorhandler.database" if category == "DATABASE" else "app.errorhandler.generic"

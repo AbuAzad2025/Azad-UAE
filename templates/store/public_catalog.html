@@ -17,7 +17,7 @@
   <form class="needs-validation ps-search-form" method="get" role="search"
         action="{{ url_for('store.public_catalog', store=store.store_slug) }}">
     <input type="search" name="q" value="{{ search_query }}" placeholder="{{ t('search') }}"
-           aria-label="{{ t('search') }}" autocomplete="off">
+           aria-label="{{ t('search') }}" data-search-autocomplete autocomplete="off">
     <button type="submit" aria-label="{{ t('search') }}"><i class="fas fa-search" aria-hidden="true"></i></button>
   </form>
   <form class="needs-validation ps-toolbar-row" method="get"
@@ -112,39 +112,4 @@
   </div>
   {% endif %}
 </section>
-{% endblock %}
-
-{% block extra_js %}
-<script nonce="{{ csp_nonce() }}">
-document.addEventListener('DOMContentLoaded', function () {
-  const csrf = document.querySelector('meta[name="csrf-token"]');
-  document.querySelectorAll('form[data-ajax-cart]').forEach(function (form) {
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      const data = new FormData(form);
-      fetch(form.action, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRFToken': csrf ? csrf.getAttribute('content') : ''
-        },
-        body: JSON.stringify({
-          product_id: parseInt(data.get('product_id'), 10),
-          quantity: parseInt(data.get('quantity'), 10),
-          currency_code: data.get('currency_code')
-        })
-      })
-      .then(function (response) { return response.json(); })
-      .then(function (result) {
-        if (result && result.success) {
-          window.location.reload();
-        }
-      })
-      .catch(function () {
-        window.alert('{{ t('error_adding_to_cart') }}');
-      });
-    });
-  });
-});
-</script>
 {% endblock %}

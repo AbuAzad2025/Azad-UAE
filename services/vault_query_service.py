@@ -19,12 +19,45 @@ def _unscoped():
     return without_tenant_scope()
 
 
+class VaultLockedOutError(RuntimeError):
+    """The vault has exhausted its unlock attempts."""
+
+
 class VaultQueryService:
     @staticmethod
-    def find_active_api_key(raw_key):
-        from models import APIKey
+    def assert_unlock_permitted(vault) -> None:
+        """Fail before the model is asked to check a password.
 
-        return APIKey.query.filter_by(key=raw_key, is_active=True).first()
+        ``PaymentVault.unlock_vault`` lives outside the security-fix scope, so
+        the short-circuit is enforced here and in the route. A locked-out
+        vault must not get another password guess (and must not clear the
+        counter) just because a caller invokes the model directly through
+        this service.
+        """
+        if vault is not None and vault.is_locked_out():
+            raise VaultLockedOutError("Vault is locked out after too many failed attempts")
+
+    @staticmethod
+    def find_active_api_key(raw_key):
+        """Return a credential usable by the public payment-vault APIs.
+
+        A key for another service, a platform key (NULL tenant_id) or a key
+        whose tenant is suspended/expired is indistinguishable from an
+        invalid key to the caller — none of them may open the vault API.
+        """
+        from models import APIKey
+        from utils.tenanting import get_tenant_status
+
+        with _unscoped():
+            api_key = APIKey.query.filter_by(key=raw_key, service="payment_vault", is_active=True).first()
+
+        if api_key is None or not getattr(api_key, "is_payment_vault_key", False):
+            return None
+
+        status = get_tenant_status(api_key.tenant_id)
+        if not status.get("ok"):
+            return None
+        return api_key
 
     # ── Donation ledger (platform scope: tenant_id NULL) ──
 

@@ -18,7 +18,9 @@
 
 
 
-  <form class="needs-validation form-row mb-4" method="post">
+  {% if current_user.has_permission('manage_ledger') %}
+  {% set period_confirm = t('هل أنت متأكد من تغيير حالة الفترة المحاسبية؟') %}
+  <form class="needs-validation form-row mb-4" method="post" data-confirm="{{ period_confirm|e }}" data-confirm-message="{{ period_confirm|e }}">
 
 
 
@@ -38,7 +40,7 @@
 
 
 
-      <select name="action" class="form-control" aria-label="action">
+      <select name="action" class="form-control" aria-label="{{ t('الإجراءات') }}">
 
 
 
@@ -63,6 +65,7 @@
 
 
   </form>
+  {% endif %}
 
 
 

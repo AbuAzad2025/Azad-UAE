@@ -12,6 +12,17 @@ from flask_babel import gettext
 
 logger = logging.getLogger(__name__)
 
+# A spreadsheet treats these leading characters as a formula. Prefixing a
+# space keeps the value visible while forcing it to be read as text.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _escape_cell(value):
+    """Neutralise CSV/XLSX formula injection without changing numeric cells."""
+    if not isinstance(value, str):
+        return value
+    return " " + value if value.startswith(_FORMULA_PREFIXES) else value
+
 
 class ExportService:
     """خدمة تصدير التقارير"""
@@ -32,10 +43,10 @@ class ExportService:
         # Create a string buffer for CSV writing
         str_output = StringIO()
         writer = csv.writer(str_output)
-        writer.writerow(headers)
+        writer.writerow([_escape_cell(value) for value in headers])
 
         for row in data:
-            writer.writerow(row)
+            writer.writerow([_escape_cell(value) for value in row])
 
         csv_content = str_output.getvalue()
 
@@ -56,9 +67,16 @@ class ExportService:
         ws = wb.active
         ws.title = (sheet_name or "Report")[:31]
 
-        ws.append(list(headers))
+        ws.append([_escape_cell(value) for value in headers])
         for row in data:
-            ws.append(list(row))
+            ws.append([_escape_cell(value) for value in row])
+
+        # Force text cells to stay strings even if a value looked like a
+        # formula before it was prefixed (openpyxl otherwise infers 'f').
+        for row_cells in ws.iter_rows():
+            for cell in row_cells:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
 
         for col_idx, header in enumerate(headers, start=1):
             max_len = len(str(header or ""))

@@ -82,16 +82,9 @@ def _require_open_store(store):
     # Entitlement check belongs here, not on the blueprint: a before_request
     # gate needs a configured login_manager that the route test apps do not
     # install, while this is the single entry point for storefront requests.
-    # Like the previous blueprint gate, it applies only when there is an
-    # authenticated tenant context — an anonymous visitor reaching a published
-    # store is governed by the store's own flag and the platform switch above.
-    # Read the factory-set request value directly: get_active_tenant_id()
-    # resolves current_user first, which is unavailable in the lightweight
-    # route test apps and has no meaning for an anonymous storefront visit.
-    from flask import g, has_request_context
-
-    active_tenant_id = getattr(g, "active_tenant_id", None) if has_request_context() else None
-    if active_tenant_id and not getattr(tenant, "enable_store", False):
+    # The store module flag applies to anonymous storefront visitors too — a
+    # published store with a disabled module is not a public storefront.
+    if not getattr(tenant, "enable_store", False):
         return _closed_response(store, "plan")
 
     return None
@@ -1374,12 +1367,30 @@ def order_track(slug):
     store = _resolve_store(slug)
     ctx = _store_context(store)
     order_number = (request.args.get("order") or "").strip()
+    token = (request.args.get("token") or "").strip()
     sale = None
     if order_number:
         sale = StoreService.online_order_by_number(store.tenant_id, order_number)
         if not sale:
             flash(t("order_not_found", ctx["lang"]), "warning")
     account = ctx["shop_account"]
+    if sale:
+        # Tracking reveals status and, for the owner, amounts. An order number
+        # alone is not a credential: require the signed order token or the
+        # authenticated customer account that owns the order.
+        is_owner_account = bool(
+            account and getattr(account, "customer_id", None) and sale.customer_id == account.customer_id
+        )
+        token_owner = False
+        if not is_owner_account and token:
+            payload = StoreCheckoutService.load_order_token(token)
+            token_owner = bool(
+                payload
+                and int(payload.get("tenant_id", 0)) == int(store.tenant_id)
+                and int(payload.get("sale_id", 0)) == int(sale.id)
+            )
+        if not is_owner_account and not token_owner:
+            abort(404)
     show_order_financials = bool(
         sale
         and account

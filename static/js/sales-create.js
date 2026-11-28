@@ -123,7 +123,8 @@ $(document).ready(() => {
 		_printDoc.write("</head><body>");
 		_printDoc.write('<h2 style="text-align:center">الأرقام التسلسلية</h2>');
 		serials.forEach((s) => {
-			_printDoc.write(`<div class="serial">${s}</div>`);
+			const safe = String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+			_printDoc.write(`<div class="serial">${safe}</div>`);
 		});
 		_printDoc.write("</body></html>");
 		_printDoc.close();

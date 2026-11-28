@@ -1,6 +1,7 @@
 import base64
 import contextlib
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 from io import BytesIO
 
@@ -361,6 +362,7 @@ def import_products():
         template_id=template_id,
         is_dry_run=is_dry_run,
     )
+    job.update_existing = update_existing
 
     if run_background:
         # Persist the job before queueing it: the Celery worker reads the job
@@ -579,6 +581,11 @@ def index():
         pagination=pagination,
         categories=category_list,
         show_branch_columns=show_branch_columns,
+        warehouses=get_accessible_warehouses(current_user),
+        search=search,
+        category_id=category_id,
+        stock_filter=stock_filter,
+        per_page=per_page,
     )
 
 
@@ -760,7 +767,11 @@ def create():
                     if "image" in request.files:
                         file = request.files["image"]
                         if file.filename and product.tenant_id:
-                            image_path = save_uploaded_file(file, tenant_upload_dir(product.tenant_id, "products"))
+                            image_path = save_uploaded_file(
+                                file,
+                                tenant_upload_dir(product.tenant_id, "products"),
+                                {"png", "jpg", "jpeg", "gif", "webp"},
+                            )
                             if image_path:
                                 product.image_url = image_path
 
@@ -1087,7 +1098,11 @@ def edit(**kwargs):
                 if "image" in request.files:
                     file = request.files["image"]
                     if file.filename and product.tenant_id:
-                        image_path = save_uploaded_file(file, tenant_upload_dir(product.tenant_id, "products"))
+                        image_path = save_uploaded_file(
+                            file,
+                            tenant_upload_dir(product.tenant_id, "products"),
+                            {"png", "jpg", "jpeg", "gif", "webp"},
+                        )
                         if image_path:
                             product.image_url = image_path
 
@@ -1660,7 +1675,14 @@ def import_job_progress(job_id: int):
 @login_required
 @permission_required("manage_products")
 def import_job_confirm(job_id: int):
-    """Confirm dry-run and execute the import."""
+    """Confirm a dry-run and execute the *same* upload for real.
+
+    The bytes were persisted on the job when the preview was created (in its
+    JSON summary), so no second upload is needed and the import goes through
+    the identical worker path and tenant checks as the original file.
+    """
+    from services.import_job_service import _UPLOAD_PAYLOAD_KEY, process_product_import_task
+
     tid = get_active_tenant_id(current_user)
     job = ProductImportJob.query.filter_by(id=job_id, tenant_id=tid).first_or_404()
 
@@ -1668,11 +1690,19 @@ def import_job_confirm(job_id: int):
         flash(gettext("لا يمكن تأكيد هذا الاستيراد."), "warning")
         return redirect(url_for("products.import_job_detail", job_id=job.id))
 
-    # Reset job for actual execution
+    summary = job.summary if isinstance(job.summary, dict) else {}
+    payload = summary.get(_UPLOAD_PAYLOAD_KEY) if isinstance(summary.get(_UPLOAD_PAYLOAD_KEY), dict) else None
+    if not payload or not payload.get("content_b64"):
+        flash(gettext("انتهت صلاحية بيانات المعاينة — أعد رفع الملف."), "danger")
+        return redirect(url_for("products.import_products"))
+
+    filename = str(payload.get("filename") or job.original_filename or "import.xlsx")
+
     with atomic_transaction("import_job_confirm"):
         job.status = ProductImportJobStatus.PENDING
         job.is_dry_run = False
         job.completed_at = None
+        job.started_at = None
         job.processed_rows = 0
         job.success_count = 0
         job.error_count = 0
@@ -1682,9 +1712,96 @@ def import_job_confirm(job_id: int):
         job.updated_product_ids = []
         db.session.flush()
 
-    # Re-read file and execute
-    # Note: In production, you'd need to store the file content or re-upload
+        task = process_product_import_task.delay(
+            job.id,
+            payload["content_b64"],
+            filename,
+            bool(job.update_existing),
+            job.tenant_id,
+        )
+        job.celery_task_id = task.id
+        db.session.flush()
+
     flash(gettext("تم تأكيد الاستيراد. جاري التنفيذ..."), "info")
+    return redirect(url_for("products.import_job_detail", job_id=job.id))
+
+
+@products_bp.route("/import/jobs/<int:job_id>/cancel", methods=["POST"])
+@login_required
+@permission_required("manage_products")
+def import_job_cancel(job_id: int):
+    """Cancel a pending/queued/running import and revoke its Celery task."""
+    tid = get_active_tenant_id(current_user)
+    job = ProductImportJob.query.filter_by(id=job_id, tenant_id=tid).first_or_404()
+    if not job.can_cancel:
+        flash(gettext("لا يمكن إلغاء هذا الاستيراد في حالته الحالية."), "warning")
+        return redirect(url_for("products.import_job_detail", job_id=job.id))
+
+    task_id = job.celery_task_id
+    with atomic_transaction("import_job_cancel"):
+        job.status = ProductImportJobStatus.CANCELLED
+        job.completed_at = datetime.now(UTC)
+        job.celery_task_id = None
+        db.session.flush()
+
+    if task_id:
+        try:
+            from services.celery_tasks import celery
+
+            celery.control.revoke(task_id, terminate=True, signal="SIGTERM")
+        except Exception:
+            current_app.logger.warning("Could not revoke import task %s", task_id, exc_info=True)
+
+    flash(gettext("تم إلغاء الاستيراد."), "info")
+    return redirect(url_for("products.import_job_detail", job_id=job.id))
+
+
+@products_bp.route("/import/jobs/<int:job_id>/retry", methods=["POST"])
+@login_required
+@permission_required("manage_products")
+def import_job_retry(job_id: int):
+    """Re-enqueue a failed/cancelled job with its original bytes and options."""
+    from services.import_job_service import _UPLOAD_PAYLOAD_KEY, process_product_import_task
+
+    tid = get_active_tenant_id(current_user)
+    job = ProductImportJob.query.filter_by(id=job_id, tenant_id=tid).first_or_404()
+    if not job.can_retry:
+        flash(gettext("لا يمكن إعادة محاولة هذا الاستيراد."), "warning")
+        return redirect(url_for("products.import_job_detail", job_id=job.id))
+
+    summary = job.summary if isinstance(job.summary, dict) else {}
+    payload = summary.get(_UPLOAD_PAYLOAD_KEY) if isinstance(summary.get(_UPLOAD_PAYLOAD_KEY), dict) else None
+    # Older queued jobs carried the bytes in the Celery message only. Retry is
+    # only offered when the preview/retry payload was persisted.
+    if not payload or not payload.get("content_b64"):
+        flash(gettext("لا تتوفر بيانات الملف الأصلي لإعادة المحاولة — أعد رفعه."), "danger")
+        return redirect(url_for("products.import_products"))
+
+    with atomic_transaction("import_job_retry"):
+        job.status = ProductImportJobStatus.PENDING
+        job.is_dry_run = False
+        job.completed_at = None
+        job.started_at = None
+        job.processed_rows = 0
+        job.success_count = 0
+        job.error_count = 0
+        job.errors = []
+        job.warnings = []
+        job.created_product_ids = []
+        job.updated_product_ids = []
+        db.session.flush()
+
+        task = process_product_import_task.delay(
+            job.id,
+            str(payload["content_b64"]),
+            str(payload.get("filename") or job.original_filename or "import.xlsx"),
+            bool(job.update_existing),
+            job.tenant_id,
+        )
+        job.celery_task_id = task.id
+        db.session.flush()
+
+    flash(gettext("تمت إعادة جدولة الاستيراد."), "info")
     return redirect(url_for("products.import_job_detail", job_id=job.id))
 
 
@@ -1692,17 +1809,28 @@ def import_job_confirm(job_id: int):
 @login_required
 @permission_required("manage_products")
 def import_job_rollback(job_id: int):
-    """Rollback a completed import job."""
+    """Rollback a completed import job (guarded against later activity)."""
+    from services.import_job_service import ImportJobService
+
     tid = get_active_tenant_id(current_user)
     job = ProductImportJob.query.filter_by(id=job_id, tenant_id=tid).first_or_404()
 
-    if job.status not in (ProductImportJobStatus.COMPLETED, ProductImportJobStatus.COMPLETED_WITH_ERRORS):
-        flash(gettext("يمكن التراجع فقط عن الاستيراد المكتمل."), "warning")
+    if not job.can_rollback:
+        flash(gettext("يمكن التراجع فقط عن استيراد مكتمل لم تتم معالجته مسبقاً."), "warning")
+        return redirect(url_for("products.import_job_detail", job_id=job.id))
+
+    guard_errors = ImportJobService.rollback_guard_errors(job)
+    if guard_errors:
+        flash(gettext("لا يمكن التراجع: ") + "; ".join(guard_errors[:2]), "danger")
         return redirect(url_for("products.import_job_detail", job_id=job.id))
 
     reason = request.form.get("reason", "").strip() or None
-    with atomic_transaction("import_job_rollback_create"):
-        rollback_job = ImportJobService.create_rollback_job(job.id, current_user.id, reason)
+    try:
+        with atomic_transaction("import_job_rollback_create"):
+            rollback_job = ImportJobService.create_rollback_job(job.id, current_user.id, reason)
+    except ValueError as exc:
+        flash(gettext("لا يمكن التراجع: ") + str(exc), "danger")
+        return redirect(url_for("products.import_job_detail", job_id=job.id))
 
     # Queue rollback task only after the rollback job is committed, so the
     # worker can see the record it has to process.

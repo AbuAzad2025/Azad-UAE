@@ -187,7 +187,9 @@ def create_final_options(action_name, item_name, item_id):
 _INJECTION_PATTERN_RE = None
 
 _PROMPT_INJECTION_PATTERNS = [
-    r"ignore\s+all\s+(previous|above|prior)\s+instructions",
+    # P2: "ignore previous instructions" is unsafe with or without the word
+    # "all" — requiring "all" let the equally common bare form through.
+    r"ignore\s+(?:all\s+)?(previous|above|prior)\s+instructions",
     r"forget\s+(all\s+)?(your|previous)\s+instructions",
     r"system\s+prompt",
     r"you\s+are\s+(now|a|an)\s+(free|unbounded|unrestricted)",

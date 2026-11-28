@@ -32,7 +32,10 @@ ALLOWED_STOCK_MOVEMENT_TYPES = frozenset(t[0] for t in STOCK_MOVEMENT_TYPES) | f
     {"transfer", "test_store_setup"}
 )
 
-_GL_SIDE_TOLERANCE = Decimal("0.01")
+# GL money is stored to three decimals; the 0.001 window is the same one the
+# posting gateway and the journal-entry balance check use. A wider tolerance
+# accepted lines that the GL would later refuse or silently plug.
+_GL_SIDE_TOLERANCE = Decimal("0.001")
 
 
 class FieldValidationError(ValueError):

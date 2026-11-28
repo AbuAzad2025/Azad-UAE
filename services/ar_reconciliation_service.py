@@ -47,6 +47,23 @@ def _get_merchant_account(tenant_id=None, branch_id=None):
     raise ValueError("tenant_id is required to resolve merchant account")
 
 
+def _get_maintenance_account(tenant_id=None, branch_id=None):
+    """Get the workshop receivable (1134) via its concept (None when the module is off)."""
+    if tenant_id:
+        try:
+            return GLService.get_account_code_for_concept("MAINTENANCE_AR", tenant_id=tenant_id, branch_id=branch_id)
+        except GLMappingError:
+            # Maintenance is an optional module: a tenant that never enabled
+            # it has no mapping and must still be able to open this report.
+            return None
+    raise ValueError("tenant_id is required to resolve maintenance account")
+
+
+# Sentinel customer type: the workshop has its own subledger and must not be
+# counted again through the ordinary sales/receipts query.
+_MAINTENANCE_CUSTOMER_TYPE = ("__maintenance__",)
+
+
 # These are the canonical subledger account codes — resolved dynamically per tenant/branch.
 # Kept as callables so callers can pass tenant/branch context.
 def _ar_subledger_accounts(tenant_id=None, branch_id=None):
@@ -54,6 +71,7 @@ def _ar_subledger_accounts(tenant_id=None, branch_id=None):
         (_get_receivable_concept_account(tenant_id, branch_id), lazy_gettext("ذمم مدينة"), ("regular",)),
         (_get_partner_account(tenant_id, branch_id), lazy_gettext("جاري الشركاء"), ("partner",)),
         (_get_merchant_account(tenant_id, branch_id), lazy_gettext("ذمم التجار"), ("merchant",)),
+        (_get_maintenance_account(tenant_id, branch_id), lazy_gettext("ذمم الصيانة"), _MAINTENANCE_CUSTOMER_TYPE),
     )
     return tuple(row for row in candidates if row[0])
 
@@ -172,6 +190,61 @@ class ARReconciliationService:
         return max(total_unpaid, Decimal("0"))
 
     @staticmethod
+    def _ops_maintenance_unpaid(tenant_id: int | None, branch_id: int | None) -> Decimal:
+        """Workshop receivable from its own posted invoices, receipts and returns.
+
+        The maintenance subledger never posts through the trade AR account, so
+        its control account 1134 has to be reconciled against maintenance
+        documents only. All amounts are read in base currency (amount_aed /
+        total_value_aed), the same unit as the GL line.
+        """
+        from models.maintenance import MaintenanceInvoice, MaintenanceOrder, MaintenanceReceipt, MaintenanceReturn
+
+        order_ids = db.session.query(MaintenanceOrder.id)
+        if tenant_id is not None:
+            order_ids = order_ids.filter(MaintenanceOrder.tenant_id == int(tenant_id))
+        if branch_id is not None:
+            order_ids = order_ids.filter(MaintenanceOrder.branch_id == branch_id)
+
+        def _total(column, model, *conditions):
+            query = db.session.query(func.coalesce(func.sum(column), 0)).filter(
+                model.order_id.in_(order_ids),
+                *conditions,
+            )
+            if tenant_id is not None:
+                query = query.filter(model.tenant_id == int(tenant_id))
+            return Decimal(str(query.scalar() or 0))
+
+        invoiced = _total(
+            MaintenanceInvoice.amount_aed,
+            MaintenanceInvoice,
+            MaintenanceInvoice.posted.is_(True),
+            MaintenanceInvoice.is_archived.is_(False),
+        )
+        collected = _total(
+            MaintenanceReceipt.amount,
+            MaintenanceReceipt,
+            MaintenanceReceipt.gl_posted.is_(True),
+            MaintenanceReceipt.is_archived.is_(False),
+            MaintenanceReceipt.is_deposit.is_(False),
+            MaintenanceReceipt.is_refund.is_(False),
+        )
+        refunded = _total(
+            MaintenanceReceipt.amount,
+            MaintenanceReceipt,
+            MaintenanceReceipt.gl_posted.is_(True),
+            MaintenanceReceipt.is_archived.is_(False),
+            MaintenanceReceipt.is_refund.is_(True),
+        )
+        returned = _total(
+            MaintenanceReturn.total_value_aed,
+            MaintenanceReturn,
+            MaintenanceReturn.gl_posted.is_(True),
+            MaintenanceReturn.is_archived.is_(False),
+        )
+        return max(invoiced - collected + refunded - returned, Decimal("0"))
+
+    @staticmethod
     def build_report(tenant_id: int | None = None, branch_id: int | None = None) -> dict:
         rows = []
         total_gl = Decimal("0")
@@ -185,7 +258,10 @@ class ARReconciliationService:
                 acc_q = scope_gl_accounts(acc_q, tenant_id=tenant_id)
             account = acc_q.first()
             gl_bal = ARReconciliationService._gl_balance(account.id, tenant_id, branch_id) if account else Decimal("0")
-            ops_bal = ARReconciliationService._ops_unpaid(tenant_id, branch_id, customer_types)
+            if customer_types == _MAINTENANCE_CUSTOMER_TYPE:
+                ops_bal = ARReconciliationService._ops_maintenance_unpaid(tenant_id, branch_id)
+            else:
+                ops_bal = ARReconciliationService._ops_unpaid(tenant_id, branch_id, customer_types)
             diff = gl_bal - ops_bal
             rows.append(
                 {
@@ -210,5 +286,6 @@ class ARReconciliationService:
                 "receivable": _get_receivable_concept_account(tenant_id, branch_id),
                 "partners": _get_partner_account(tenant_id, branch_id),
                 "merchants": _get_merchant_account(tenant_id, branch_id),
+                "maintenance": _get_maintenance_account(tenant_id, branch_id),
             },
         }

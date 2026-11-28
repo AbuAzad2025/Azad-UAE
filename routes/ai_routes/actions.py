@@ -1943,7 +1943,9 @@ def _process_user_action(message, user):
                     new_user = UserService.create_user(
                         username=data["username"],
                         full_name=data.get("username", ""),
+                        password=data["password"],
                         email=data["email"] or "",
+                        force_password_reset=True,
                     )
                     with atomic_transaction("ai_create_user"):
                         db.session.flush()

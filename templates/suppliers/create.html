@@ -297,7 +297,7 @@
           <div class="form-group">
             <label for="supplier_tax_number">
               <i class="fas fa-file-invoice text-info" aria-hidden="true"></i> {{ t('tax_number') }} (TRN)
-              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('tax_number_tooltip') }}" aria-hidden="true"></i>
+              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('tax_number_tooltip') }}" role="img" tabindex="0" aria-label="{{ t('tax_number_tooltip') }}"></i>
             </label>
             <input type="text" name="tax_number" id="supplier_tax_number" class="form-control"
                    placeholder="123456789012345" maxlength="20">
@@ -318,7 +318,7 @@
           <div class="form-group">
             <label for="supplier_initial_balance">
               <i class="fas fa-wallet text-success" aria-hidden="true"></i> {{ t('initial_balance') }} ({{ tenant_currency_symbol }})
-              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('initial_balance_tooltip') }}" aria-hidden="true"></i>
+              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('initial_balance_tooltip') }}" role="img" tabindex="0" aria-label="{{ t('initial_balance_tooltip') }}"></i>
             </label>
             <input type="number" name="initial_balance" id="supplier_initial_balance" class="form-control"
                    value="0" step="0.01" min="0" placeholder="0.00">
@@ -332,7 +332,7 @@
           <div class="form-group">
             <label for="supplier_credit_limit">
               <i class="fas fa-coins text-info" aria-hidden="true"></i> {{ t('credit_limit') }} ({{ tenant_currency_symbol }})
-              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('credit_limit_tooltip') }}" aria-hidden="true"></i>
+              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('credit_limit_tooltip') }}" role="img" tabindex="0" aria-label="{{ t('credit_limit_tooltip') }}"></i>
             </label>
             <input type="number" name="credit_limit" id="supplier_credit_limit" class="form-control"
                    value="0" step="0.01" min="0" placeholder="0.00">
@@ -345,7 +345,7 @@
           <div class="form-group">
             <label for="supplier_payment_terms_days">
               <i class="fas fa-calendar-alt text-primary" aria-hidden="true"></i> {{ t('payment_terms') }} ({{ t('Days') }})
-              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('payment_terms_tooltip') }}" aria-hidden="true"></i>
+              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('payment_terms_tooltip') }}" role="img" tabindex="0" aria-label="{{ t('payment_terms_tooltip') }}"></i>
             </label>
             <input type="number" name="payment_terms_days" id="supplier_payment_terms_days" class="form-control"
                    value="30" min="0" placeholder="30">
@@ -403,25 +403,50 @@ $(document).ready(() => {
   // Initialize Tooltips
   $('[data-toggle="tooltip"]').tooltip({
     placement: 'top',
-    trigger: 'hover'
+    trigger: 'hover focus'
   });
   
-  // Form validation
+  // Accessible inline validation: announce the invalid field to assistive
+  // technology instead of relying on a toast that disappears.
+  function showFieldError(selector, message) {
+    const $input = $(selector);
+    $input.attr('aria-invalid', 'true').addClass('is-invalid');
+    let $feedback = $input.siblings('.invalid-feedback');
+    if (!$feedback.length) {
+      $feedback = $('<div class="invalid-feedback" role="alert"></div>');
+      $input.after($feedback);
+    }
+    $feedback.text(message);
+    $input.trigger('focus');
+  }
+  function clearFieldError(selector) {
+    const $input = $(selector);
+    $input.removeAttr('aria-invalid').removeClass('is-invalid');
+    $input.siblings('.invalid-feedback').remove();
+  }
+  $('input[name="name"], input[name="phone"]').on('input', function () {
+    clearFieldError('input[name="' + this.name + '"]');
+  });
+
   $('form').on('submit', (e) => {
+    clearFieldError('input[name="name"]');
+    clearFieldError('input[name="phone"]');
     const name = $('input[name="name"]').val().trim();
     const phone = $('input[name="phone"]').val().trim();
     
     if (!name) {
       e.preventDefault();
-      toastr.error({{ t('supplier_name_required') | tojson }});
-      $('input[name="name"]').focus();
+      const message = {{ t('supplier_name_required') | tojson }};
+      if (window.toastr) toastr.error(message);
+      showFieldError('input[name="name"]', message);
       return false;
     }
     
     if (!phone) {
       e.preventDefault();
-      toastr.error({{ t('supplier_phone_required') | tojson }});
-      $('input[name="phone"]').focus();
+      const message = {{ t('supplier_phone_required') | tojson }};
+      if (window.toastr) toastr.error(message);
+      showFieldError('input[name="phone"]', message);
       return false;
     }
   });

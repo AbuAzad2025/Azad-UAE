@@ -8,17 +8,23 @@ it and which are refused, plus decorators and notes.
 
 from __future__ import annotations
 
+import getpass
+import hashlib
 import inspect
 import json
 import os
 import re
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-_CACHE_PATH = str(Path(tempfile.gettempdir()) / "azad_page_access_sweep_cache.json")
+# The cache holds a login sweep for seeded users. Keep it per-OS-user so one
+# account's sweep cannot be reused (or read) by another account on the host.
+_USER_TOKEN = hashlib.sha256(getpass.getuser().encode("utf-8")).hexdigest()[:12]
+_CACHE_PATH = str(Path(tempfile.gettempdir()) / f"azad_page_access_sweep_cache_{_USER_TOKEN}.json")
 
 # Never bake credentials into the script: the access report is a diagnostic
 # run against an explicitly configured local database.
@@ -231,7 +237,11 @@ def sweep():
                     code = getattr(exc, "code", 500) or 500
                 result[role][url] = code
                 print(f"{role:10} {code} {url}", flush=True)
-    Path(_CACHE_PATH).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    cache_file = Path(_CACHE_PATH)
+    cache_file.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    if os.name != "nt":
+        with suppress(OSError):
+            cache_file.chmod(0o600)
     return result
 
 

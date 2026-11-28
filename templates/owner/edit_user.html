@@ -107,6 +107,20 @@
                 </select>
               </div>
 
+              {% if tenants %}
+              <div class="form-group">
+                <label for="tenant_select">{{ t('Company_Tenant') }}</label>
+                <select name="tenant_id" id="tenant_select" class="form-control" aria-label="{{ t('Company_Tenant') }}">
+                  <option value="">{{ t('Platform_Users_No_Tenant_Hint') }}</option>
+                  {% for tenant in tenants %}
+                  <option value="{{ tenant.id }}" {% if user.tenant_id == tenant.id %}selected{% endif %}>
+                    {{ tenant.name_ar or tenant.name }} ({{ tenant.slug }})
+                  </option>
+                  {% endfor %}
+                </select>
+              </div>
+              {% endif %}
+
               <div class="form-group">
                 <label for="branch_id">{{ t('Branch') }}<span class="text-danger branch-required-indicator">*</span></label>
                 <select name="branch_id" id="branch_id" class="form-control" aria-label="{{ t('Select_Branch') }}">
@@ -176,6 +190,7 @@
 </div>
 
 <script nonce="{{ csp_nonce() }}">
+const GLOBAL_ROLE_SLUGS = {{ global_role_slugs|default([])|tojson }};
 const i18n = {{ {
   'Branch_Required_For_Role': t('Branch_Required_For_Role'),
   'Branch_Not_Required': t('Branch_Not_Required'),
@@ -190,7 +205,7 @@ const i18n = {{ {
 $(document).ready(() => {
   function branchRequiredForSelectedRole() {
     const slug = $('#role_select option:selected').data('role-slug');
-    return !$('#is_owner').is(':checked') && slug && !['developer', 'super_admin'].includes(slug);
+    return !$('#is_owner').is(':checked') && slug && !GLOBAL_ROLE_SLUGS.includes(slug);
   }
 
   function syncBranchRequirement() {

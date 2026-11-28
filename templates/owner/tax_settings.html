@@ -58,6 +58,7 @@
                    step="0.01"
                    min="0"
                    max="100" aria-label="default tax rate">
+            <small class="form-text text-muted" id="statutory_rate_hint">{{ _('النسبة تُؤخذ من الدولة المختارة ولا يمكن تعيين نسبة مخصصة — سيُحدَّث الحقل تلقائياً عند تغيير الدولة.') }}</small>
           </div>
 
           <div class="form-group">
@@ -125,12 +126,12 @@
           <div class="form-group col-md-6">
             <label for="secret_zatca_private_key">{{ _('المفتاح الخاص (CSID private key, PKCS8 PEM)') }}</label>
             <textarea class="form-control" id="secret_zatca_private_key" name="secret_zatca_private_key" rows="2" placeholder="{{ _('اتركها فارغة للإبقاء على القيمة المخزنة') }}" autocomplete="off" aria-label="zatca private key"></textarea>
-            <small class="text-muted">{% if secret_state.get('zatca_private_key') %}{{ _('✓ مخزّن ومشفّر — أدخل قيمة جديدة للاستبدال') }} <button type="submit" name="clear_secret" value="zatca_private_key" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
+            <small class="text-muted">{% if secret_state.get('zatca_private_key') %}{{ _('✓ مخزّن ومشفّر — أدخل قيمة جديدة للاستبدال') }} <button type="button" data-action="clear-secret" data-secret="zatca_private_key" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
           </div>
           <div class="form-group col-md-6">
             <label for="secret_zatca_certificate">{{ _('الشهادة (CSID certificate, PEM)') }}</label>
             <textarea class="form-control" id="secret_zatca_certificate" name="secret_zatca_certificate" rows="2" placeholder="{{ _('اتركها فارغة للإبقاء على القيمة المخزنة') }}" autocomplete="off" aria-label="zatca certificate"></textarea>
-            <small class="text-muted">{% if secret_state.get('zatca_certificate') %}{{ _('✓ مخزّن ومشفّر — أدخل قيمة جديدة للاستبدال') }} <button type="submit" name="clear_secret" value="zatca_certificate" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
+            <small class="text-muted">{% if secret_state.get('zatca_certificate') %}{{ _('✓ مخزّن ومشفّر — أدخل قيمة جديدة للاستبدال') }} <button type="button" data-action="clear-secret" data-secret="zatca_certificate" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
           </div>
         </div>
 
@@ -138,7 +139,7 @@
           <div class="form-group col-md-6">
             <label for="secret_zatca_csid">{{ _('CSID (ZATCA-issued, PEM/base64)') }}</label>
             <textarea class="form-control" id="secret_zatca_csid" name="secret_zatca_csid" rows="2" placeholder="{{ _('اتركها فارغة للإبقاء على القيمة المخزنة') }}" autocomplete="off" aria-label="zatca csid"></textarea>
-            <small class="text-muted">{% if secret_state.get('zatca_csid') %}{{ _('✓ مخزّن ومشفّر') }} <button type="submit" name="clear_secret" value="zatca_csid" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
+            <small class="text-muted">{% if secret_state.get('zatca_csid') %}{{ _('✓ مخزّن ومشفّر') }} <button type="button" data-action="clear-secret" data-secret="zatca_csid" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
           </div>
           <div class="form-group col-md-6">
             <label for="zatca_environment">{{ _('بيئة ZATCA') }}</label>
@@ -213,7 +214,7 @@
           <div class="form-group col-md-4">
             <label for="secret_ita_oauth_token">{{ _('OAuth2 access token') }}</label>
             <textarea class="form-control" id="secret_ita_oauth_token" name="secret_ita_oauth_token" rows="2" placeholder="{{ _('اتركها فارغة للإبقاء على القيمة المخزنة') }}" autocomplete="off" aria-label="ita token"></textarea>
-            <small class="text-muted">{% if secret_state.get('ita_oauth_token') %}{{ _('✓ مخزّن ومشفّر') }} <button type="submit" name="clear_secret" value="ita_oauth_token" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
+            <small class="text-muted">{% if secret_state.get('ita_oauth_token') %}{{ _('✓ مخزّن ومشفّر') }} <button type="button" data-action="clear-secret" data-secret="ita_oauth_token" class="btn btn-sm btn-outline-danger">{{ _('مسح') }}</button>{% else %}{{ _('غير مخزّن') }}{% endif %}</small>
           </div>
         </div>
 
@@ -231,6 +232,12 @@
           <i class="fas fa-save" aria-hidden="true"></i> {{ _('حفظ إعدادات الامتثال') }}
         </button>
       </form>
+      {# Clearing a stored secret is its own confirmed POST — never a side
+         effect of saving the compliance form. #}
+      <form id="clearSecretForm" method="POST" action="{{ url_for('owner.clear_tax_secret') }}" class="d-none">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+        <input type="hidden" name="secret_name" value="" aria-label="secret name to clear">
+      </form>
     </div>
   </div>
 
@@ -238,18 +245,44 @@
 (() => {
   const toggle = document.getElementById('enable_tax');
   const fields = document.getElementById('tax-fields');
+  const rateInput = document.getElementById('default_tax_rate');
+  const countrySelect = document.getElementById('vat_country');
+  const hint = document.getElementById('statutory_rate_hint');
+  const firstForm = document.querySelector('#tax-fields')?.closest('form');
+  const saveBtn = firstForm?.querySelector('button[type="submit"]');
   const countryRates = {{ statutory_rates | tojson }};
+  const lockedText = {{ _('النسبة الحالية ليست نسبة الدولة المختارة — اختر الدولة أو اضبط النسبة قبل الحفظ.')|tojson }};
+  const normalText = {{ _('النسبة تُؤخذ من الدولة المختارة ولا يمكن تعيين نسبة مخصصة — سيُحدَّث الحقل تلقائياً عند تغيير الدولة.')|tojson }};
+
   function refresh() {
     fields.style.opacity = toggle.checked ? '1' : '0.45';
-    document.getElementById('default_tax_rate').readOnly = !toggle.checked;
-  }
-  document.getElementById('vat_country').addEventListener('change', function () {
-    if (toggle.checked) {
-      document.getElementById('default_tax_rate').value = countryRates[this.value] || 0;
+    rateInput.readOnly = !toggle.checked;
+    const statutory = Number(countryRates[countrySelect.value] || 0);
+    const current = Number(rateInput.value);
+    const locked = toggle.checked && Math.abs(current - statutory) > 0.0001;
+    // Disable with an inline reason instead of letting the POST be rejected.
+    if (saveBtn) {
+      saveBtn.disabled = locked;
+      saveBtn.title = locked ? lockedText : '';
     }
+    if (hint) hint.textContent = locked ? lockedText : normalText;
+  }
+  countrySelect.addEventListener('change', function () {
+    if (toggle.checked) rateInput.value = countryRates[this.value] || 0;
+    refresh();
   });
+  rateInput.addEventListener('input', refresh);
   toggle.addEventListener('change', refresh);
   refresh();
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="clear-secret"]');
+    if (!btn) return;
+    if (!confirm({{ _('سيُحذف السر المخزن نهائياً. هل أنت متأكد؟')|tojson }})) return;
+    const form = document.getElementById('clearSecretForm');
+    form.querySelector('input[name="secret_name"]').value = btn.dataset.secret;
+    form.submit();
+  });
 })();
 </script>
 {% endblock %}

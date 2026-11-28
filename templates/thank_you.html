@@ -173,11 +173,17 @@
                 </div>
             </div>
             {% endif %}
-            {% if status == 'pending' %}
+            {% if should_poll_payment %}
             <div class="countdown">
                 <h4><i class="fas fa-hourglass-half mr-2" aria-hidden="true"></i>{{ _('الوقت المتوقع للتأكيد') }}</h4>
                 <div class="countdown-number">{{ _('10-30 دقيقة') }}</div>
                 <p>{{ _('سيتم تحديث الحالة تلقائياً عند وصول الدفع') }}</p>
+            </div>
+            {% elif status == 'pending' %}
+            {# No verified token means no background polling — promise only a manual check. #}
+            <div class="alert alert-info" role="status">
+                {{ _('لا يمكن التحقق التلقائي من حالة هذه الدفعة.') }}
+                <a href="{{ url_for('auth.thank_you', payment_id=payment_id, status=status) }}">{{ _('إعادة التحقق من حالة الدفع يدوياً') }}</a>
             </div>
             {% endif %}
             <div class="features-list">
@@ -214,7 +220,7 @@
         const shouldPollPayment = {{ should_poll_payment | tojson }};
         if (shouldPollPayment) {
         function checkPaymentStatus() {
-            fetch(`/auth/payment/status/{{ payment_id }}?token={{ status_token | urlencode }}`)
+            fetch("/auth/payment/status/" + encodeURIComponent({{ payment_id | tojson }}) + "?token=" + encodeURIComponent({{ status_token | tojson }}))
                 .then(response => response.json())
                 .then(data => {
                     if (!data.success || !data.data) {

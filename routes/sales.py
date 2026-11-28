@@ -326,11 +326,14 @@ def create():
             }
 
     users = SaleService.list_active_users(tid)
+    # On a refused POST, re-render with what the user actually typed. The
+    # client-side draft snapshot is only a fallback (Select2/extra lines).
     return render_template(
         "sales/create.html",
         warehouses=warehouses,
         preselected_customer=preselected_customer,
         users=users,
+        form_data=request.form if request.method == "POST" else None,
     )
 
 
@@ -415,6 +418,7 @@ def print_invoice(**kwargs):
     from config import Config
     from models import Branch, Tenant
     from services.invoice_profile_service import resolve_print_profile
+    from services.print_service import PrintService
     from utils.tenant_branding import get_print_header_context
 
     tid = sale.tenant_id
@@ -425,7 +429,9 @@ def print_invoice(**kwargs):
     default_currency = tenant.default_currency if tenant and tenant.default_currency else Config.DEFAULT_CURRENCY
     print_branding = get_print_header_context(tid, profile=settings)
     print_branch = db.session.get(Branch, sale.branch_id) if sale.branch_id else None
-    print_user_name = (
+    # The seller is accounting information about the document; keep it under
+    # its own key. The "printed by" audit line uses the logged-in user instead.
+    document_user_name = (
         sale.seller.get_display_name("ar")
         if sale.seller and hasattr(sale.seller, "get_display_name")
         else (
@@ -434,6 +440,7 @@ def print_invoice(**kwargs):
             else (sale.seller.username if sale.seller else "")
         )
     )
+    print_user_name = PrintService._user_context().get("print_user_name") or ""
     amount_in_words = number_to_arabic_words(float(sale.total_amount or 0), sale.currency or default_currency)
     qr_data_url = ""
     if settings and settings.enable_qr_code:
@@ -456,7 +463,7 @@ def print_invoice(**kwargs):
                         if settings and settings.company_name_ar and settings.company_name_ar != "None"
                         else (tenant.name_ar if tenant and tenant.name_ar else "")
                     ),
-                    "u": print_user_name,
+                    "u": document_user_name,
                     "b": print_branch.name if print_branch else "",
                 }
             )
@@ -466,6 +473,11 @@ def print_invoice(**kwargs):
     from datetime import datetime
 
     printed_at = datetime.now(UTC)
+    template_picker = {
+        "available_templates": sorted(PrintService.INVOICE_TEMPLATES),
+        "current_template": template,
+        "document_user_name": document_user_name,
+    }
 
     try:
         return render_template(
@@ -480,6 +492,7 @@ def print_invoice(**kwargs):
             print_branding=print_branding,
             print_tenant_id=tid,
             printed_at=printed_at,
+            **template_picker,
         )
     except Exception:
         current_app.logger.warning("Invoice template %s not found, falling back to modern", template)
@@ -495,6 +508,7 @@ def print_invoice(**kwargs):
             print_branding=print_branding,
             print_tenant_id=tid,
             printed_at=printed_at,
+            **template_picker,
         )
 
 
@@ -637,11 +651,9 @@ def edit(**kwargs):
     """تعديل فاتورة - فقط الفواتير غير المدفوعة وغير الملغاة"""
     record_id = kwargs.pop("id")
     sale = tenant_get_or_404(Sale, record_id)
-    from utils.decorators import branch_scope_id
-
-    scoped_branch_id = branch_scope_id()
-    if scoped_branch_id is not None and sale.branch_id != scoped_branch_id:
-        return render_template("errors/403.html"), 403
+    denial = _sale_scope_or_403(sale)
+    if denial is not None:
+        return denial
 
     if sale.payment_status == "paid":
         flash(
@@ -673,19 +685,31 @@ def edit(**kwargs):
                         Decimal("0"),
                         Decimal(str(safe_float(request.form.get("discount_amount")) or 0)),
                     )
-                    # Mirror create_sale's guard: a discount above the subtotal
-                    # makes the recalculated total (and GL) negative.
-                    SaleService._ensure_discount_within_subtotal(discount_amount, Decimal(str(sale.subtotal or 0)))
+                    # Mirror create_sale's guard: manual + promotional
+                    # discounts together may not exceed the subtotal, or the
+                    # recalculated total (and GL) turns negative.
+                    promo_amount = max(
+                        Decimal("0"),
+                        Decimal(str(safe_float(sale.__dict__.get("promotion_discount_amount")) or 0)),
+                    )
+                    SaleService._ensure_discount_within_subtotal(
+                        discount_amount + promo_amount, Decimal(str(sale.subtotal or 0))
+                    )
                     sale.discount_amount = discount_amount
                     sale.calculate_totals()
                     LoggingCore.log_audit("update", "sales", record_id)
-            flash(gettext("✅ تم تحديث الفاتورة بنجاح!"), "success")
+            if has_gl:
+                # Only notes are editable once the stock/GL entry is posted —
+                # don't claim the discount was applied when it was ignored.
+                flash(gettext("تم حفظ الملاحظات فقط؛ الفاتورة مُرحّلة إلى المحاسبة."), "success")
+            else:
+                flash(gettext("✅ تم تحديث الفاتورة بنجاح!"), "success")
             return redirect(url_for("sales.view", id=record_id))
 
         except Exception as e:
             refuse(e, context=f"sale edit {record_id}")
 
-    return render_template("sales/edit.html", sale=sale)
+    return render_template("sales/edit.html", sale=sale, has_gl=has_gl)
 
 
 @sales_bp.route("/<int:id>/cancel", methods=["POST"])
@@ -736,6 +760,14 @@ def api_get_price():
     if not product or not customer:
         return error_response(message="Not found", status_code=404)
 
+    # A stock peek must obey the same branch restriction as the sale form:
+    # without this, a branch-scoped caller could probe another branch's
+    # warehouse by changing a query parameter.
+    try:
+        ensure_warehouse_access(warehouse_id, user=current_user)
+    except ValueError as exc:
+        return error_response(message=str(exc), status_code=403)
+
     price = product.get_price_for_customer(customer.customer_type)
     current_stock = StockService.get_product_stock(product.id, warehouse_id=warehouse_id, user=current_user)
 
@@ -756,7 +788,11 @@ def archived():
     """عرض المبيعات المؤرشفة"""
     from datetime import datetime
 
+    from utils.decorators import branch_scope_id
+
     tenant_id = get_active_tenant_id(current_user)
+    scoped_branch_id = branch_scope_id()
+    is_seller = current_user.is_seller()
 
     archived_items = []
 
@@ -764,6 +800,13 @@ def archived():
         data = archived.data
         sale = tenant_get(Sale, archived.record_id) if archived.record_id else None
         if sale is None:
+            continue
+        # The archive is a list of sales, so it obeys the same visibility
+        # rules as the live index: a branch sees its own rows and a seller
+        # sees only sales they sold.
+        if scoped_branch_id is not None and sale.branch_id != scoped_branch_id:
+            continue
+        if is_seller and sale.seller_id != current_user.id:
             continue
         archived_items.append(
             {
@@ -857,15 +900,22 @@ def delete(**kwargs):
 def archive(**kwargs):
     """أرشفة فاتورة — يتطلب إلغاء كامل للفواتير المؤكدة/المنفذة مخزنياً"""
     record_id = kwargs.pop("id")
+    # Archiving a confirmed/posted sale cancels it first. Sellers are barred
+    # from cancelling another seller's sale in cancel(); without the same
+    # refusal here, archive() was a bypass of that ban.
+    if current_user.is_seller():
+        from utils.error_messages import ErrorMessages
+
+        flash(ErrorMessages.permission_denied(gettext("إلغاء الفواتير")), "danger")
+        return redirect(url_for("sales.index"))
+
     from services.archive_service import ArchiveService
     from services.sale_service import SaleService
 
     sale = tenant_get_or_404(Sale, record_id)
-    from utils.decorators import branch_scope_id
-
-    scoped_branch_id = branch_scope_id()
-    if scoped_branch_id is not None and sale.branch_id != scoped_branch_id:
-        return render_template("errors/403.html"), 403
+    denial = _sale_scope_or_403(sale)
+    if denial is not None:
+        return denial
 
     try:
         with atomic_transaction("sale_archive"):
@@ -887,10 +937,29 @@ def restore(**kwargs):
     """استعادة فاتورة من الأرشيف"""
     record_id = kwargs.pop("id")
 
+    from utils.decorators import branch_scope_id
+
     tid = get_active_tenant_id(current_user)
     archived_record = SaleService.get_archived_sale_record(record_id, tid)
     if archived_record is None:
         abort(404)
+
+    # Restoring puts a sale back on the live index, so it needs the same
+    # scope check as reading/archiving that sale — not just a tenant match.
+    sale = tenant_get(Sale, record_id)
+    if sale is not None:
+        denial = _sale_scope_or_403(sale)
+        if denial is not None:
+            return denial
+    else:
+        # The live row is gone: the archived snapshot carries branch_id but
+        # no seller_id, so a seller cannot prove ownership and is refused.
+        snapshot = archived_record.data or {}
+        scoped_branch_id = branch_scope_id()
+        if scoped_branch_id is not None and snapshot.get("branch_id") != scoped_branch_id:
+            return render_template("errors/403.html"), 403
+        if current_user.is_seller():
+            return render_template("errors/403.html"), 403
 
     try:
         with atomic_transaction("sale_restore"):

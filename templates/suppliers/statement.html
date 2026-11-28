@@ -107,11 +107,11 @@ table.statement-table thead th {
       <div class="row text-center">
         <div class="col-md-4">
           <h6 class="text-muted">{{ t('total_purchases') }}</h6>
-          <h3 class="text-info">{{ transactions|selectattr('type', 'equalto', 'purchase')|list|length }}</h3>
+          <h3 class="text-info">{{ transactions|selectattr('type', 'in', ['purchase', 'maintenance_purchase'])|list|length }}</h3>
         </div>
         <div class="col-md-4">
           <h6 class="text-muted">{{ t('total_amount') }}</h6>
-          <h3 class="text-success">{{ format_currency(supplier.total_purchases_base or 0) }}</h3>
+          <h3 class="text-success">{{ format_currency(period_purchases_total or 0) }}</h3>
         </div>
         <div class="col-md-4">
           <h6 class="text-muted">{{ t('balance_due') }}</h6>
@@ -143,41 +143,42 @@ table.statement-table thead th {
     <!-- Transactions Table -->
     <div class="table-responsive">
       <table class="table table-bordered table-striped statement-table">
+        <caption class="sr-only">{{ t('supplier_statement') }} — {{ supplier.name }}</caption>
         <thead>
           <tr>
-            <th>{{ t('Date') }}</th>
-            <th>{{ t('description') }}</th>
-            <th>{{ t('reference') }}</th>
-            <th class="text-danger">{{ t('debit_purchases') }}</th>
-            <th class="text-success">{{ t('credit_payments') }}</th>
-            <th>{{ t('running_balance') }}</th>
+            <th scope="col">{{ t('Date') }}</th>
+            <th scope="col">{{ t('description') }}</th>
+            <th scope="col">{{ t('reference') }}</th>
+            <th scope="col" class="text-danger">{{ t('debit_purchases') }}</th>
+            <th scope="col" class="text-success">{{ t('credit_payments') }}</th>
+            <th scope="col">{{ t('running_balance') }}</th>
           </tr>
         </thead>
         <tbody>
-          {% for t in transactions %}
-          <tr class="{% if t.type == 'opening' %}table-info{% elif t.type == 'purchase' %}table-light{% endif %}">
-            <td>{{ t.date if t.date is string else (t.date.strftime('%Y-%m-%d') if t.date else '-') }}</td>
+          {% for row in transactions %}
+          <tr class="{% if row.type == 'opening' %}table-info{% elif row.type == 'purchase' %}table-light{% endif %}">
+            <td>{{ row.date if row.date is string else (row.date.strftime('%Y-%m-%d') if row.date else '-') }}</td>
             <td>
-              <strong>{{ t.description | e }}</strong>
-              {% if t.type == 'payment' and t.payment_method %}
+              <strong>{{ row.description | e }}</strong>
+              {% if row.type == 'payment' and row.payment_method %}
               <div class="transaction-meta">
-                <span>{{ t.payment_method }}</span>
-                {% if not t.payment_confirmed %}
-                <span class="text-warning">{{ t('Pending') }}</span>
+                <span>{{ row.payment_method }}</span>
+                {% if not row.payment_confirmed %}
+                <span class="text-warning">{{ _('Pending') }}</span>
                 {% endif %}
-                {% if t.notes %}
-                <span>{{ t.notes | e }}</span>
+                {% if row.notes %}
+                <span>{{ row.notes | e }}</span>
                 {% endif %}
               </div>
               {% endif %}
-              {% if t.currency and t.currency != tenant_base_currency %}
-              <span class="payment-chip">{{ t.currency }} @ {{ "%.4f"|format(t.exchange_rate) }}</span>
+              {% if row.currency and row.currency != tenant_base_currency %}
+              <span class="payment-chip">{{ row.currency }} @ {{ "%.4f"|format(row.exchange_rate) }}</span>
               {% endif %}
             </td>
-            <td>{{ t.reference or '-' }}</td>
-            <td class="amount-cell text-danger">{{ format_currency(t.debit) if t.debit else '0.00' }}</td>
-            <td class="amount-cell text-success">{{ format_currency(t.credit) if t.credit else '0.00' }}</td>
-            <td class="amount-cell"><strong>{{ format_currency(t.balance) }}</strong></td>
+            <td>{{ row.reference or '-' }}</td>
+            <td class="amount-cell text-danger">{{ format_currency(row.debit) if row.debit else '0.00' }}</td>
+            <td class="amount-cell text-success">{{ format_currency(row.credit) if row.credit else '0.00' }}</td>
+            <td class="amount-cell"><strong>{{ format_currency(row.balance) }}</strong></td>
           </tr>
           {% else %}
           <tr>
@@ -193,23 +194,23 @@ table.statement-table thead th {
     </div>
 
     <!-- Detail Tables (kept for backward compatibility) -->
-    {% set purchases_list = transactions|selectattr('type', 'equalto', 'purchase')|list %}
+    {% set purchases_list = transactions|selectattr('type', 'in', ['purchase', 'maintenance_purchase'])|list %}
     {% if purchases_list %}
     <div class="mt-4">
       <h5 class="mb-3"><i class="fas fa-shopping-cart mr-2" aria-hidden="true"></i>{{ t('purchases_details') }}</h5>
       <div class="table-responsive">
         <table class="table table-bordered table-striped">
+          <caption class="sr-only">{{ t('purchases_details') }}</caption>
           <thead class="ic-1">
             <tr>
-              <th class="text-center">#</th>
-              <th>{{ t('purchase_number') }}</th>
-              <th>{{ t('Date') }}</th>
-              <th>{{ t('Currency') }}</th>
-              <th>{{ t('exchange_rate') }}</th>
-              <th class="text-center">{{ t('product_count') }}</th>
-              <th class="text-left">{{ t('Amount') }}</th>
-              <th class="text-left">{{ t('Amount') }} (AED)</th>
-              <th class="text-center">{{ t('Status') }}</th>
+              <th scope="col" class="text-center">#</th>
+              <th scope="col">{{ t('purchase_number') }}</th>
+              <th scope="col">{{ t('Date') }}</th>
+              <th scope="col">{{ t('Currency') }}</th>
+              <th scope="col">{{ t('exchange_rate') }}</th>
+              <th scope="col" class="text-left">{{ t('Amount') }}</th>
+              <th scope="col" class="text-left">{{ t('Amount') }} (AED)</th>
+              <th scope="col" class="text-center">{{ t('Status') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -226,7 +227,6 @@ table.statement-table thead th {
                 <span class="text-muted">1.0000</span>
                 {% endif %}
               </td>
-              <td class="text-center">-</td>
               <td class="text-left">{{ format_currency(p.amount) }}</td>
               <td class="text-left text-success"><strong>{{ format_currency(p.base_amount) }}</strong></td>
               <td class="text-center"><span class="badge badge-success">{{ t('confirmed') }}</span></td>
@@ -235,8 +235,8 @@ table.statement-table thead th {
           </tbody>
           <tfoot class="ic-2">
             <tr>
-              <td colspan="7" class="text-left">{{ t('total') }}:</td>
-              <td class="text-left text-success"><h5 class="mb-0">{{ format_currency(supplier.total_purchases_base or 0) }}</h5></td>
+              <td colspan="6" class="text-left">{{ t('total') }}:</td>
+              <td class="text-left text-success"><h5 class="mb-0">{{ format_currency(period_purchases_total or 0) }}</h5></td>
               <td></td>
             </tr>
           </tfoot>
@@ -245,22 +245,23 @@ table.statement-table thead th {
     </div>
     {% endif %}
 
-    {% set payments_list = transactions|selectattr('type', 'equalto', 'payment')|list %}
+    {% set payments_list = transactions|selectattr('type', 'in', ['payment', 'refund'])|list %}
     {% if payments_list %}
     <div class="mt-4">
       <h5 class="mb-3"><i class="fas fa-money-check-alt mr-2" aria-hidden="true"></i>{{ t('payments_details') }}</h5>
       <div class="table-responsive">
         <table class="table table-bordered table-striped">
+          <caption class="sr-only">{{ t('payments_details') }}</caption>
           <thead class="ic-3">
             <tr>
-              <th class="text-center">#</th>
-              <th>{{ t('voucher_number') }}</th>
-              <th>{{ t('Date') }}</th>
-              <th>{{ t('method') }}</th>
-              <th>{{ t('Status') }}</th>
-              <th>{{ t('History') }} {{ t('Due') }}/{{ t('Exchange') }}</th>
-              <th class="text-left">{{ t('Amount') }} (AED)</th>
-              <th>{{ t('Notes') }}</th>
+              <th scope="col" class="text-center">#</th>
+              <th scope="col">{{ t('voucher_number') }}</th>
+              <th scope="col">{{ t('Date') }}</th>
+              <th scope="col">{{ t('method') }}</th>
+              <th scope="col">{{ t('Status') }}</th>
+              <th scope="col">{{ t('History') }} {{ t('Due') }}/{{ t('Exchange') }}</th>
+              <th scope="col" class="text-left">{{ t('Amount') }} (AED)</th>
+              <th scope="col">{{ t('Notes') }}</th>
             </tr>
           </thead>
           <tbody>

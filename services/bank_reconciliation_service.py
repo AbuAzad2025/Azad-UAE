@@ -46,7 +46,10 @@ class BankReconciliationService:
         # حساب رصيد الدفاتر
         from services.gl_service import GLService
 
-        statement = GLService.get_account_statement(bank_account_id, date_from=None, date_to=period_end)
+        # The opening balance must be the balance at the START of the period,
+        # not the all-time opening balance: otherwise every reconciliation
+        # starts from the year-zero position and can never balance.
+        statement = GLService.get_account_statement(bank_account_id, date_from=period_start, date_to=period_end)
 
         closing_balance_per_books = Decimal(str(statement["closing_balance"]))
         opening_balance = Decimal(str(statement["opening_balance"]))
@@ -93,7 +96,7 @@ class BankReconciliationService:
         # 1. الشيكات الواردة المعلقة (pending, deposited)
         in_q = Cheque.query.filter(
             Cheque.cheque_type == "incoming",
-            Cheque.status.in_(["pending", "deposited"]),
+            Cheque.status.in_(["pending", "deposited", "under_collection"]),
             Cheque.is_active,
             Cheque.due_date <= reconciliation.period_end,
         )
@@ -117,7 +120,7 @@ class BankReconciliationService:
         # 2. الشيكات الصادرة المعلقة
         out_q = Cheque.query.filter(
             Cheque.cheque_type == "outgoing",
-            Cheque.status.in_(["pending", "deposited"]),
+            Cheque.status.in_(["pending", "deposited", "under_collection"]),
             Cheque.is_active,
             Cheque.due_date <= reconciliation.period_end,
         )
@@ -311,7 +314,7 @@ class BankReconciliationService:
 
         in_q = Cheque.query.filter(
             Cheque.cheque_type == "incoming",
-            Cheque.status.in_(["pending", "deposited"]),
+            Cheque.status.in_(["pending", "deposited", "under_collection"]),
             Cheque.is_active,
             Cheque.due_date.between(period_start, period_end),
         )
@@ -321,7 +324,7 @@ class BankReconciliationService:
 
         out_q = Cheque.query.filter(
             Cheque.cheque_type == "outgoing",
-            Cheque.status.in_(["pending", "deposited"]),
+            Cheque.status.in_(["pending", "deposited", "under_collection"]),
             Cheque.is_active,
             Cheque.due_date.between(period_start, period_end),
         )
@@ -494,11 +497,8 @@ class BankReconciliationService:
             return None
 
         date_diff, gl = candidates[0]
-        match_type = (
-            "exact"
-            if abs(stmt_amount - _decimal(str(gl.debit or 0)) - _decimal(str(gl.credit or 0))) < _decimal("0.001")
-            else "amount_date"
-        )
+        gl_net = _decimal(str(gl.debit or 0)) - _decimal(str(gl.credit or 0))
+        match_type = "exact" if abs(stmt_amount - gl_net) < _decimal("0.001") else "amount_date"
         return {
             "statement_line_id": stmt.id,
             "journal_line_id": gl.id,
@@ -623,6 +623,13 @@ class BankReconciliationService:
             stmt = db.session.get(BankStatementLine, m["statement_line_id"])
             gl = db.session.get(GLJournalLine, m["journal_line_id"])
             if not stmt or not gl:
+                continue
+            # A proposed match is only a hint: applying one from another
+            # tenant would mark a foreign statement line and post a foreign
+            # journal entry onto this tenant's reconciliation.
+            if stmt.tenant_id != reconciliation.tenant_id:
+                continue
+            if getattr(gl.entry, "tenant_id", None) != reconciliation.tenant_id:
                 continue
 
             stmt.status = "matched"

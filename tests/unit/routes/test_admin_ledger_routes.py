@@ -165,6 +165,11 @@ def ledger_client(app_factory, bypass_admin_auth):
     from routes.admin_ledger import admin_ledger_bp
 
     app = app_factory(admin_ledger_bp)
+    # The 403 page extends the shared base template; give the minimal test app
+    # the same template globals/filters the production app installs.
+    from app.context import register_context_processors
+
+    register_context_processors(app)
     return app.test_client()
 
 
@@ -175,7 +180,11 @@ class TestAdminLedgerAuth:
         assert resp.status_code in (302, 401)
 
     def test_dashboard_non_admin_forbidden(self, ledger_client):
-        with patch("utils.decorators.is_admin_surface_user", return_value=False):
+        # Both platform and tenant admin surfaces must refuse a non-admin.
+        with (
+            patch("utils.decorators.is_admin_surface_user", return_value=False),
+            patch("utils.decorators._tenant_admin_surface_user", return_value=False),
+        ):
             resp = ledger_client.get("/admin/ledger/")
         assert resp.status_code == 403
 
@@ -466,31 +475,29 @@ class TestAdminLedgerReports:
         assert kwargs["assets_total"] == Decimal("1000")
 
     def test_income_statement(self, ledger_client):
-        rev_acct = _mock_account(code="4100", type="revenue", id=10, balance=Decimal("-800"))
-        exp_acct = _mock_account(code="5100", type="expense", id=20, balance=Decimal("300"))
-        revenues = [rev_acct]
-        expenses = [exp_acct]
-
-        def filter_by(**kwargs):
-            inner = MagicMock()
-            if kwargs.get("type") == "revenue":
-                inner.order_by.return_value.all.return_value = revenues
-            elif kwargs.get("type") == "expense":
-                inner.order_by.return_value.all.return_value = expenses
-            return inner
-
-        q = MagicMock()
-        q.filter_by.side_effect = filter_by
+        # The admin page now shares GLService.build_income_statement with the
+        # tenant income-statement page, so both show the same signed profit.
+        result = {
+            "revenues": [{"code": "4100", "amount": 800.0}],
+            "expenses": [{"code": "5100", "amount": 300.0}],
+            "total_revenue": 800.0,
+            "total_expense": 300.0,
+            "net_profit": 500.0,
+        }
         with (
-            _ledger_patches(accounts_query=q) as mocks,
+            _ledger_patches() as mocks,
             patch(
-                "routes.admin_ledger.GLService.get_all_account_balances",
-                return_value={10: Decimal("-800"), 20: Decimal("300")},
-            ),
+                "routes.admin_ledger.GLService.build_income_statement",
+                return_value=result,
+            ) as build,
         ):
             resp = ledger_client.get("/admin/ledger/reports/income-statement")
         assert resp.status_code == 200
-        assert mocks["render"].call_args[1]["net_income"] == Decimal("500")
+        build.assert_called_once()
+        kwargs = mocks["render"].call_args[1]
+        assert kwargs["net_profit"] == 500.0
+        assert kwargs["total_revenue"] == 800.0
+        assert kwargs["total_expense"] == 300.0
 
     def test_settings(self, ledger_client):
         with _ledger_patches() as mocks:

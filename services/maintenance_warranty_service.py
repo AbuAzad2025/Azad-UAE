@@ -10,7 +10,6 @@ import logging
 from datetime import UTC, datetime
 
 from flask_babel import gettext
-from sqlalchemy import or_
 
 from extensions import db
 from models import (
@@ -79,23 +78,31 @@ def _warranty_colors(tenant_id: int) -> dict[str, str]:
 
 
 def _matching_device(order: MaintenanceOrder, tenant_id: int) -> MaintenanceDeviceRegistry | None:
-    identifiers = []
-    if order.device_serial_number:
-        identifiers.append(MaintenanceDeviceRegistry.serial_number == order.device_serial_number)
-    if order.device_imei:
-        identifiers.append(MaintenanceDeviceRegistry.imei == order.device_imei)
-    if order.device_plate:
-        identifiers.append(MaintenanceDeviceRegistry.plate == order.device_plate)
+    """Resolve an order to one registry device by its strongest identifier.
+
+    A serial number identifies a physical unit; an IMEI is nearly as strong;
+    a plate is the weakest (it can be transferred). Matching on all three at
+    once let a wrong plate point an order at somebody else's device. The
+    lookup now uses the strongest identifier the order actually carries and
+    only then checks the weaker ones against the record it found.
+    """
+    candidates = (
+        ("serial_number", order.device_serial_number, MaintenanceDeviceRegistry.serial_number),
+        ("imei", order.device_imei, MaintenanceDeviceRegistry.imei),
+        ("plate", order.device_plate, MaintenanceDeviceRegistry.plate),
+    )
+    strongest = next(((name, value, column) for name, value, column in candidates if value), None)
+    if strongest is None:
+        return None
+    _name, value, column = strongest
     matches = (
         tenant_query(MaintenanceDeviceRegistry)
         .filter_by(tenant_id=tenant_id, is_active=True)
-        .filter(or_(*identifiers))
+        .filter(column == value)
         .populate_existing()
         .with_for_update()
         .limit(2)
         .all()
-        if identifiers
-        else []
     )
     if len(matches) > 1:
         raise ValueError(gettext("بيانات الجهاز غير متطابقة بشكل فريد"))
@@ -107,10 +114,40 @@ def _matching_device(order: MaintenanceOrder, tenant_id: int) -> MaintenanceDevi
             (order.device_plate, device.plate),
         ):
             if submitted and recorded and submitted != recorded:
-                raise ValueError(gettext("بيانات الجهاز غير متطابقة بشكل فريد"))
+                # An actionable error: the counter has an audited correction
+                # route for a device whose weaker identifier was mistyped.
+                raise ValueError(gettext("بيانات الجهاز غير متطابقة — صحّح معرّف الجهاز من سجل الكفالات"))
         if device.customer_id and device.customer_id != order.customer_id:
             raise ValueError(gettext("لا يمكن تأكيد ملكية الجهاز لهذا العميل"))
     return device
+
+
+#: Roles whose holder may change a warranty by virtue of managing the shop.
+#: The specialized maintenance roles are deliberately NOT in this set: they
+#: are technicians/receptionists and must go through the tenant's flag.
+_WARRANTY_MANAGER_ROLES = frozenset({"owner", "developer", "super_admin", "manager", "branch_manager"})
+
+
+def _is_warranty_manager(actor) -> bool:
+    """A management decision is identified by the role, not by a permission.
+
+    ``manage_maintenance`` used to be seeded into every maintenance role just
+    so those roles could open a detail page. Accepting it here made the
+    ``allow_engineer_*`` settings write-only: an engineer who carried that
+    permission could cancel a warranty even with the flag off. Judging the
+    manager path by role keeps the owner/manager fallback while giving the
+    flag real authority for technicians.
+    """
+    if actor is None:
+        return False
+    if getattr(actor, "is_owner", False):
+        return True
+    role = getattr(actor, "role", None)
+    slug = getattr(role, "slug", None)
+    if slug is not None:
+        return slug in _WARRANTY_MANAGER_ROLES
+    # Background actors and permission stubs have no role to inspect.
+    return bool(actor.has_permission("manage_maintenance"))
 
 
 def _change_warranty(order_id, tenant_id, performed_by, reason, *, restore):
@@ -120,8 +157,11 @@ def _change_warranty(order_id, tenant_id, performed_by, reason, *, restore):
     actor = tenant_query(User).filter_by(id=performed_by, tenant_id=tenant_id, is_active=True).first()
     setting = tenant_query(MaintenanceSetting).filter_by(tenant_id=tenant_id).first()
     flag = "allow_engineer_restore_warranty" if restore else "allow_engineer_cancel_warranty"
-    engineer_allowed = bool(setting and getattr(setting, flag) and actor and actor.has_permission("maintenance_work"))
-    if actor is None or not (actor.has_permission("manage_maintenance") or engineer_allowed):
+    # Evaluate the engineer flag on its own — never as an afterthought behind
+    # a manage_maintenance short-circuit.
+    flag_allowed = bool(setting and getattr(setting, flag, False))
+    engineer_allowed = bool(actor and flag_allowed and actor.has_permission("maintenance_work"))
+    if actor is None or not (_is_warranty_manager(actor) or engineer_allowed):
         raise ValueError(gettext("لا توجد صلاحية لتغيير الكفالة"))
     order = _locked_order(order_id, tenant_id)
     if not order.warranty_checked:
@@ -163,8 +203,10 @@ def _change_warranty(order_id, tenant_id, performed_by, reason, *, restore):
         order.color_tag = _warranty_colors(tenant_id)["void"]
 
     order.warranty_status = to_status
-    order.warranty_checked_by = performed_by
-    order.warranty_checked_at = datetime.now(UTC)
+    # A cancel/restore is not a re-check: ``warranty_checked_by``/``at`` must
+    # keep naming the receptionist who actually inspected the device, or the
+    # audit trail would rewrite its own witness. The actor is recorded on the
+    # immutable warranty audit row below.
     audit = MaintenanceWarrantyAudit(
         tenant_id=tenant_id,
         maintenance_order_id=order.id,
@@ -454,4 +496,87 @@ class WarrantyService:
             },
         )
 
+        return device
+
+    @staticmethod
+    def correct_device_identifiers(
+        tenant_id: int,
+        *,
+        device_id: int,
+        performed_by: int,
+        reason: str | None,
+        serial_number: str | None = None,
+        imei: str | None = None,
+        plate: str | None = None,
+    ) -> MaintenanceDeviceRegistry:
+        """Audited correction of a registry device's identifiers.
+
+        The strongest-identifier lookup refuses an order when the registry
+        holds a mistyped IMEI or plate. This is the way out: an administrator
+        corrects the registry row, and the correction is written to the same
+        append-only audit table as every other warranty change. The serial
+        stays unique per tenant, so a correction cannot collide with another
+        device.
+        """
+        tid = tenant_id
+        reason = (reason or "").strip()
+        if not reason:
+            raise ValueError(gettext("سبب تصحيح بيانات الجهاز مطلوب"))
+        actor = tenant_query(User).filter_by(id=performed_by, tenant_id=tid, is_active=True).first()
+        if actor is None or not _is_warranty_manager(actor):
+            raise ValueError(gettext("لا توجد صلاحية لتصحيح سجل الكفالات"))
+        device = (
+            tenant_query(MaintenanceDeviceRegistry)
+            .filter_by(id=device_id, tenant_id=tid, is_active=True)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if device is None:
+            raise ValueError(gettext("الجهاز غير موجود في سجل الكفالات"))
+        values = {
+            "serial_number": (serial_number or "").strip() or None,
+            "imei": (imei or "").strip() or None,
+            "plate": (plate or "").strip() or None,
+        }
+        if not any(values.values()):
+            raise ValueError(gettext("يجب إدخال معرّف واحد على الأقل للجهاز"))
+        for column, value in values.items():
+            if not value:
+                continue
+            clash = (
+                tenant_query(MaintenanceDeviceRegistry)
+                .filter_by(tenant_id=tid, is_active=True, **{column: value})
+                .first()
+            )
+            if clash is not None and clash.id != device.id:
+                raise ValueError(
+                    gettext("المعرّف مستخدم لجهاز آخر ({column}: {value})").format(column=column, value=value)
+                )
+        previous = (device.serial_number, device.imei, device.plate)
+        for column, value in values.items():
+            setattr(device, column, value)
+        db.session.flush()
+        db.session.add(
+            MaintenanceWarrantyAudit(
+                tenant_id=tid,
+                maintenance_order_id=None,
+                product_id=device.product_id,
+                serial_number=device.serial_number,
+                imei=device.imei,
+                action="corrected",
+                from_status=(previous[0] or previous[1] or previous[2] or "")[:50] or None,
+                to_status=(device.serial_number or device.imei or device.plate or "")[:50],
+                reason=f"{reason} ({previous[0] or '-'}/{previous[1] or '-'}/{previous[2] or '-'})",
+                performed_by=performed_by,
+            )
+        )
+        db.session.flush()
+        log_financial(
+            message=f"Warranty device identifiers corrected: device {device.id}",
+            tenant_id=tid,
+            level="INFO",
+            source="services.maintenance_warranty_service.WarrantyService.correct_device_identifiers",
+            extra={"tenant_id": tid, "device_id": device.id, "performed_by": performed_by},
+        )
         return device

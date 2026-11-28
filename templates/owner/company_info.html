@@ -40,8 +40,8 @@
         <div class="brand-colors">
           <span>{{ t('Brand_Colors') }}</span>
           <div class="brand-colors__swatches">
-            <div class="color" style="--color: {{ tenant.brand_color_primary or '#007A3D' }}"></div>
-            <div class="color" style="--color: {{ tenant.brand_color_secondary or '#D4AF37' }}"></div>
+            <div class="color" style="--color: {{ (tenant.brand_color_primary or '#007A3D') | hex_color }}"></div>
+            <div class="color" style="--color: {{ (tenant.brand_color_secondary or '#D4AF37') | hex_color }}"></div>
           </div>
         </div>
         <div class="profile-card__actions">
@@ -258,13 +258,13 @@
             <div class="col-md-6">
               <div class="form-group">
                 <label for="input_brand_color_primary">{{ t('Primary_Color') }}</label>
-                <input type="color" name="brand_color_primary" class="form-control" value="{{ tenant.brand_color_primary or '#007A3D' }}" id="input_brand_color_primary" aria-label="brand color primary">
+                <input type="color" name="brand_color_primary" class="form-control" value="{{ (tenant.brand_color_primary or '#007A3D') | hex_color }}" id="input_brand_color_primary" aria-label="brand color primary">
               </div>
             </div>
             <div class="col-md-6">
               <div class="form-group">
                 <label for="input_brand_color_secondary">{{ t('Secondary_Color') }}</label>
-                <input type="color" name="brand_color_secondary" class="form-control" value="{{ tenant.brand_color_secondary or '#D4AF37' }}" id="input_brand_color_secondary" aria-label="brand color secondary">
+                <input type="color" name="brand_color_secondary" class="form-control" value="{{ (tenant.brand_color_secondary or '#D4AF37') | hex_color }}" id="input_brand_color_secondary" aria-label="brand color secondary">
               </div>
             </div>
           </div>

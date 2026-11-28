@@ -167,8 +167,10 @@ class TestNativeToolCallExecution:
 
 
 class TestTenantAIPrivacyOptOut:
-    def test_flag_true_by_default_when_no_tenant(self):
-        assert AIService._is_ai_external_sharing_enabled(SimpleNamespace(tenant_id=None)) is True
+    def test_flag_false_by_default_when_no_tenant(self):
+        # P1 fail-closed: without a resolvable tenant no business text may be
+        # handed to a third-party provider.
+        assert AIService._is_ai_external_sharing_enabled(SimpleNamespace(tenant_id=None)) is False
 
     def test_flag_false_blocks_sharing(self):
         tenant = SimpleNamespace(ai_external_sharing_enabled=False)

@@ -8,7 +8,10 @@ ProductWarehouseCost stays the quantity ledger.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+
+from sqlalchemy import or_
 
 from extensions import db
 from models import StockBatch, SystemSettings
@@ -57,11 +60,16 @@ class StockBatchService:
 
     @staticmethod
     def _fefo_query(product_id, warehouse_id, tenant_id):
+        # An expired lot is not inventory that can be sold: consuming it would
+        # price COGS from a batch the tenant can no longer legally issue. Keep
+        # undated lots (the FIFO fallback) and lots that have not expired
+        # today; expired lots stay on the shelf for the write-off path.
         return StockBatch.query.filter(
             StockBatch.tenant_id == int(tenant_id),
             StockBatch.product_id == int(product_id),
             StockBatch.warehouse_id == int(warehouse_id),
             StockBatch.quantity > 0,
+            or_(StockBatch.expiry_date.is_(None), StockBatch.expiry_date >= date.today()),
         ).order_by(
             StockBatch.expiry_date.is_(None),
             StockBatch.expiry_date.asc(),

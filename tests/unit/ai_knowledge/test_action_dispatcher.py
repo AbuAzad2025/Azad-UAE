@@ -18,6 +18,7 @@ from ai_knowledge.action_dispatcher import (
     _log_ai_error,
     action_dispatcher,
 )
+from tests.ai_confirmation import ai_confirmation
 
 
 class TestHelpers:
@@ -165,9 +166,10 @@ class TestDispatch:
             assert result.success is False
             assert result.needs_permission
 
-    def test_create_customer_success(self, mock_ai_user):
+    def test_create_customer_success(self, app, mock_ai_user):
         customer = MagicMock(id=10)
         with (
+            ai_confirmation(app) as confirmed,
             patch("ai_knowledge.action_dispatcher._get_active_tenant_id", return_value=1),
             patch("ai_knowledge.action_dispatcher._is_owner", return_value=True),
             patch("models.Customer") as Customer,
@@ -175,8 +177,8 @@ class TestDispatch:
             patch("ai_knowledge.action_dispatcher._audit"),
         ):
             Customer.return_value = customer
-            result = action_dispatcher.dispatch("create_customer", {"name": "Acme", "confirmed": True})
-            assert result.success is True
+            result = action_dispatcher.dispatch("create_customer", confirmed("create_customer", {"name": "Acme"}))
+            assert result.success is True, result.message
 
     def test_list_customers_search_escaped(self, mock_ai_user):
         mock_q = MagicMock()

@@ -218,6 +218,100 @@ def _ensure_tenant_pos_order_types():
                 ensure_default_pos_order_types(tenant.id)
 
 
+def _full_reseed_allowed() -> bool:
+    """A boot never overwrites permission sets an owner has customised.
+
+    Re-applying the catalogue to every role on each start silently reversed
+    edits made in the owner role form. The explicit flag restores the old,
+    destructive behaviour for a deliberate repair only.
+    """
+    flag = (os.environ.get("AZAD_FULL_ROLE_RESEED") or "").strip().lower()
+    if flag in ("1", "true", "yes", "y"):
+        return True
+    try:
+        from config import Config
+
+        return getattr(Config, "AZAD_FULL_ROLE_RESEED", False) is True
+    except Exception:
+        return False
+
+
+def _log_permission_change(action: str, role, before: set[str], after: set[str]):
+    """Record the old -> new code sets so a reseed is never silent."""
+    try:
+        from services.logging_core import LoggingCore
+
+        LoggingCore.log_audit(
+            action,
+            "roles",
+            getattr(role, "id", None),
+            {
+                "role_slug": getattr(role, "slug", None),
+                "before": sorted(before),
+                "after": sorted(after),
+            },
+        )
+    except Exception as exc:  # pragma: no cover - audit is best-effort at boot
+        current_app.logger.debug("SystemInit: role permission audit failed: %s", exc, exc_info=True)
+
+
+# Newly introduced permissions must reach installations whose role sets are
+# already populated. The normal seeder deliberately leaves those sets alone, so
+# this list is additive-only: it never removes or reorders an existing code.
+_ADDITIVE_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "manager": ("view_maintenance",),
+    "branch_manager": ("view_maintenance",),
+    "accountant": ("view_maintenance",),
+    "viewer": ("view_maintenance",),
+    "maintenance_reception": ("view_maintenance",),
+    "maintenance_engineer": ("view_maintenance",),
+    "maintenance_cashier": ("view_maintenance",),
+    "maintenance_closer": ("view_maintenance",),
+    "maintenance_discount": ("view_maintenance",),
+    "maintenance_settings": ("view_maintenance", "maintenance_discount"),
+}
+
+
+def _backfill_role_permissions(role, codes, get_perms) -> bool:
+    """Add only missing codes to an existing, non-empty permission set."""
+    if not role:
+        return False
+    existing = list(getattr(role, "permissions", None) or [])
+    current_codes = {str(getattr(p, "code", "")) for p in existing}
+    missing = [p for p in get_perms(*codes) if str(getattr(p, "code", "")) not in current_codes]
+    if not missing:
+        return False
+    role.permissions = existing + missing
+    _log_permission_change(
+        "role_permissions_backfill",
+        role,
+        current_codes,
+        current_codes | {str(getattr(p, "code", "")) for p in missing},
+    )
+    return True
+
+
+def _assign_role_permissions(role, codes, get_perms, *, action: str = "role_permissions_seeded") -> bool:
+    """Fill an empty permission set, but never overwrite a non-empty one.
+
+    Returns True when a write happened. A full reseed needs the explicit
+    ``AZAD_FULL_ROLE_RESEED`` flag, and either way the transition is audited.
+    """
+    if not role:
+        return False
+    desired = get_perms(*codes)
+    desired_codes = {str(getattr(p, "code", "")) for p in desired}
+    current = getattr(role, "permissions", None) or []
+    current_codes = {str(getattr(p, "code", "")) for p in current}
+    if current_codes and not _full_reseed_allowed():
+        return False
+    if current_codes == desired_codes:
+        return False
+    role.permissions = desired
+    _log_permission_change(action, role, current_codes, desired_codes)
+    return True
+
+
 def _ensure_functional_roles():
     """Ensure functional roles exist: Manager, Seller, Branch Manager, Accountant with correct permissions."""
     with atomic_transaction("ensure_functional_roles"):
@@ -349,6 +443,7 @@ def _ensure_functional_roles():
                 "pos_authorize_override",
                 "pos_view_expected",
                 "pos_return",
+                "view_maintenance",
                 "manage_maintenance",
                 "maintenance_receive",
                 "maintenance_work",
@@ -386,7 +481,7 @@ def _ensure_functional_roles():
                 "purchase_req:create",
                 "purchase_req:approve",
             ]
-            manager_role.permissions = get_perms(*manager_codes)
+            _assign_role_permissions(manager_role, manager_codes, get_perms)
 
         seller_role = Role.query.filter_by(slug="seller").first()
         if seller_role:
@@ -397,7 +492,7 @@ def _ensure_functional_roles():
                 "view_reports",
                 "view_kds",
             ]
-            seller_role.permissions = get_perms(*seller_codes)
+            _assign_role_permissions(seller_role, seller_codes, get_perms)
 
         branch_mgr_role = Role.query.filter_by(slug="branch_manager").first()
         if branch_mgr_role:
@@ -424,6 +519,7 @@ def _ensure_functional_roles():
                 "pos_pay_in_out",
                 "pos_authorize_override",
                 "pos_return",
+                "view_maintenance",
                 "manage_maintenance",
                 "maintenance_receive",
                 "maintenance_work",
@@ -431,7 +527,7 @@ def _ensure_functional_roles():
                 "maintenance_discount",
                 "maintenance_override_discount",
             ]
-            branch_mgr_role.permissions = get_perms(*branch_mgr_codes)
+            _assign_role_permissions(branch_mgr_role, branch_mgr_codes, get_perms)
 
         acc_role = Role.query.filter_by(slug="accountant").first()
         if acc_role:
@@ -443,14 +539,14 @@ def _ensure_functional_roles():
                 "manage_ledger",
                 "manage_payroll",
                 "pos_view_expected",
-                "manage_maintenance",
+                "view_maintenance",
             ]
-            acc_role.permissions = get_perms(*acc_codes)
+            _assign_role_permissions(acc_role, acc_codes, get_perms)
 
         kitchen_role = Role.query.filter_by(slug="kitchen").first()
         if kitchen_role:
             kitchen_codes = ["view_kds"]
-            kitchen_role.permissions = get_perms(*kitchen_codes)
+            _assign_role_permissions(kitchen_role, kitchen_codes, get_perms)
 
         cashier_role = Role.query.filter_by(slug="cashier").first()
         if cashier_role:
@@ -471,7 +567,7 @@ def _ensure_functional_roles():
                 "pos_return",
                 "maintenance_close",
             ]
-            cashier_role.permissions = get_perms(*cashier_codes)
+            _assign_role_permissions(cashier_role, cashier_codes, get_perms)
 
         inventory_role = Role.query.filter_by(slug="inventory").first()
         if inventory_role:
@@ -484,7 +580,7 @@ def _ensure_functional_roles():
                 "view_reports",
                 "view_products",
             ]
-            inventory_role.permissions = get_perms(*inventory_codes)
+            _assign_role_permissions(inventory_role, inventory_codes, get_perms)
 
         viewer_role = Role.query.filter_by(slug="viewer").first()
         if viewer_role:
@@ -495,34 +591,53 @@ def _ensure_functional_roles():
                 "view_reports",
                 "view_ledger",
                 "view_products",
+                "view_maintenance",
             ]
-            viewer_role.permissions = get_perms(*viewer_codes)
+            _assign_role_permissions(viewer_role, viewer_codes, get_perms)
 
         maintenance_reception_role = Role.query.filter_by(slug="maintenance_reception").first()
         if maintenance_reception_role:
-            maintenance_reception_role.permissions = get_perms("manage_maintenance", "maintenance_receive")
+            _assign_role_permissions(maintenance_reception_role, ["view_maintenance", "maintenance_receive"], get_perms)
 
         maintenance_engineer_role = Role.query.filter_by(slug="maintenance_engineer").first()
         if maintenance_engineer_role:
-            maintenance_engineer_role.permissions = get_perms("manage_maintenance", "maintenance_work")
+            _assign_role_permissions(maintenance_engineer_role, ["view_maintenance", "maintenance_work"], get_perms)
 
         maintenance_cashier_role = Role.query.filter_by(slug="maintenance_cashier").first()
         if maintenance_cashier_role:
-            maintenance_cashier_role.permissions = get_perms("manage_maintenance", "maintenance_close")
+            _assign_role_permissions(maintenance_cashier_role, ["view_maintenance", "maintenance_close"], get_perms)
 
         maintenance_closer_role = Role.query.filter_by(slug="maintenance_closer").first()
         if maintenance_closer_role:
-            maintenance_closer_role.permissions = get_perms(
-                "manage_maintenance", "maintenance_close", "maintenance_discount"
+            _assign_role_permissions(
+                maintenance_closer_role,
+                ["view_maintenance", "maintenance_close", "maintenance_discount"],
+                get_perms,
             )
 
         maintenance_discount_role = Role.query.filter_by(slug="maintenance_discount").first()
         if maintenance_discount_role:
-            maintenance_discount_role.permissions = get_perms("manage_maintenance", "maintenance_discount")
+            _assign_role_permissions(maintenance_discount_role, ["view_maintenance", "maintenance_discount"], get_perms)
 
         maintenance_settings_role = Role.query.filter_by(slug="maintenance_settings").first()
         if maintenance_settings_role:
-            maintenance_settings_role.permissions = get_perms("manage_maintenance", "maintenance_override_discount")
+            _assign_role_permissions(
+                maintenance_settings_role,
+                [
+                    "view_maintenance",
+                    "manage_maintenance",
+                    "maintenance_override_discount",
+                    "maintenance_discount",
+                ],
+                get_perms,
+            )
+
+        # Existing installs keep their customised sets; only the new codes are
+        # added, and every transition is audited. This is what makes the
+        # view_maintenance fallback and the settings role's base discount work
+        # on a database that was seeded before this permission existed.
+        for slug, codes in _ADDITIVE_ROLE_PERMISSIONS.items():
+            _backfill_role_permissions(Role.query.filter_by(slug=slug).first(), codes, get_perms)
 
 
 def _ensure_platform_reference_data():
@@ -614,64 +729,34 @@ def _ensure_core_data():
 def _ensure_permissions():
     """Create all necessary permissions from single source (utils.constants)."""
     with atomic_transaction("ensure_permissions"):
-        from utils.constants import PERMISSION_CODES, PERMISSIONS
+        from utils.constants import PERMISSION_CATEGORIES, PERMISSION_CODES, PERMISSIONS
 
-        category_map = {
-            "manage_sales": "sales",
-            "manage_purchases": "purchases",
-            "manage_products": "products",
-            "manage_customers": "customers",
-            "manage_suppliers": "suppliers",
-            "manage_payments": "finance",
-            "manage_expenses": "finance",
-            "view_reports": "reports",
-            "manage_warehouse": "warehouse",
-            "manage_store": "store",
-            "view_ledger": "finance",
-            "manage_ledger": "finance",
-            "admin": "admin",
-            "manage_users": "admin",
-            "manage_backups": "admin",
-            "manage_payroll": "admin",
-            "override_sale_price": "pos",
-            "pos_void_line": "pos",
-            "pos_discount_override": "pos",
-            "pos_no_sale_drawer": "pos",
-            "pos_pay_in_out": "pos",
-            "pos_authorize_override": "pos",
-            "pos_view_expected": "pos",
-            "manage_maintenance": "maintenance",
-            "maintenance_receive": "maintenance",
-            "maintenance_work": "maintenance",
-            "maintenance_close": "maintenance",
-            "maintenance_discount": "maintenance",
-            "maintenance_override_discount": "maintenance",
-        }
         permissions_data = [
             {
                 "code": code,
                 "name": PERMISSIONS.get(code, {}).get("en", code),
                 "name_ar": PERMISSIONS.get(code, {}).get("ar", code),
-                "category": category_map.get(code, "admin"),
+                "category": PERMISSION_CATEGORIES.get(code, "admin"),
             }
             for code in PERMISSION_CODES
         ]
-        added = 0
+        added = []
         for p_def in permissions_data:
             if not Permission.query.filter_by(code=p_def["code"]).first():
-                p = Permission(**p_def)
-                db.session.add(p)
-                added += 1
+                db.session.add(Permission(**p_def))
+                added.append(p_def["code"])
 
-        if added > 0:
-            current_app.logger.info(f"SystemInit: Created {added} missing permissions.")
+        if added:
+            current_app.logger.info("SystemInit: Created %s missing permissions.", len(added))
+            _log_permission_change("permissions_seeded", None, set(), set(added))
 
 
 def _ensure_owner_role():
     """Ensure Owner Role exists and has all permissions"""
     with atomic_transaction("ensure_owner_role"):
         role = Role.query.filter_by(slug="owner").first()
-        if not role:
+        created = role is None
+        if created:
             role = Role(
                 name="Owner",
                 name_ar="المالك",
@@ -682,9 +767,15 @@ def _ensure_owner_role():
             db.session.add(role)
             current_app.logger.info("SystemInit: Created Owner Role.")
 
-        # Always ensure owner has ALL permissions
+        # Seed a full set only for a fresh/empty role. An owner-customised set
+        # is never rewritten on boot without the explicit reseed flag.
         all_perms = Permission.query.all()
-        role.permissions = all_perms
+        _assign_role_permissions(
+            role,
+            [p.code for p in all_perms],
+            lambda *codes: [p for p in all_perms if p.code in codes],
+            action="role_permissions_seeded" if created else "role_permissions_reseeded",
+        )
         return role
 
 
@@ -704,10 +795,11 @@ def _ensure_super_admin_role():
             current_app.logger.info("SystemInit: Created Super Admin Role.")
 
         all_perms = Permission.query.all()
-        current_codes = {p.code for p in (role.permissions or [])}
-        desired_codes = {p.code for p in all_perms}
-        if current_codes != desired_codes:
-            role.permissions = all_perms
+        _assign_role_permissions(
+            role,
+            [p.code for p in all_perms],
+            lambda *codes: [p for p in all_perms if p.code in codes],
+        )
 
 
 def _ensure_developer_role():
@@ -725,12 +817,27 @@ def _ensure_developer_role():
             db.session.add(role)
             current_app.logger.info("SystemInit: Created Developer Role.")
 
-        # Developer should have all permissions to facilitate maintenance
+        # Developer should have all permissions to facilitate maintenance.
+        # As with owner/super_admin, only a fresh or empty set is seeded.
         all_perms = Permission.query.all()
-        current_codes = {p.code for p in (role.permissions or [])}
-        desired_codes = {p.code for p in all_perms}
-        if current_codes != desired_codes:
-            role.permissions = all_perms
+        _assign_role_permissions(
+            role,
+            [p.code for p in all_perms],
+            lambda *codes: [p for p in all_perms if p.code in codes],
+        )
+
+
+def _owner_promotion_allowed() -> bool:
+    """Explicit opt-in required before bootstrapping promotes a user to owner."""
+    flag = (os.environ.get("ALLOW_PROMOTE_EXISTING_OWNER") or "").strip().lower()
+    if flag in ("1", "true", "yes", "y"):
+        return True
+    try:
+        from config import Config
+
+        return getattr(Config, "ALLOW_PROMOTE_EXISTING_OWNER", False) is True
+    except Exception:
+        return False
 
 
 def _ensure_owner_user(role):
@@ -742,12 +849,26 @@ def _ensure_owner_user(role):
         user = User.query.filter_by(is_owner=True).first()
         created = False
 
+        if user is not None and getattr(user, "tenant_id", None) is not None and not _owner_promotion_allowed():
+            raise RuntimeError(
+                "Refusing to use a tenant-scoped owner as the platform owner. "
+                "Choose another OWNER_USERNAME or set ALLOW_PROMOTE_EXISTING_OWNER=1 explicitly."
+            )
+
         if not user:
-            user = User.query.filter_by(username=username).first()
-            if user:
+            candidate = User.query.filter_by(username=username).first()
+            if candidate:
+                if not _owner_promotion_allowed():
+                    raise RuntimeError(
+                        f"Refusing to promote existing user '{username}' to platform owner during boot. "
+                        "Create a distinct OWNER_USERNAME or set ALLOW_PROMOTE_EXISTING_OWNER=1 explicitly."
+                    )
+                user = candidate
                 user.is_owner = True
                 user.role = role
-                current_app.logger.info(f"SystemInit: Marked existing user '{username}' as Owner.")
+                current_app.logger.warning(
+                    "SystemInit: Explicit opt-in — promoted existing user '%s' to Owner.", username
+                )
                 return user, created
 
         if not user:

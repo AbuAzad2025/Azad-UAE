@@ -14,25 +14,42 @@
       {% endif %}
     </div>
   </div>
-  <div class="row pipeline-board" id="pipelineBoard">
+  <div class="row pipeline-board" id="pipelineBoard" data-can-manage="{{ 'true' if current_user.has_permission('crm.manage') else 'false' }}">
     {% for stage in stages %}
+    {% set stage_leads = leads|selectattr('stage_id', 'eq', stage.id)|list %}
     <div class="col-md-4 col-lg-3 mb-3">
       <div class="card pipeline-column" data-stage-id="{{ stage.id }}">
-        <div class="card-header" style="background:{{ stage.color }};color:#fff">
+        <div class="card-header" style="background:{{ stage.color | hex_color }};color:#fff">
           <strong>{{ stage.name_ar or stage.name }}</strong>
-          <!-- TODO: optimize — move lead count to backend (stage.lead_count) -->
-          <span class="badge badge-light float-end">{{ leads|selectattr('stage_id', 'eq', stage.id)|list|length }}</span>
+          <span class="badge badge-light float-end">{{ stage_leads|length }}</span>
         </div>
         <div class="card-body p-2 pipeline-cards" id="stage-{{ stage.id }}">
-          <!-- TODO: optimize — use stage.leads if backend provides grouped data -->
-          {% for lead in leads if lead.stage_id == stage.id %}
-          <div class="card pipeline-card mb-2" draggable="true" data-lead-id="{{ lead.id }}">
+          {% for lead in stage_leads %}
+          <div class="card pipeline-card mb-2" data-lead-id="{{ lead.id }}"
+               {% if current_user.has_permission('crm.manage') %}draggable="true"{% endif %} tabindex="0">
             <div class="card-body p-2">
-              <h6 class="mb-1">{{ lead.name }}</h6>
+              <h6 class="mb-1">
+                <a href="{{ url_for('crm.lead_detail', lead_id=lead.id) }}">{{ lead.name }}</a>
+              </h6>
               {% if lead.company %}<small class="text-muted d-block">{{ lead.company }}</small>{% endif %}
               {% if lead.expected_revenue %}<small class="text-success">{{ lead.expected_revenue|format_currency }}</small>{% endif %}
               {% if lead.assigned_user %}<small class="d-block text-muted"><i class="fas fa-user" aria-hidden="true"></i> {{ lead.assigned_user.name }}</small>{% endif %}
+              {% if current_user.has_permission('crm.manage') %}
+              <label class="sr-only" for="lead-stage-{{ lead.id }}">{{ t('المرحلة') }} — {{ lead.name }}</label>
+              <select class="form-control form-control-sm mt-2" id="lead-stage-{{ lead.id }}" data-action="move-stage" data-lead-id="{{ lead.id }}" aria-label="{{ t('المرحلة') }}">
+                {% for option in stages %}
+                <option value="{{ option.id }}" {% if option.id == lead.stage_id %}selected{% endif %}>{{ option.name_ar or option.name }}</option>
+                {% endfor %}
+              </select>
+              {% endif %}
             </div>
+          </div>
+          {% else %}
+          <div class="text-center text-muted small py-3">
+            {{ t('لا توجد عملاء متوقعون بعد') }}
+            {% if current_user.has_permission('crm.manage') %}
+            <a href="{{ url_for('crm.create_lead') }}" class="d-block mt-2">{{ t('Add') }} {{ t('عميل') }} {{ t('Expected_2') }}</a>
+            {% endif %}
           </div>
           {% endfor %}
         </div>

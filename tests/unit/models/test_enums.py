@@ -18,11 +18,20 @@ class TestRoleEnumMembership:
         "accountant",
         "seller",
         "cashier",
+        "kitchen",
+        "inventory",
+        "viewer",
+        "maintenance_reception",
+        "maintenance_engineer",
+        "maintenance_cashier",
+        "maintenance_closer",
+        "maintenance_discount",
+        "maintenance_settings",
     }
 
     def test_member_count_and_values_are_unique(self):
         values = [r.value for r in RoleEnum]
-        assert len(RoleEnum) == 8
+        assert len(RoleEnum) == 17
         assert len(set(values)) == len(values)
         assert set(values) == self.EXPECTED_VALUES
 
@@ -106,7 +115,7 @@ class TestRoleEnumScopeHelpers:
 class TestPermissionEnumMembership:
     def test_member_count_and_values_are_unique(self):
         values = [p.value for p in PermissionEnum]
-        assert len(PermissionEnum) == 36
+        assert len(PermissionEnum) == 58
         assert len(set(values)) == len(values)
 
     def test_members_are_str_instances(self):

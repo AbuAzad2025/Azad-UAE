@@ -13,6 +13,7 @@ from ai_knowledge.improvement.self_improvement import self_improvement
 from services.ai_service import AIService
 from utils.api_response import error_response, success_response
 from utils.decorators import admin_required, owner_required, permission_required
+from utils.tenanting import get_active_tenant_id
 
 from .blueprint import ai_bp
 
@@ -41,7 +42,10 @@ def contextual_help(page):
 def learning_status():
     """حالة التعلم الذاتي"""
     try:
-        insights = learning_system.get_learning_insights()
+        # P2: learning interactions are stored in-process; scope the read to
+        # the caller's active tenant so one company never sees another's data.
+        tenant_id = get_active_tenant_id(current_user)
+        insights = learning_system.get_learning_insights(tenant_id=tenant_id)
         return success_response(data={"learning_insights": insights})
     except Exception as e:
         return _fail(e)

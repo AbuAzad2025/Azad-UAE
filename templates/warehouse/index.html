@@ -66,6 +66,9 @@
   background: linear-gradient(90deg, #dc3545 0%, #ff6b6b 100%);
   animation: pulse 2s infinite;
 }
+@media (prefers-reduced-motion: reduce) {
+  .stock-critical { animation: none !important; }
+}
 .stock-low {
   background: linear-gradient(90deg, #ffc107 0%, #ffca2c 100%);
 }
@@ -89,7 +92,7 @@
         <i class="fas fa-boxes" aria-hidden="true"></i>
       </div>
       <div class="stat-value">{{ summary.total_products if summary else (products|length) }}</div>
-      <div class="stat-label">{{ t('total_warehouses') }}</div>
+      <div class="stat-label">{{ t('products') }}</div>
     </div>
   </div>
   <div class="col-md-3">
@@ -100,7 +103,7 @@
       <div class="stat-value">
         {{ summary.good_stock if summary else 0 }}
       </div>
-      <div class="stat-label">{{ t('current_inventory') }}</div>
+      <div class="stat-label">{{ t('in_stock') }}</div>
     </div>
   </div>
   <div class="col-md-3">
@@ -135,13 +138,13 @@
         <i class="fas fa-inventory mr-2" aria-hidden="true"></i>{{ t('current_inventory') }}
       </h3>
       <div class="btn-group">
-        <button type="button" class="btn btn-outline-success active" id="filterAll">
+        <button type="button" class="btn btn-outline-success active" id="filterAll" aria-pressed="true">
           <i class="fas fa-boxes mr-1" aria-hidden="true"></i>{{ t('All') }}
         </button>
-        <button type="button" class="btn btn-outline-warning" id="filterLow">
+        <button type="button" class="btn btn-outline-warning" id="filterLow" aria-pressed="false">
           <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>{{ t('low_stock_view_title') }}
         </button>
-        <button type="button" class="btn btn-outline-danger" id="filterOut">
+        <button type="button" class="btn btn-outline-danger" id="filterOut" aria-pressed="false">
           <i class="fas fa-ban mr-1" aria-hidden="true"></i>{{ t('out_of_stock_view_title') }}
         </button>
       </div>
@@ -347,21 +350,9 @@ $(document).ready(() => {
   $.fn.dataTable.ext.search.push(lowStockFilter);
   $.fn.dataTable.ext.search.push(outOfStockFilter);
 
-  $('#filterAll').on('click', function() {
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-    table.draw();
-  });
-
-  $('#filterLow').on('click', function() {
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
-    table.draw();
-  });
-
-  $('#filterOut').on('click', function() {
-    $('.btn-group .btn').removeClass('active');
-    $(this).addClass('active');
+  $('#filterAll, #filterLow, #filterOut').on('click', function() {
+    $('.btn-group .btn').removeClass('active').attr('aria-pressed', 'false');
+    $(this).addClass('active').attr('aria-pressed', 'true');
     table.draw();
   });
 });

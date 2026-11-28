@@ -14,15 +14,16 @@ class TaxService:
 
     @staticmethod
     def _get_strategy(tenant_id=None):
-        from models import Tenant
         from utils.localization import get_strategy
+        from utils.tax_settings import vat_country
         from utils.tenanting import get_active_tenant_id
 
         if tenant_id is None:
             tenant_id = get_active_tenant_id()
-        tenant = Tenant.query.get(tenant_id) if tenant_id else None
-        country = (getattr(tenant, "vat_country", None) or "AE").strip().upper()
-        return get_strategy(country)
+        # One VAT-country resolver for the whole codebase. The old local
+        # "or AE" silently filed a UAE return for a tenant with no VAT country
+        # set, instead of using the configured regional fallback.
+        return get_strategy(vat_country(tenant_id))
 
     @classmethod
     def calculate_sale_tax(cls, sale, tenant_id=None) -> dict:
@@ -31,7 +32,9 @@ class TaxService:
         """
         strategy = cls._get_strategy(tenant_id)
         amount = Decimal(str(sale.amount_aed or 0))
-        tax_rate = Decimal(str(sale.tax_rate or 0))
+        from utils.tax_settings import effective_tax_rate
+
+        tax_rate = effective_tax_rate(getattr(sale, "tax_rate", None), tenant_id)
         result = strategy.calculate_tax(amount, tax_rate)
         return {
             "strategy": strategy.country_code,
@@ -48,7 +51,9 @@ class TaxService:
         """
         strategy = cls._get_strategy(tenant_id)
         amount = Decimal(str(purchase.amount_aed or 0))
-        tax_rate = Decimal(str(purchase.tax_rate or 0))
+        from utils.tax_settings import effective_tax_rate
+
+        tax_rate = effective_tax_rate(getattr(purchase, "tax_rate", None), tenant_id)
         result = strategy.calculate_tax(amount, tax_rate)
         return {
             "strategy": strategy.country_code,
@@ -59,7 +64,7 @@ class TaxService:
         }
 
     @classmethod
-    def get_vat_return(cls, date_from: str, date_to: str, tenant_id=None) -> dict:
+    def get_vat_return(cls, date_from: str, date_to: str, tenant_id=None, branch_id=None) -> dict:
         """
         تقرير VAT موحد — يستخدم GL (القيود المحاسبية) بدلاً من فواتير المبيعات/المشتريات مباشرة.
         """
@@ -80,6 +85,7 @@ class TaxService:
         gl_report = GLService.get_vat_report(
             date_from=date_from or None,
             date_to=date_to or None,
+            branch_id=branch_id,
             tenant_id=tenant_id,
         )
         unresolved = list(gl_report.get("unresolved_accounts") or [])
@@ -95,6 +101,22 @@ class TaxService:
         result = strategy.format_tax_return(output_vat, input_vat, date_from, date_to)
         result["source"] = "gl"
         result["unresolved_accounts"] = unresolved
+        # A credit balance is a refund due to the taxpayer, not a negative
+        # amount payable. Keep the signed figure under its own key so the
+        # template can label the right direction and colour it correctly.
+        raw_net = result.get("net_payable", result.get("net_vat", output_vat - input_vat))
+        raw_net = Decimal(str(raw_net or 0))
+        result["net_payable_raw"] = raw_net
+        result["net_payable"] = max(raw_net, Decimal("0"))
+        result["net_refundable"] = max(-raw_net, Decimal("0"))
+        # The figures are in the tenant's base currency; the authority's
+        # filing currency (strategy.currency) is a separate fact.
+        from models import Tenant
+        from utils.currency_utils import resolve_default_currency
+
+        tenant = Tenant.query.get(tenant_id) if tenant_id else None
+        result["filing_currency"] = result.get("currency")
+        result["currency"] = resolve_default_currency(tenant)
         # Historical lines did not snapshot whether categories were enabled at
         # posting, and returns do not yet reverse VAT per category. Reporting
         # the raw line totals as net taxable sales would be misleading.

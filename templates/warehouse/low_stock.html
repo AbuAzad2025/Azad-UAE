@@ -37,6 +37,9 @@
   0%, 100% { box-shadow: 0 0 20px rgba(255, 193, 7, 0.2); }
   50% { box-shadow: 0 0 40px rgba(255, 193, 7, 0.4); }
 }
+@media (prefers-reduced-motion: reduce) {
+  .alert-priority { animation: none !important; }
+}
 .urgency-meter {
   width: 100%;
   height: 8px;
@@ -90,6 +93,12 @@
     </h3>
   </div>
   <div class="card-body">
+    {% if not products %}
+    <div class="text-center text-muted py-5" role="status">
+      <i class="fas fa-check-circle fa-3x mb-3 d-block text-success" aria-hidden="true"></i>
+      {{ t('no_products_found') }}
+    </div>
+    {% else %}
     <div class="table-responsive">
       <table id="lowStockTable" class="table table-hover">
         <thead class="ic-low-primary-bg">
@@ -106,7 +115,8 @@
         </thead>
         <tbody>
           {% for product in products %}
-          {% set stock_percent = (product.current_stock / product.min_stock_alert * 100) if product.min_stock_alert > 0 else 0 %}
+          {% set visible = product.visible_stock if product.visible_stock is defined else product.current_stock %}
+          {% set stock_percent = (visible / product.min_stock_alert * 100) if product.min_stock_alert > 0 else 0 %}
           {% set urgency = 100 - stock_percent %}
           <tr class="fade-in" data-urgency="{{ urgency }}">
             <td>
@@ -136,7 +146,7 @@
             <td><code class="bg-light px-2 py-1 rounded">{{ product.sku }}</code></td>
             <td>
               <span class="badge badge-warning px-3 py-2 ic-low-badge">
-                <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>{{ product.current_stock }}
+                <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>{{ visible }}
               </span>
               <br><small class="text-muted">{{ product.unit or t('none') }}</small>
             </td>
@@ -177,6 +187,7 @@
         </tbody>
       </table>
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

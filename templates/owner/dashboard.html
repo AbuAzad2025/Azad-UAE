@@ -146,17 +146,28 @@
           <i class="fas fa-info-circle mr-1" aria-hidden="true"></i>
           {{ t('Desc_Database_Tools') }}
         </p>
-        <a href="{% if current_user.is_owner %}{{ url_for('owner.database_tools') }}{% else %}#{% endif %}" class="btn btn-outline-primary btn-block mb-2">
+        {% if current_user.is_owner %}
+        <a href="{{ url_for('owner.database_tools') }}" class="btn btn-outline-primary btn-block mb-2">
           <i class="fas fa-table mr-1" aria-hidden="true"></i> {{ t('Manage_Tables') }}
         </a>
+        {% else %}
+        <button type="button" class="btn btn-outline-primary btn-block mb-2" disabled aria-disabled="true" title="{{ _('أدوات قاعدة البيانات متاحة لمالك المنصة فقط.') }}">
+          <i class="fas fa-table mr-1" aria-hidden="true"></i> {{ t('Manage_Tables') }}
+        </button>
+        {% endif %}
         <a href="{{ url_for('owner.config') }}" class="btn btn-outline-dark btn-block mb-2">
           <i class="fas fa-sliders-h mr-1" aria-hidden="true"></i> {{ t('Database_Settings') }}
         </a>
         <a href="{{ url_for('owner.system_stats') }}" class="btn btn-outline-success btn-block mb-2">
           <i class="fas fa-chart-bar mr-1" aria-hidden="true"></i> {{ t('Database_Stats') }}
         </a>
-        <a href="{{ url_for('owner.archived', tenant_id=tenant_rows[0].tenant.id) if tenant_rows else '#' }}" class="btn btn-outline-secondary btn-block mb-2">
+        {% if tenant_rows %}
+        <a href="{{ url_for('owner.archived', tenant_id=tenant_rows[0].tenant.id) }}" class="btn btn-outline-secondary btn-block mb-2">
           <i class="fas fa-archive mr-1" aria-hidden="true"></i>{{ t('Archived_Records') }}</a>
+        {% else %}
+        <button type="button" class="btn btn-outline-secondary btn-block mb-2" disabled aria-disabled="true" title="{{ _('لا توجد تينانتس لعرض السجلات المؤرشفة.') }}">
+          <i class="fas fa-archive mr-1" aria-hidden="true"></i>{{ t('Archived_Records') }}</button>
+        {% endif %}
         <a href="{{ url_for('owner.list_backups') }}" class="btn btn-outline-info btn-block mb-2">
           <i class="fas fa-download mr-1" aria-hidden="true"></i> {{ t('Backups') }}
         </a>
@@ -433,7 +444,10 @@
 <script nonce="{{ csp_nonce() }}">
 $(document).ready(() => {
   setTimeout(() => {
-    $('.alert:not(.alert-danger)').fadeOut('slow');
+    // Warnings carry actionable state (failed jobs, pending fixes) — keep
+    // .alert-warning and .alert-danger visible; only auto-hide informational
+    // success/info banners.
+    $('.alert-success, .alert-info, .alert-primary, .alert-secondary').fadeOut('slow');
   }, 10000);
   
   $('.alert-danger .close').remove();

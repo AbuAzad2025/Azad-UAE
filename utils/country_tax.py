@@ -22,7 +22,7 @@ no filing format, generic TRN check.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 __all__ = [
@@ -44,6 +44,11 @@ __all__ = [
     "social_insurance_amount",
     "il_pension_amount",
     "payroll_income_tax_amount",
+    "statutory_rates_for_country",
+    "pension_enabled_by_default",
+    "national_flag_default_for_country",
+    "payroll_tax_ytd",
+    "compute_payroll_amounts",
 ]
 
 # (upper_bound_inclusive, marginal_rate_percent) — progressive brackets.
@@ -114,6 +119,10 @@ NULL_PROFILE = {
     "gosi_floor": None,
     "income_tax_credit_points_applies": False,
     "payroll_national_flag_required": False,
+    # Statutory pension is opt-out by default only where the law makes it
+    # mandatory (IL). Elsewhere an explicit tenant switch is required.
+    "pension_enabled_by_default": False,
+    "is_national_default": False,
     "social_configurable": True,
     "tax_number_pattern": r"^\d{5,}$",
     "filing_note": "Country not supported: zero VAT, no statutory filing format.",
@@ -142,6 +151,8 @@ COUNTRY_TAX_PROFILES = {
         "social_floor": Decimal("1880"),
         "income_tax_credit_points_applies": False,
         "payroll_national_flag_required": False,
+        "pension_enabled_by_default": False,
+        "is_national_default": True,  # NSSF covers every employee
         "social_configurable": True,
         "tax_number_pattern": r"^\d{9,11}$",
         "filing_note": "VAT return: PMA MoF XML. Corporate income tax 15% standard.",
@@ -162,12 +173,39 @@ COUNTRY_TAX_PROFILES = {
         "customs_default_rate": Decimal("18"),
         "excise_rates": {},
         "wht_default_rate": None,
+        # The flat keys below are the 2025 baseline and are kept for callers
+        # that read the profile directly. Payroll selects a dated revision
+        # from ``social_revisions`` by the payroll date (as GOSI does), so a
+        # 2026 run uses the current statutory bands and thresholds.
         "social_employee_rate": Decimal("3.50"),
         "social_employer_rate": Decimal("4.51"),
         "social_employee_rate_upper": Decimal("12.00"),
         "social_employer_rate_upper": Decimal("7.60"),
         "social_ceiling": Decimal("50695"),
         "social_floor": Decimal("7522"),
+        "social_revisions": (
+            {
+                "effective_from": "2025-01-01",
+                "social_employee_rate": Decimal("3.50"),
+                "social_employer_rate": Decimal("4.51"),
+                "social_employee_rate_upper": Decimal("12.00"),
+                "social_employer_rate_upper": Decimal("7.60"),
+                "social_ceiling": Decimal("50695"),
+                "social_floor": Decimal("7522"),
+            },
+            {
+                "effective_from": "2026-01-01",
+                # Bituach Leumi + Mas Briut, in force 01/01/2026 (btl.gov.il):
+                # employee lower band 4.27% (1.04% national + 3.23% health),
+                # upper band 12.17% (7% + 5.17%); bands at 7,703 / 51,910.
+                "social_employee_rate": Decimal("4.27"),
+                "social_employer_rate": Decimal("4.51"),
+                "social_employee_rate_upper": Decimal("12.17"),
+                "social_employer_rate_upper": Decimal("7.60"),
+                "social_ceiling": Decimal("51910"),
+                "social_floor": Decimal("7703"),
+            },
+        ),
         # Mandatory pension (Extension Order, benefits components only) —
         # employee 6.0% from gross, employer 6.5% on top of it. The employer
         # severance component (6%) is covered by the end-of-service provision
@@ -176,6 +214,10 @@ COUNTRY_TAX_PROFILES = {
         "pension_employer_rate": Decimal("6.50"),
         "income_tax_credit_points_applies": True,
         "payroll_national_flag_required": False,
+        # IL pension is mandatory by extension order: on unless the tenant
+        # knowingly switches it off. Bituach Leumi covers every employee.
+        "pension_enabled_by_default": True,
+        "is_national_default": True,
         "social_configurable": True,
         "tax_number_pattern": r"^\d{9}$",
         "filing_note": "VAT return: Israeli Tax Authority (Mas Hachnaasa) report.",
@@ -200,6 +242,9 @@ COUNTRY_TAX_PROFILES = {
         "pension_national_rate_employer": Decimal("15"),
         "pension_ceiling": Decimal("70000"),
         "pension_floor": Decimal("3000"),
+        # GPSSA covers UAE nationals only — the flag must be confirmed.
+        "pension_enabled_by_default": False,
+        "is_national_default": False,
         "social_configurable": True,
         "tax_number_pattern": r"^\d{15}$",
         "filing_note": (
@@ -246,6 +291,10 @@ COUNTRY_TAX_PROFILES = {
         "gosi_ceiling": Decimal("45000"),
         "gosi_floor": Decimal("1500"),  # Annuities branch (Saudis)
         "gosi_occupational_hazard_floor": Decimal("400"),  # expatriates
+        # GOSI annuities cover Saudi nationals only — the flag must be
+        # confirmed; expatriates are charged only the employer hazard leg.
+        "pension_enabled_by_default": False,
+        "is_national_default": False,
         "social_configurable": True,
         "tax_number_pattern": r"^3\d{14}$",
         "filing_note": "VAT return: ZATCA. Corporate tax 20%; zakat 2.5% applies per ZATCA rules (tenant-configured).",
@@ -262,6 +311,51 @@ def _norm(code) -> str:
 def get_country_profile(code) -> dict:
     """Return the statutory profile for a country code, else the null profile."""
     return COUNTRY_TAX_PROFILES.get(_norm(code), NULL_PROFILE)
+
+
+def _as_rate_date(value) -> date:
+    """Read a payroll date or an ISO revision date without surprises."""
+    if value is None:
+        return date.today()
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def statutory_rates_for_country(code, payroll_date=None) -> dict:
+    """Profile rates in force on ``payroll_date`` (a copy, safe to mutate).
+
+    IL social-insurance bands changed on 2026-01-01; the flat keys on the
+    profile stay at their 2025 values for compatibility, while the dated
+    ``social_revisions`` table is what payroll actually uses. Countries with
+    no revisions simply get a copy of their profile. As with GOSI, an omitted
+    date means the run is dated today.
+    """
+    rates = dict(get_country_profile(code))
+    revisions = rates.get("social_revisions") or ()
+    if not revisions:
+        return rates
+    as_of = _as_rate_date(payroll_date)
+    selected = revisions[0]
+    for revision in revisions:
+        if as_of >= _as_rate_date(revision["effective_from"]):
+            selected = revision
+    for key, value in selected.items():
+        if key != "effective_from":
+            rates[key] = value
+    return rates
+
+
+def pension_enabled_by_default(code) -> bool:
+    """Whether statutory pension is on unless the tenant opts out (IL only)."""
+    return bool(get_country_profile(code).get("pension_enabled_by_default", False))
+
+
+def national_flag_default_for_country(code) -> bool:
+    """Default for the employee's nationality flag on new HR records."""
+    return bool(get_country_profile(code).get("is_national_default", False))
 
 
 def is_supported_country(code) -> bool:
@@ -403,9 +497,10 @@ def social_insurance_amount(
 
     PS — NSSF (law 6/2016): employee 7%, employer 9% on the base, capped at the
     statutory ceiling (in 2025 terms: 10x the minimum wage).
-    IL — Bituach Leumi + Mas Briut (2025): two tiers, up to the reduced-rate
-    income threshold and up to the max-insurable salary; above the maximum
-    salary both sides are zero.
+    IL — Bituach Leumi + Mas Briut: two tiers, up to the reduced-rate income
+    threshold and up to the max-insurable salary; above the maximum salary
+    both sides are zero. Rates/thresholds are selected by ``payroll_date``
+    from the profile's dated revisions (2025 and 2026 bands).
     SA — GOSI (2025): Saudi nationals; rates depend on the join date
     (before/on-after 2024-07-03). Non-nationals: employer pays 2% occupational
     hazards only.
@@ -433,13 +528,16 @@ def social_insurance_amount(
         }
 
     if code == "IL":
-        lower = Decimal(str(profile.get("social_floor") or 0))
-        ceiling = Decimal(str(profile.get("social_ceiling") or 0))
+        # Select by the payroll date exactly as the GOSI new-entrant band
+        # does: a January 2026 run must not use the 2025 rates.
+        rates = statutory_rates_for_country(code, payroll_date)
+        lower = Decimal(str(rates.get("social_floor") or 0))
+        ceiling = Decimal(str(rates.get("social_ceiling") or 0))
         lower_amt, upper_amt, capped = _tier_split(g, lower, ceiling)
-        emp_lower = Decimal(str(profile.get("social_employee_rate") or 0))
-        emp_upper = Decimal(str(profile.get("social_employee_rate_upper") or 0))
-        er_lower = Decimal(str(profile.get("social_employer_rate") or 0))
-        er_upper = Decimal(str(profile.get("social_employer_rate_upper") or 0))
+        emp_lower = Decimal(str(rates.get("social_employee_rate") or 0))
+        emp_upper = Decimal(str(rates.get("social_employee_rate_upper") or 0))
+        er_lower = Decimal(str(rates.get("social_employer_rate") or 0))
+        er_upper = Decimal(str(rates.get("social_employer_rate_upper") or 0))
         employee = _q3(lower_amt * emp_lower / Decimal("100") + upper_amt * emp_upper / Decimal("100"))
         employer = _q3(lower_amt * er_lower / Decimal("100") + upper_amt * er_upper / Decimal("100"))
         return {"employee": employee, "employer": employer, "ceiling": ceiling, "floor": lower, "eligible": True}
@@ -465,8 +563,13 @@ def social_insurance_amount(
                 # The new-entrant annuities rate rises each 1 July until 2028;
                 # select the band by the payroll month, not the join date.
                 as_of = payroll_date or date.today()
-                employee_rate, employer_rate = Decimal("10.75"), Decimal("12.75")
-                for effective, emp, er in profile.get("gosi_new_entrant_schedule", ()):
+                schedule = profile.get("gosi_new_entrant_schedule") or ()
+                # Derive the fallback from the schedule itself so the
+                # profile remains the single source of truth for rates.
+                first_band = schedule[0] if schedule else None
+                employee_rate = Decimal(str(first_band[1])) if first_band else Decimal("0")
+                employer_rate = Decimal(str(first_band[2])) if first_band else Decimal("0")
+                for effective, emp, er in schedule:
                     if as_of >= date.fromisoformat(effective):
                         employee_rate, employer_rate = emp, er
             else:
@@ -562,3 +665,126 @@ def payroll_income_tax_amount(annual_taxable, country_code, *, credit_points=Non
     tax = _q3(tax)
     rate = _q3(tax / gross * Decimal("100")) if gross > 0 else Decimal("0")
     return {"tax": tax, "effective_rate": rate, "country": code}
+
+
+def payroll_tax_ytd(annual_tax, tax_period_index=1, prior_tax_withheld=0) -> dict:
+    """Cumulative withholding through a payroll period, net of prior months.
+
+    A monthly instalment is the cumulative liability to date (annual tax ×
+    periods elapsed / 12) minus what was already withheld this year. When a
+    salary changes mid-year the instalment adjusts instead of letting the
+    annual true-up land entirely on the employee. ``tax_period_index`` counts
+    payroll periods in the year (the current one included), not calendar
+    months, so an employee who starts in March is at index 1.
+    """
+    annual = Decimal(str(annual_tax or 0))
+    period = Decimal(str(tax_period_index or 1))
+    if period <= Decimal("0"):
+        period = Decimal("1")
+    prior = Decimal(str(prior_tax_withheld or 0))
+    cumulative = (annual * period / Decimal("12")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    instalment = max(Decimal("0"), (cumulative - prior).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
+    return {"cumulative": cumulative, "prior_withheld": prior, "instalment": instalment}
+
+
+def compute_payroll_amounts(
+    gross,
+    basic_amount=None,
+    country_code=None,
+    *,
+    payroll_date=None,
+    allowances=0,
+    deductions=0,
+    advance_deduction_total=0,
+    is_national=False,
+    joined_date=None,
+    joined_2024_07_03_or_later=None,
+    pension_enabled=False,
+    credit_points=None,
+    housing_allowance=0,
+    prior_tax_withheld=None,
+    tax_period_index=None,
+    country=None,
+) -> dict:
+    """Pure preview/posting computation — the one formula both paths use.
+
+    ``gross`` is the base pay (basic salary, or days × rate for daily
+    workers); ``allowances`` are added here. ``basic_amount`` is the
+    pensionable/GOSI base (daily workers: days × rate). Statutory withholdings
+    are computed from the dated country rates; the employee's social and
+    pension shares reduce the taxable base. Advances are deducted only to the
+    extent pay remains after deductions and statutory withholding.
+
+    Returns a dict of Decimals with ``net_salary`` and every component, plus
+    ``unpayable`` (statutory withholding alone exceeds pay) so the caller can
+    refuse the run rather than silently post a negative salary.
+    """
+    code = _norm(country_code or country)
+    basic = Decimal(str(basic_amount if basic_amount is not None else gross or 0))
+    allow = Decimal(str(allowances or 0))
+    g = Decimal(str(gross or 0)) + allow
+    ded = Decimal(str(deductions or 0))
+    advances = Decimal(str(advance_deduction_total or 0))
+
+    if joined_2024_07_03_or_later is None:
+        joined = _as_rate_date(joined_date) if joined_date is not None else None
+        joined_after = joined is None or joined >= date(2024, 7, 3)
+    else:
+        joined_after = bool(joined_2024_07_03_or_later)
+
+    # GOSI annuities are assessed on basic salary plus housing allowance only;
+    # other allowances (overtime, transport, bonuses) are outside the base.
+    housing = Decimal(str(housing_allowance or 0))
+    social_base = min(g, basic + max(Decimal("0"), housing)) if code == "SA" else g
+    social = social_insurance_amount(
+        social_base,
+        code,
+        is_national=bool(is_national),
+        joined_2024_07_03_or_later=joined_after,
+        payroll_date=payroll_date,
+    )
+    pension = (
+        il_pension_amount(basic)
+        if code == "IL" and pension_enabled
+        else {"employee": Decimal("0"), "employer": Decimal("0")}
+    )
+    social_employee = social["employee"]
+    pension_employee = pension["employee"]
+
+    annual_taxable = max(Decimal("0"), g - social_employee - pension_employee) * Decimal("12")
+    annual_tax = Decimal(str(payroll_income_tax_amount(annual_taxable, code, credit_points=credit_points)["tax"]))
+    if prior_tax_withheld is not None and tax_period_index is not None:
+        income_tax_monthly = payroll_tax_ytd(annual_tax, tax_period_index, prior_tax_withheld)["instalment"]
+    else:
+        income_tax_monthly = (annual_tax / Decimal("12")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+    withholding = social_employee + pension_employee + income_tax_monthly
+    max_deductible = g - ded - withholding
+    unpayable = max_deductible < Decimal("0")
+    actual_advances = min(advances, max(Decimal("0"), max_deductible))
+    net = (g - ded - actual_advances - withholding).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+    return {
+        "country": code,
+        "gross": g,
+        "basic_amount": basic,
+        "allowances": allow,
+        "deductions": ded,
+        "advance_deduction_total": advances,
+        "advances_deducted": actual_advances,
+        "social_base": social_base,
+        "social_employee": social_employee,
+        "social_employer": social["employer"],
+        "social_ceiling": social.get("ceiling"),
+        "social_floor": social.get("floor"),
+        "social_eligible": social.get("eligible", False),
+        "pension_employee": pension_employee,
+        "pension_employer": pension["employer"],
+        "annual_taxable": annual_taxable,
+        "annual_tax": annual_tax,
+        "income_tax_monthly": income_tax_monthly,
+        "withholding_total": withholding,
+        "max_deductible": max_deductible,
+        "unpayable": unpayable,
+        "net_salary": net,
+    }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -10,11 +11,60 @@ from sqlalchemy import func
 
 from extensions import db
 from services.gl_account_resolver import GLMappingError
+from utils.auth_helpers import is_global_owner_user
 
 logger = logging.getLogger(__name__)
 
+# A compensating posting must not share the original accrual's GLRef: an
+# auditor has to be able to tell an approval from its cancellation by
+# reference type alone. The canonical GLRef table lives outside this module,
+# so the reversal defines its own distinct canonical value here.
+PARTNER_DISTRIBUTION_CANCEL_REF = "PartnerDistributionCancel"
+
+# Types that may only be created from an approved distribution. A user with
+# payment rights must not be able to invent a profit share or a commission.
+DISTRIBUTION_RESTRICTED_TYPES = frozenset({"profit_share", "loss_share", "sale_commission"})
+MANUAL_TRANSACTION_TYPES = frozenset({"adjustment", "withdrawal", "additional_investment", "deposit"})
+
+# Request-scoped actor, bound by the route inside its atomic_transaction. A
+# ContextVar keeps concurrent requests isolated without importing Flask in a
+# service or changing the public method signatures existing callers use.
+_current_actor: ContextVar[int | None] = ContextVar("partner_service_actor", default=None)
+
 
 class PartnerService:
+    @staticmethod
+    def bind_actor(user_id: int | None):
+        """Bind the acting user for the current request/transaction."""
+        return _current_actor.set(user_id)
+
+    @staticmethod
+    def current_actor() -> int | None:
+        return _current_actor.get()
+
+    @staticmethod
+    def _resolve_concept_account(concept: str, tenant_id, branch_id):
+        from services.gl_service import GLService
+
+        try:
+            return GLService.get_account_code_for_concept(concept, tenant_id=tenant_id, branch_id=branch_id)
+        except GLMappingError:
+            return GLService.get_account_code_for_concept(concept, tenant_id=tenant_id)
+
+    @staticmethod
+    def _record_payment_metadata(dist, paid_by: int | None = None, paid_at=None) -> None:
+        """Persist payer/time without a schema change (notes is the audit field)."""
+        from datetime import datetime as _dt
+
+        base = (getattr(dist, "notes", None) or "").split("\nPAYMENT_AUDIT|", 1)[0]
+        actor = paid_by if paid_by is not None else PartnerService.current_actor()
+        stamp = (paid_at or _dt.now(UTC)).isoformat()
+        bits = []
+        if actor is not None:
+            bits.append(f"paid_by={actor}")
+        bits.append(f"paid_at={stamp}")
+        dist.notes = f"{base}\nPAYMENT_AUDIT|{'|'.join(bits)}".strip()
+
     # ── Period aggregation ──────────────────────────────────────
 
     @staticmethod
@@ -559,7 +609,14 @@ class PartnerService:
         return _resolve_main_branch(tenant_id)
 
     @staticmethod
-    def approve_distribution(dist_id: int, approved_by: int, tenant_id: int | None = None) -> bool:
+    def approve_distribution(
+        dist_id: int,
+        approved_by: int,
+        tenant_id: int | None = None,
+        *,
+        approver=None,
+        approver_is_owner: bool | None = None,
+    ) -> bool:
         from models import Partner, PartnerProfitDistribution, PartnerTransaction
 
         dist = db.session.get(PartnerProfitDistribution, dist_id)
@@ -567,6 +624,21 @@ class PartnerService:
             return False
         if tenant_id is not None and dist.tenant_id != tenant_id:
             return False
+        # Segregation of duties: the creator cannot approve their own draft.
+        # Only a platform owner/developer may override that rule. Strict int
+        # comparison also keeps ORM values distinct from test doubles.
+        creator = getattr(dist, "created_by", None)
+        if isinstance(creator, int) and creator == int(approved_by):
+            if approver_is_owner is None:
+                if approver is not None:
+                    approver_is_owner = is_global_owner_user(approver)
+                else:
+                    from models import User
+
+                    actor = db.session.get(User, approved_by)
+                    approver_is_owner = is_global_owner_user(actor) if actor else False
+            if not approver_is_owner:
+                return False
 
         dist.status = "approved"
         dist.approved_by = approved_by
@@ -666,7 +738,13 @@ class PartnerService:
         return True
 
     @staticmethod
-    def pay_distribution(dist_id: int, tenant_id: int | None = None) -> bool:
+    def pay_distribution(
+        dist_id: int,
+        tenant_id: int | None = None,
+        *,
+        paid_by: int | None = None,
+        paid_at=None,
+    ) -> bool:
         from models import PartnerProfitDistribution
         from services.gl_posting import post_or_fail
         from services.gl_service import GLService
@@ -679,6 +757,7 @@ class PartnerService:
             return False
 
         dist.status = "paid"
+        PartnerService._record_payment_metadata(dist, paid_by=paid_by, paid_at=paid_at)
         net = float(dist.net_due)
         if net > 0:
             amount = abs(net)
@@ -749,6 +828,153 @@ class PartnerService:
 
         return True
 
+    # ── Distribution cancellation / reversal ──────────────────
+
+    @staticmethod
+    def reverse_distribution(dist_id: int, tenant_id: int | None = None, *, reversed_by=None) -> bool:
+        """Unwind an approved distribution in the caller's transaction.
+
+        The accrual GL entry is compensated with a *different* GLRef, the
+        distribution ledger gets an opposite entry, the cached partner balance
+        moves back, and the distribution is marked cancelled. A paid
+        distribution is never touched: cash has already left the business.
+        """
+        from models import Partner, PartnerProfitDistribution, PartnerTransaction
+        from services.gl_posting import post_or_fail
+
+        dist = db.session.get(PartnerProfitDistribution, dist_id)
+        if not dist or dist.status != "approved":
+            return False
+        if tenant_id is not None and dist.tenant_id != tenant_id:
+            return False
+        already = PartnerTransaction.query.filter_by(
+            tenant_id=dist.tenant_id,
+            distribution_id=dist.id,
+            transaction_type="distribution_reversal",
+        ).first()
+        if already:
+            return False
+
+        net = Decimal(str(dist.net_due or 0)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        original = (
+            PartnerTransaction.query.filter(
+                PartnerTransaction.tenant_id == dist.tenant_id,
+                PartnerTransaction.distribution_id == dist.id,
+                PartnerTransaction.transaction_type.in_(("profit_share", "loss_share")),
+            )
+            .order_by(PartnerTransaction.id.desc())
+            .first()
+        )
+        if original is not None:
+            amount = Decimal(str(original.amount_base or 0)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            partner = db.session.get(Partner, dist.partner_id)
+            new_bal = Decimal(str(partner.current_balance or 0)) - amount if partner else Decimal("0")
+            reversal = PartnerTransaction(
+                tenant_id=dist.tenant_id,
+                partner_id=dist.partner_id,
+                distribution_id=dist.id,
+                transaction_type="distribution_reversal",
+                amount=-amount,
+                amount_base=-amount,
+                balance_after=new_bal,
+                transaction_date=datetime.now(UTC).date(),
+                notes=gettext(f"عكس توزيع #{dist.id}"),
+                created_by=reversed_by,
+            )
+            db.session.add(reversal)
+            if partner is not None:
+                partner.current_balance = new_bal
+                if net > 0:
+                    partner.total_profit_received = max(
+                        Decimal("0"),
+                        Decimal(str(partner.total_profit_received or 0)) - amount,
+                    )
+                elif net < 0:
+                    partner.total_loss_borne = max(
+                        Decimal("0"),
+                        Decimal(str(partner.total_loss_borne or 0)) - abs(amount),
+                    )
+                reversal.balance_after = new_bal
+
+        if net != 0:
+            try:
+                branch_id = PartnerService._distribution_branch(dist.tenant_id)
+            except Exception:
+                branch_id = None
+            partner_account = PartnerService._resolve_concept_account(
+                "PARTNER_CURRENT_ACCOUNT", dist.tenant_id, branch_id
+            )
+            commission_account = PartnerService._resolve_concept_account(
+                "COMMISSION_EXPENSE", dist.tenant_id, branch_id
+            )
+            description = gettext(f"عكس استحقاق توزيع شريك #{dist.id}")
+            if net > 0:
+                # Original: Dr expense / Cr partner. Reversal: the mirror.
+                lines = [
+                    {
+                        "account": partner_account,
+                        "concept_code": "PARTNER_CURRENT_ACCOUNT",
+                        "debit": net,
+                        "description": description,
+                    },
+                    {
+                        "account": commission_account,
+                        "concept_code": "COMMISSION_EXPENSE",
+                        "credit": net,
+                        "description": description,
+                    },
+                ]
+            else:
+                # Original: Dr partner / Cr expense. Reversal: the mirror.
+                lines = [
+                    {
+                        "account": commission_account,
+                        "concept_code": "COMMISSION_EXPENSE",
+                        "debit": abs(net),
+                        "description": description,
+                    },
+                    {
+                        "account": partner_account,
+                        "concept_code": "PARTNER_CURRENT_ACCOUNT",
+                        "credit": abs(net),
+                        "description": description,
+                    },
+                ]
+            post_or_fail(
+                lines,
+                description=description,
+                reference_type=PARTNER_DISTRIBUTION_CANCEL_REF,
+                reference_id=dist.id,
+                tenant_id=dist.tenant_id,
+                branch_id=branch_id,
+            )
+
+        dist.status = "cancelled"
+        dist.updated_at = datetime.now(UTC)
+        try:
+            db.session.flush()
+        except Exception:
+            logger.exception("Failed to flush partner distribution reversal")
+            raise
+        return True
+
+    @staticmethod
+    def cancel_distribution(dist_id: int, tenant_id: int | None = None, *, cancelled_by=None) -> bool:
+        """Cancel a draft outright, or reverse an approved distribution."""
+        from models import PartnerProfitDistribution
+
+        dist = db.session.get(PartnerProfitDistribution, dist_id)
+        if not dist or dist.status not in ("draft", "approved"):
+            return False
+        if tenant_id is not None and dist.tenant_id != tenant_id:
+            return False
+        if dist.status == "approved":
+            return PartnerService.reverse_distribution(dist_id, tenant_id=tenant_id, reversed_by=cancelled_by)
+        dist.status = "cancelled"
+        dist.updated_at = datetime.now(UTC)
+        db.session.flush()
+        return True
+
     # ── Manual transactions ───────────────────────────────────
 
     @staticmethod
@@ -762,10 +988,13 @@ class PartnerService:
         created_by: int | None = None,
         reference_number: str = "",
         tenant_id: int | None = None,
+        distribution_id: int | None = None,
     ) -> int | None:
-        from models import Partner, PartnerTransaction
+        from models import Partner, PartnerProfitDistribution, PartnerTransaction
         from utils.currency_utils import get_system_default_currency
 
+        if transaction_type not in MANUAL_TRANSACTION_TYPES | DISTRIBUTION_RESTRICTED_TYPES:
+            return None
         if not currency:
             currency = get_system_default_currency()
         partner = db.session.get(Partner, partner_id)
@@ -773,6 +1002,17 @@ class PartnerService:
             return None
         if tenant_id is not None and partner.tenant_id != tenant_id:
             return None
+        if transaction_type in DISTRIBUTION_RESTRICTED_TYPES:
+            if not distribution_id:
+                return None
+            dist = db.session.get(PartnerProfitDistribution, int(distribution_id))
+            if (
+                not dist
+                or dist.partner_id != partner.id
+                or dist.tenant_id != partner.tenant_id
+                or dist.status not in ("approved", "paid")
+            ):
+                return None
 
         amount_base = (amount * exchange_rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
         old_bal = Decimal(str(partner.current_balance or 0))
@@ -790,13 +1030,14 @@ class PartnerService:
             notes=notes,
             created_by=created_by,
             reference_number=reference_number,
+            distribution_id=int(distribution_id) if distribution_id else None,
         )
         db.session.add(tx)
         db.session.flush()
         partner.current_balance = new_bal
         if transaction_type == "withdrawal":
             partner.total_withdrawals = Decimal(str(partner.total_withdrawals or 0)) + abs(amount_base)
-        elif transaction_type == "additional_investment":
+        elif transaction_type in ("additional_investment", "deposit"):
             partner.total_additional_investment = Decimal(str(partner.total_additional_investment or 0)) + amount_base
         if amount_base != 0:
             from services.gl_posting import post_or_fail
@@ -1107,11 +1348,55 @@ class PartnerService:
         }
 
     @staticmethod
-    def list_distributions(tid, status=""):
-        """Tenant-scoped distribution history (latest 200)."""
+    def list_distributions(tid, status="", *, page=None, per_page=None):
+        """Tenant-scoped distribution history, newest period first.
+
+        The default keeps the historical 200-row behaviour; callers that pass
+        ``page``/``per_page`` get a bounded slice of the same ordered query.
+        """
         from models import PartnerProfitDistribution
 
         q = PartnerProfitDistribution.query.filter_by(tenant_id=tid)
         if status:
             q = q.filter_by(status=status)
-        return q.order_by(PartnerProfitDistribution.period_end.desc()).limit(200).all()
+        q = q.order_by(PartnerProfitDistribution.period_end.desc(), PartnerProfitDistribution.id.desc())
+        if page is None:
+            return q.limit(200).all()
+        page = max(int(page or 1), 1)
+        size = min(max(int(per_page or 20), 1), 100)
+        return q.offset((page - 1) * size).limit(size).all()
+
+    @staticmethod
+    def count_distributions(tid, status=""):
+        from models import PartnerProfitDistribution
+
+        q = PartnerProfitDistribution.query.filter_by(tenant_id=tid)
+        if status:
+            q = q.filter_by(status=status)
+        return q.count()
+
+    @staticmethod
+    def list_linkable_customers(tid):
+        """Product-level partner customers of this tenant eligible for a link."""
+        from models import Customer
+
+        if tid is None:
+            return []
+        return (
+            Customer.query.filter(
+                Customer.tenant_id == tid,
+                Customer.is_active.is_(True),
+                Customer.customer_type.in_(("partner", "merchant")),
+            )
+            .order_by(Customer.name)
+            .all()
+        )
+
+    @staticmethod
+    def list_linked_customers(partner_id, tid):
+        from models import Customer
+
+        q = Customer.query.filter(Customer.partner_id == partner_id)
+        if tid is not None:
+            q = q.filter(Customer.tenant_id == tid)
+        return q.order_by(Customer.name).all()

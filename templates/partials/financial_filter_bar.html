@@ -6,10 +6,10 @@
         <form method="get" class="form-inline flex-wrap">
           {% if not single_date %}
           <label class="mr-1" for="input_date_from">{{ t('From_Date') }}</label>
-          <input type="date" name="date_from" class="form-control form-control-sm mr-2" value="{{ date_from or '' }}" id="input_date_from" aria-label="{{ t('From_Date') }} {{ t('History') }}">
+          <input type="date" name="date_from" class="form-control form-control-sm mr-2" value="{{ date_from or '' }}" max="{{ date_to or '' }}" id="input_date_from" aria-label="{{ t('From_Date') }} {{ t('History') }}">
           {% endif %}
           <label class="mr-1" for="input_date_to">{{ show_date_to_label or t('To_Date') }}</label>
-          <input type="date" name="date_to" class="form-control form-control-sm mr-2" value="{{ date_to or '' }}" id="input_date_to" aria-label="{{ show_date_to_label or t('To_Date') }}">
+          <input type="date" name="date_to" class="form-control form-control-sm mr-2" value="{{ date_to or '' }}" min="{{ date_from or '' }}" id="input_date_to" aria-label="{{ show_date_to_label or t('To_Date') }}">
           <label class="mr-1" for="f_branch_id">{{ t('Branch') }}:</label>
           <select name="branch_id" class="form-control form-control-sm mr-2" aria-label="{{ t('Choose') }} {{ t('Branch') }}" id="f_branch_id">
             <option value="">-- {{ t('All') }} --</option>

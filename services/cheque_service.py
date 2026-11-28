@@ -262,6 +262,31 @@ def _existing_posted_entry(cheque, reference_type):
     return q.order_by(GLJournalEntry.id.desc()).first()
 
 
+def _linked_payment_receipts(cheque):
+    """Payments and receipts carrying this cheque, both tenant-scoped."""
+    from models.payment import Payment
+    from models.receipt import Receipt
+
+    tid = cheque.tenant_id if cheque is not None else None
+    pmt_q = Payment.query.filter_by(cheque_id=cheque.id)
+    rcpt_q = Receipt.query.filter_by(cheque_id=cheque.id)
+    if tid:
+        pmt_q = pmt_q.filter(Payment.tenant_id == tid)
+        rcpt_q = rcpt_q.filter(Receipt.tenant_id == tid)
+    return pmt_q.all(), rcpt_q.all()
+
+
+def _standalone_subledger_applied(cheque):
+    """A bare /cheques/create cheque moved the cached balance at receive/issue.
+
+    There is no linked Payment/Receipt to testify to that, so the persisted
+    CHEQUE_RECEIVE / CHEQUE_ISSUE GL entry is the fact we reverse against.
+    """
+    if _existing_posted_entry(cheque, GLRef.CHEQUE_RECEIVE) is not None:
+        return True
+    return _existing_posted_entry(cheque, GLRef.CHEQUE_ISSUE) is not None
+
+
 def process_cheque_deposit(cheque, deposit_date=None):
     from utils.error_messages import BusinessRuleError, ErrorCategory
 
@@ -314,12 +339,19 @@ def process_cheque_receive(cheque):
             "description": gettext(f"استلام شيك من عميل - رقم {cheque.cheque_bank_number}"),
         },
     ]
-    return _post_gl(
+    entry = _post_gl(
         cheque,
         lines,
         description=gettext(f"استلام شيك وارد رقم {cheque.cheque_bank_number}"),
         reference_type=GLRef.CHEQUE_RECEIVE,
     )
+    # A standalone cheque from /cheques/create has no linked Receipt, so the
+    # voucher path never credited the customer's cached balance. Credit it
+    # here; bounce/cancel reverse it against this persisted GL entry.
+    payments, receipts = _linked_payment_receipts(cheque)
+    if not payments and not receipts and cheque.customer_id:
+        cheque.customer.apply_receipt(cheque.amount_aed or Decimal("0"))
+    return entry
 
 
 def process_cheque_issue(cheque):
@@ -382,6 +414,23 @@ def process_cheque_issue(cheque):
         reference_type=GLRef.CHEQUE_ISSUE,
     )
     cheque.gl_journal_entry_id = entry.id
+    # A standalone cheque has no linked Payment/Receipt to carry the AP/AR
+    # effect. Apply it here and let bounce/cancel reverse it once, using the
+    # persisted CHEQUE_ISSUE entry as the proof it was applied.
+    payments, receipts = _linked_payment_receipts(cheque)
+    if not payments and not receipts and not cheque.expense_id:
+        if cheque.supplier_id:
+            from models.supplier import Supplier
+
+            tid = cheque.tenant_id if cheque is not None else None
+            supplier_q = Supplier.query.filter_by(id=cheque.supplier_id)
+            if tid:
+                supplier_q = supplier_q.filter(Supplier.tenant_id == tid)
+            supplier = supplier_q.first()
+            if supplier:
+                supplier.apply_payment(cheque.amount_aed or Decimal("0"))
+        elif cheque.customer_id and cheque.customer:
+            cheque.customer.adjust_balance(-(cheque.amount_aed or Decimal("0")))
     return entry
 
 
@@ -547,24 +596,20 @@ def process_cheque_clear(cheque, clearance_date=None, clearance_exchange_rate=No
         )
         cheque.currency_gain_loss = cheque.actual_amount_aed - cheque.amount_aed
         _create_clearing_journal_entry(cheque)
-        from models.payment import Payment
-        from models.receipt import Receipt
-
         tid = cheque.tenant_id if cheque is not None else None
 
-        # تأكيد الدفعات/السندات المرتبطة
-        pmt_q = Payment.query.filter_by(cheque_id=cheque.id)
-        if tid:
-            pmt_q = pmt_q.filter(Payment.tenant_id == tid)
-        payment = pmt_q.first()
-        if payment:
-            payment.confirm_payment()
+        # One cheque can settle several vouchers: confirm every linked record,
+        # not just the first the query happened to return.
+        payments, receipts = _linked_payment_receipts(cheque)
+        from services.payment_service import PaymentService
 
-        rcpt_q = Receipt.query.filter_by(cheque_id=cheque.id)
-        if tid:
-            rcpt_q = rcpt_q.filter(Receipt.tenant_id == tid)
-        receipt = rcpt_q.first()
-        if receipt:
+        for payment in payments:
+            payment.confirm_payment()
+            # Cheque-backed payments are unconfirmed at creation, so the
+            # supplier FX hook skipped them. Settle that leg now at the
+            # quantized base amount; the unwind stays gated on full settlement.
+            PaymentService.settle_cheque_payment_fx(payment, tid)
+        for receipt in receipts:
             receipt.confirm_receipt()
     except Exception:
         logger.exception(f"Fatal error processing clear for cheque {cheque.id}")
@@ -757,25 +802,26 @@ def process_cheque_bounce(cheque, reason, bounce_fee=None):
                     branch_id=cheque.branch_id,
                     tenant_id=(cheque.tenant_id if cheque is not None else None),
                 )
-        from models.payment import Payment
-        from models.receipt import Receipt
-
         tid = cheque.tenant_id if cheque is not None else None
-        pmt_q = Payment.query.filter_by(cheque_id=cheque.id)
-        if tid:
-            pmt_q = pmt_q.filter(Payment.tenant_id == tid)
-        rcpt_q = Receipt.query.filter_by(cheque_id=cheque.id)
-        if tid:
-            rcpt_q = rcpt_q.filter(Receipt.tenant_id == tid)
-        # A bare cheque created from /cheques/create never credited the
-        # sub-ledger - only cheques that came from a Payment/Receipt did.
-        # Reversing those cached balances here would double the customer's
-        # debt and drive the supplier's paid total negative.
-        subledger_applied = pmt_q.first() is not None or rcpt_q.first() is not None
-        if subledger_applied and cheque.cheque_type == "incoming" and cheque.customer_id:
+        payments, receipts = _linked_payment_receipts(cheque)
+        # A standalone cheque from /cheques/create credits/debits the cached
+        # balance at receive/issue; its persisted GL entry is the proof. A
+        # cheque that never posted GL moved nothing and must not be reversed.
+        subledger_applied = bool(payments or receipts) or _standalone_subledger_applied(cheque)
+        if subledger_applied and cheque.cheque_type == "incoming" and cheque.customer_id and cheque.customer:
             cheque.customer.adjust_balance(-(cheque.amount_aed or Decimal("0")))
-        payment = pmt_q.first()
-        if payment:
+        # An outgoing customer refund cheque debited AR at issue; the bounce
+        # restores AR in the GL, so the customer's cached balance must rise by
+        # the same amount — symmetric with create_customer_refund.
+        if (
+            subledger_applied
+            and cheque.cheque_type == "outgoing"
+            and cheque.customer_id
+            and cheque.customer
+            and not cheque.expense_id
+        ):
+            cheque.customer.adjust_balance(cheque.amount_aed or Decimal("0"))
+        for payment in payments:
             payment.reject_payment(reason)
         if subledger_applied and cheque.cheque_type == "outgoing" and cheque.supplier_id and not cheque.expense_id:
             from models.supplier import Supplier
@@ -786,8 +832,7 @@ def process_cheque_bounce(cheque, reason, bounce_fee=None):
             supplier = supplier_q.first()
             if supplier:
                 supplier.apply_payment(-Decimal(str(cheque.amount_aed or 0)))
-        receipt = rcpt_q.first()
-        if receipt:
+        for receipt in receipts:
             receipt.reject_receipt(reason)
     except Exception:
         logger.exception(f"Fatal error processing bounce for cheque {cheque.id}")
@@ -897,8 +942,6 @@ def _create_cancel_journal_entry(cheque):
 
 
 def process_cheque_cancel(cheque, reason=None, *, create_gl=True):
-    from models import Payment
-    from models.receipt import Receipt
     from utils.error_messages import BusinessRuleError, ErrorCategory
 
     if cheque.status == "cancelled":
@@ -922,17 +965,10 @@ def process_cheque_cancel(cheque, reason=None, *, create_gl=True):
         _create_cancel_journal_entry(cheque)
 
     tid = cheque.tenant_id if cheque is not None else None
-    pmt_q = Payment.query.filter_by(cheque_id=cheque.id)
-    if tid:
-        pmt_q = pmt_q.filter(Payment.tenant_id == tid)
-    rcpt_q = Receipt.query.filter_by(cheque_id=cheque.id)
-    if tid:
-        rcpt_q = rcpt_q.filter(Receipt.tenant_id == tid)
-    payments = pmt_q.all()
-    receipts = rcpt_q.all()
-    # Only a cheque that came from a Payment/Receipt ever touched the cached
-    # balances. A standalone cheque must not reverse them a second time.
-    subledger_applied = bool(payments or receipts)
+    payments, receipts = _linked_payment_receipts(cheque)
+    # Linked records or a persisted receive/issue GL entry prove the cached
+    # balances were touched. A cheque that never posted GL moved nothing.
+    subledger_applied = bool(payments or receipts) or _standalone_subledger_applied(cheque)
     for payment in payments:
         payment.reject_payment(reason or gettext("تم إلغاء الشيك"))
     for receipt in receipts:
@@ -942,8 +978,29 @@ def process_cheque_cancel(cheque, reason=None, *, create_gl=True):
     # GL and drops the payment from the statement, so the cached balance must
     # lose the credit it gained when the cheque was received. A bounced cheque
     # was already reversed by process_cheque_bounce - never reverse it twice.
-    if create_gl and not skip_gl and subledger_applied and cheque.cheque_type == "incoming" and cheque.customer_id:
+    if (
+        create_gl
+        and not skip_gl
+        and subledger_applied
+        and cheque.cheque_type == "incoming"
+        and cheque.customer_id
+        and cheque.customer
+    ):
         cheque.customer.adjust_balance(-(cheque.amount_aed or Decimal("0")))
+
+    # Cancelling an outgoing customer-refund cheque restores the customer's AR
+    # in the GL, so the cached balance must lose the debit it took at issue.
+    # A bounced cheque was already reversed by process_cheque_bounce.
+    if (
+        create_gl
+        and not skip_gl
+        and subledger_applied
+        and cheque.cheque_type == "outgoing"
+        and cheque.customer_id
+        and cheque.customer
+        and not cheque.expense_id
+    ):
+        cheque.customer.adjust_balance(cheque.amount_aed or Decimal("0"))
 
     # Cancelling an outgoing supplier cheque restores AP in the GL, so restore
     # the cached supplier paid total to keep the balance consistent. A bounced

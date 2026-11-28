@@ -18,6 +18,12 @@
 <div class="card">
   <div class="card-header">{{ _('أوامر مقترحة') }}</div>
   <div class="card-body">
+    <div class="alert alert-warning">
+      {{ _('Scope') }}: <strong>{{ backup_scope }}</strong> ·
+      {{ _('Typed confirmation') }}: <code>{{ confirmation_required }}</code>
+      {% if remap %}({{ _('remap mode') }}){% endif %}
+    </div>
+    <p class="small text-muted">{{ _('Run a dry-run preview first; the live restore needs the preview token.') }}</p>
     <pre class="bg-light p-3 erp-pre-wrap">{% for line in commands %}{{ line }}
 {% endfor %}</pre>
   </div>

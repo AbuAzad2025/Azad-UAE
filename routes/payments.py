@@ -29,7 +29,7 @@ from utils.branching import should_show_all_branch_columns
 from utils.currency_utils import get_system_default_currency, resolve_default_currency, resolve_tenant_base_currency
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import report_system_error
+from utils.error_messages import BusinessRuleError, ErrorCategory, refuse, report_system_error
 from utils.gl_reference_types import GLRef
 from utils.number_to_arabic import number_to_arabic_words
 from utils.qr_generator import generate_qr_data_url
@@ -762,6 +762,15 @@ def create_voucher_submit():
                     "currency": currency,
                     "user_exchange_rate": user_exchange_rate,
                     "payment_method": payment_method,
+                    # Keep the voucher's date and method-specific references —
+                    # without them a backdated bank/card voucher could not be
+                    # traced after posting.
+                    "receipt_date": date_str,
+                    "reference_number": request.form.get("reference_number"),
+                    "bank_name_transfer": request.form.get("bank_name_transfer"),
+                    "reference_number_transfer": request.form.get("reference_number_transfer"),
+                    "reference_number_card": request.form.get("reference_number_card"),
+                    "card_last4": request.form.get("card_last4"),
                     "notes": notes,
                     "cheque_number": (cheque_number if payment_method == "cheque" else None),
                     "cheque_date": cheque_date if payment_method == "cheque" else None,
@@ -779,13 +788,7 @@ def create_voucher_submit():
             elif party_type == "supplier":
                 from decimal import Decimal
 
-                from utils.helpers import generate_number
-
-                exchange_rate = _resolve_transaction_rate(currency, user_exchange_rate)
                 amount_decimal = Decimal(str(amount))
-                from utils.currency_utils import convert_and_quantize_aed
-
-                amount_aed = convert_and_quantize_aed(amount_decimal, currency, exchange_rate)
 
                 supplier = _ensure_supplier_scope(party_id)
                 if not supplier:
@@ -793,6 +796,9 @@ def create_voucher_submit():
                     return redirect(url_for("payments.create_voucher"))
                 tenant_id = getattr(supplier, "tenant_id", None) or get_active_tenant_id(current_user)
                 with atomic_transaction("supplier_refund_creation"):
+                    # The service resolves the rate (user rate included) and
+                    # the base amount inside the transaction — resolving them
+                    # here twice produced a second, different value.
                     payment = PaymentService.create_supplier_refund(
                         supplier_id=supplier.id,
                         amount=amount_decimal,
@@ -803,6 +809,8 @@ def create_voucher_submit():
                         cheque_date=cheque_date,
                         bank_name=bank_name or "",
                         branch_id=branch_id,
+                        user_exchange_rate=user_exchange_rate,
+                        tenant_id=tenant_id,
                     )
                 flash(gettext("تم إنشاء سند قبض من مورد بنجاح"), "success")
                 return redirect(url_for("payments.receipts"))
@@ -843,6 +851,20 @@ def create_voucher_submit():
                 return redirect(url_for("payments.receipts"))
 
             elif party_type == "customer":
+                # An instrument-less cheque would fall through to the cash/AR
+                # branch and book Deferred Cheques against no instrument.
+                if payment_method == "cheque" and not cheque_number:
+                    raise BusinessRuleError(
+                        gettext("رقم الشيك مطلوب لسند الصرف بشيك. أدخل رقم الشيك وتاريخ الاستحقاق واسم البنك."),
+                        category=ErrorCategory.VALIDATION,
+                        field="cheque_number",
+                    )
+                if payment_method == "cheque" and not cheque_date:
+                    raise BusinessRuleError(
+                        gettext("تاريخ استحقاق الشيك مطلوب لسند الصرف بشيك."),
+                        category=ErrorCategory.VALIDATION,
+                        field="cheque_date",
+                    )
                 # Payment model has customer_id field
                 customer = _ensure_customer_scope(party_id)
                 if not customer:
@@ -952,6 +974,7 @@ def create_voucher_submit():
                             exchange_rate=exchange_rate,
                             branch_id=payment.branch_id,
                             tenant_id=tenant_id,
+                            idempotency_key=f"customer-refund-{payment.id}",
                         )
 
                     customer.apply_receipt(-Decimal(str(payment.amount_aed or 0)))
@@ -959,6 +982,11 @@ def create_voucher_submit():
                 flash(gettext("تم إنشاء سند صرف لعميل/شريك بنجاح"), "success")
                 return redirect(url_for("payments.receipts"))
 
+    except (BusinessRuleError, ValueError) as e:
+        # A malformed date/reference or a refused business state is the user's
+        # mistake — surface the precise reason instead of a crash reference.
+        refuse(e, context=f"voucher submit {direction}/{party_type}", category=ErrorCategory.VALIDATION)
+        return redirect(url_for("payments.create_voucher"))
     except Exception as e:
         flash(
             report_system_error(e, context=f"voucher submit {direction}/{party_type}", logger=current_app.logger),
@@ -1002,7 +1030,18 @@ def view_receipt(**kwargs):
         flash(gettext("ليس لديك صلاحية لعرض هذا السند"), "danger")
         return redirect(url_for("payments.receipts"))
 
-    return render_template("payments/view_receipt.html", receipt=receipt)
+    # A receipt can settle more than one invoice. Show every allocation, not
+    # just the first one the service happened to attach.
+    allocations = (
+        tenant_query(Payment)
+        .filter(
+            Payment.reference_number == receipt.receipt_number,
+            Payment.payment_type == "sale_payment",
+        )
+        .order_by(Payment.created_at.asc())
+        .all()
+    )
+    return render_template("payments/view_receipt.html", receipt=receipt, allocations=allocations)
 
 
 @payments_bp.route("/receipts/<int:id>/print")
@@ -1048,7 +1087,9 @@ def print_receipt(**kwargs):
         default_currency = resolve_default_currency(tenant)
     except Exception:
         default_currency = get_system_default_currency()
-    print_user_name = (
+    # The receiving user is accounting information about the document; keep it
+    # under its own key. The "printed by" audit line uses the logged-in user.
+    document_user_name = (
         receipt.user.get_display_name("ar")
         if receipt.user and hasattr(receipt.user, "get_display_name")
         else (
@@ -1057,6 +1098,7 @@ def print_receipt(**kwargs):
             else (receipt.user.username if receipt.user else "")
         )
     )
+    print_user_name = PrintService._user_context().get("print_user_name") or ""
     amount_in_words = number_to_arabic_words(float(receipt.amount or 0), receipt.currency or default_currency)
     qr_data_url = ""
     if settings and settings.enable_qr_code:
@@ -1075,7 +1117,7 @@ def print_receipt(**kwargs):
                     "c": receipt.currency or default_currency,
                     "d": (receipt.receipt_date.strftime("%Y-%m-%d") if receipt.receipt_date else ""),
                     "co": company.get("name_ar") or (tenant.name_ar if tenant else ""),
-                    "u": print_user_name,
+                    "u": document_user_name,
                     "b": print_branch.name if print_branch else "",
                 }
             )
@@ -1083,9 +1125,10 @@ def print_receipt(**kwargs):
         "receipt": receipt,
         "settings": settings,
         "company": company,
-        "printed_at": datetime.now(),
+        "printed_at": datetime.now(UTC),
         "print_branch": print_branch,
         "print_user_name": print_user_name,
+        "document_user_name": document_user_name,
         "amount_in_words": amount_in_words,
         "qr_data_url": qr_data_url,
         "doc_number": receipt.receipt_number,

@@ -255,13 +255,38 @@ class TestSeedPackages:
             assert pkg is not None and pkg.is_active is True
             assert pkg.tier_level == expected_tier
 
-    def test_idempotent_second_run_updates(self, db_session):
+    def test_idempotent_second_run_does_not_rewrite(self, db_session):
+        from decimal import Decimal
+
+        from models.package import Package
         from services.saas_provisioning_service import seed_packages
 
         seed_packages()
+        pro = Package.query.filter_by(slug="pro").first()
+        # An owner price/limit edit is a business decision, not seed data.
+        pro.price = Decimal("999.99")
+        pro.max_users = 7
+        db_session.commit()
         result = seed_packages()
         assert result["created"] == []
         assert sorted(result["updated"]) == ["basic", "enterprise", "pro"]
+        db_session.refresh(pro)
+        assert pro.price == Decimal("999.99")
+        assert pro.max_users == 7
+
+    def test_reseed_does_not_reenable_disabled_package(self, db_session):
+        from models.package import Package
+        from services.saas_provisioning_service import seed_packages
+
+        seed_packages()
+        basic = Package.query.filter_by(slug="basic").first()
+        basic.is_active = False
+        basic.enable_ai = False
+        db_session.commit()
+        seed_packages()
+        db_session.refresh(basic)
+        assert basic.is_active is False
+        assert basic.enable_ai is False
 
     def test_enterprise_unlimited_minus_one(self, db_session):
         from models.package import Package

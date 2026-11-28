@@ -33,7 +33,10 @@
     <div class="card mb-4">
       <div class="card-header"><h5>{{ t('Items') }}</h5></div>
       <div class="card-body">
-        <div id="lines-container"></div>
+        <div id="transferFormStatus" class="alert alert-danger d-none" role="alert" aria-live="assertive"></div>
+        <div id="lines-container">
+          <p id="transferEmptyState" class="text-muted mb-0" role="status">{{ t('no_products_found') }}</p>
+        </div>
         <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-line-action="add" aria-label="{{ t('Add Item') }}"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('Add Item') }}</button>
       </div>
     </div>
