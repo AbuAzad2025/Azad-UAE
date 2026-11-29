@@ -79,3 +79,16 @@ class TestTFunction:
         from utils.i18n import t
 
         assert t("Hello {name}", name="Ahmad") == "Hello Ahmad"
+
+
+class TestJsTranslationDict:
+    def test_only_client_keys_are_injected(self):
+        from utils.i18n import TRANSLATIONS, js_translation_dict
+
+        injected = js_translation_dict()
+        # A key called from sales-index.js must be available to window.t().
+        assert "page_total" in injected
+        assert injected["page_total"]["ar"] == TRANSLATIONS["page_total"]["ar"]
+        assert all(key in TRANSLATIONS for key in injected)
+        # The point of the subset is to avoid shipping the full ~660 KB map.
+        assert len(injected) < len(TRANSLATIONS) / 10

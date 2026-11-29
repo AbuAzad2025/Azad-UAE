@@ -9402,3 +9402,38 @@ def t(key, **kwargs):
         text = text.format(**kwargs)
 
     return text
+
+
+_JS_KEYS_CACHE: dict[str, dict[str, str]] | None = None
+
+
+def js_translation_dict() -> dict[str, dict[str, str]]:
+    """Return only the translation keys that client-side scripts call.
+
+    ``window.t()`` used to receive no dictionary at all outside the POS
+    layout, so the UI showed raw keys such as ``page_total`` in toasts and
+    placeholders. Injecting the whole ``TRANSLATIONS`` map would cost ~660 KB
+    on every response; this scans the source JS once (cached) and ships the
+    small subset actually referenced by ``window.t`` / ``_t`` / ``_safeT``.
+    Keys that are already literal Arabic strings simply pass through.
+    """
+    global _JS_KEYS_CACHE
+    if _JS_KEYS_CACHE is not None:
+        return _JS_KEYS_CACHE
+
+    import re
+    from pathlib import Path
+
+    js_root = Path(__file__).resolve().parent.parent / "static" / "js"
+    pattern = re.compile(r"""(?:window\.t|_t|_safeT|t)\(\s*["']([^"']{1,80})["']""")
+    keys: set[str] = set()
+    if js_root.is_dir():
+        for source in js_root.rglob("*.js"):
+            if "dist" in source.parts:
+                continue
+            try:
+                keys.update(pattern.findall(source.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError):
+                continue
+    _JS_KEYS_CACHE = {key: TRANSLATIONS[key] for key in keys if key in TRANSLATIONS}
+    return _JS_KEYS_CACHE

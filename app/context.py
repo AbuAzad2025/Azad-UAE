@@ -204,7 +204,7 @@ def register_context_processors(app):
     @app.context_processor
     def utility_processor() -> dict[str, Any]:
         from utils.helpers import format_currency, format_date, format_datetime, format_number, format_time, timeago
-        from utils.i18n import TRANSLATIONS, get_current_language, is_rtl, t
+        from utils.i18n import TRANSLATIONS, get_current_language, is_rtl, js_translation_dict, t
         from utils.number_to_arabic import number_to_arabic_words
         from utils.report_registry import (
             REPORT_CATEGORIES,
@@ -649,4 +649,7 @@ def register_context_processors(app):
             "plan_usage_labels": plan_usage_labels,
             "wa_upgrade_link": wa_upgrade_link,
             "translation_dict": TRANSLATIONS,
+            # Only the keys JavaScript actually calls through window.t(); the
+            # full 660 KB server dictionary would be a render-blocking payload.
+            "js_translation_dict": js_translation_dict(),
         }

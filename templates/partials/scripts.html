@@ -115,6 +115,11 @@
 <script nonce="{{ csp_nonce() }}">
 (function() {
   'use strict';
+  {% if current_user.is_authenticated %}
+  // window.t() needs the dictionary; POS injects its own, app pages get it here.
+  window.I18N_LANG = {{ (session.get('language') or 'ar') | tojson }};
+  window.I18N_TRANSLATIONS = {{ js_translation_dict | tojson }};
+  {% endif %}
   const loaded = new Set();
   
   function loadScript(id) {
