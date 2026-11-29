@@ -15,7 +15,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
+# scripts/ops/auth/ -> repository root is three levels up (the script used
+# to live in scripts/auth/, where two were enough).
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
 
 STORAGE_DIR = os.path.join(os.path.dirname(__file__))
 BASE_URL = os.environ.get("TEST_BASE_URL", "http://localhost:5000")

@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-BUILD_SCRIPT = REPO / "scripts" / "build" / "minify-js.js"
+BUILD_SCRIPT = REPO / "scripts" / "ops" / "build" / "minify-js.js"
 
 
 def test_relative_module_imports_carry_a_content_hash(tmp_path: Path) -> None:
