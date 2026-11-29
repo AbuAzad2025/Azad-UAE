@@ -637,8 +637,8 @@ ALLOWED_ROOT_FILES: frozenset[str] = frozenset(
     {
         "app.py",
         "wsgi.py",
-        # Standalone POS hardware bridge, launched on cashier machines.
-        "pos_hardware_agent.py",
+        # POS hardware bridges live in the hardware/ package (a directory,
+        # skipped by this root-file check), not as a standalone root file.
         "config.py",
         "extensions.py",
         "cli_commands.py",

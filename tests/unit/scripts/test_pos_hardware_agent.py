@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-import pos_hardware_agent as agent
+from hardware import pos_agent as agent
 
 
 class TestEscposBuilder:
