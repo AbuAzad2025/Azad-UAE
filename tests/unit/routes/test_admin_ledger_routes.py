@@ -535,6 +535,19 @@ class TestAdminLedgerApi:
         assert data["statement"] == statement
         assert data["branch_id"] == 2
 
+    def test_api_account_statement_drops_orm_account_for_json(self, ledger_client):
+        account = _mock_account(code="1107", id=17)
+        # GLService returns the GLAccount ORM row inside its statement dict.
+        statement = {"account": MagicMock(), "transactions": [], "closing_balance": 0.0}
+        q = _accounts_query(edit_account=account)
+        with _ledger_patches(accounts_query=q, statement=statement):
+            resp = ledger_client.get("/admin/ledger/api/account-statement/17")
+        assert resp.status_code == 200
+        data = resp.get_json()["data"]
+        assert "account" not in data["statement"]
+        assert data["statement"]["transactions"] == []
+        assert data["account"] == {"code": "1107", "name": account.full_name}
+
 
 class TestAdminLedgerCoverageGaps:
     def test_vaults_helper_calls_scoped_query(self):

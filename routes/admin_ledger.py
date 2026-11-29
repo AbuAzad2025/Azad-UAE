@@ -548,7 +548,12 @@ def api_account_statement(account_id):
     date_from = request.args.get("date_from")
     date_to = request.args.get("date_to")
     branch_id = request.args.get("branch_id", type=int)
-    statement = GLService.get_account_statement(account_id, date_from, date_to, branch_id)
+    statement = GLService.get_account_statement(account_id, date_from, date_to, branch_id) or {}
+    if isinstance(statement, dict):
+        # The service embeds the GLAccount ORM row under "account"; the payload
+        # already exposes code/name from the scoped lookup above, so drop the
+        # ORM object before JSON encoding (it is not serializable).
+        statement = {key: value for key, value in statement.items() if key != "account"}
     return success_response(
         data={
             "account": {"code": account.code, "name": account.full_name},
