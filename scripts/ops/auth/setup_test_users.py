@@ -1,10 +1,10 @@
 """Seed test user accounts for multi-role Playwright / Schemathesis auth.
 
 Usage:
-    python scripts/auth/setup_test_users.py
+    python scripts/ops/auth/setup_test_users.py
 
 Creates one user per role (super_admin, tenant_owner, store_manager, cashier)
-in an isolated test tenant. Exports storage-state JSON files to scripts/auth/
+in an isolated test tenant. Exports storage-state JSON files to scripts/ops/auth/
 for Playwright context injection.
 """
 

@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # Every credential this script uses comes from the environment (or from the
-# gitignored file scripts/local/azad-finance.env). NOTHING is hardcoded here:
+# gitignored file scripts/ops/local/azad-finance.env). NOTHING is hardcoded here:
 # a committed password is a published password, and a committed Flask session
 # key lets anyone forge a session cookie for the running deployment.
 #
@@ -41,11 +41,11 @@ if (Test-Path $LocalEnv) {
 $DbUrl    = $env:DATABASE_URL
 $OwnerKey = $env:OWNER_PASSWORD
 if ([string]::IsNullOrEmpty($DbUrl)) {
-    Write-Host "[!] DATABASE_URL is not set (env or scripts/local/azad-finance.env)"
+    Write-Host "[!] DATABASE_URL is not set (env or scripts/ops/local/azad-finance.env)"
     exit 1
 }
 if ([string]::IsNullOrEmpty($OwnerKey)) {
-    Write-Host "[!] OWNER_PASSWORD is not set (env or scripts/local/azad-finance.env)"
+    Write-Host "[!] OWNER_PASSWORD is not set (env or scripts/ops/local/azad-finance.env)"
     exit 1
 }
 

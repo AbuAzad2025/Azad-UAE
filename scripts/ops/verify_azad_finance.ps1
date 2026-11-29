@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # Every credential this script uses comes from the environment (or from the
-# gitignored file scripts/local/azad-finance.env). NOTHING is hardcoded here:
+# gitignored file scripts/ops/local/azad-finance.env). NOTHING is hardcoded here:
 # a committed password is a published password, and a committed Flask session
 # key lets anyone forge a session cookie for the running deployment.
 #
@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 $Base    = "http://127.0.0.1:5000"
 
 # The owner password is NEVER hardcoded: it comes from the environment (or
-# from the gitignored scripts/local/azad-finance.env).
+# from the gitignored scripts/ops/local/azad-finance.env).
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $LocalEnv = Join-Path $ProjectRoot "scripts\local\azad-finance.env"
 if (Test-Path $LocalEnv) {
@@ -36,7 +36,7 @@ if (Test-Path $LocalEnv) {
 }
 $Owner = $env:OWNER_PASSWORD
 if ([string]::IsNullOrEmpty($Owner)) {
-    Write-Host "[!] OWNER_PASSWORD is not set (env or scripts/local/azad-finance.env)"
+    Write-Host "[!] OWNER_PASSWORD is not set (env or scripts/ops/local/azad-finance.env)"
     exit 1
 }
 

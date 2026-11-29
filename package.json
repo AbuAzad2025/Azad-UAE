@@ -9,7 +9,7 @@
 		"css:purge": "node scripts/lint/purgecss-report.js",
 		"css:build": "postcss \"static/css/*.css\" --dir static/css/dist --config postcss.config.js",
 		"css:minify": "postcss \"static/css/dist/*.css\" --dir static/css/dist --config postcss.config.min.js",
-		"js:minify": "node scripts/build/minify-js.js",
+		"js:minify": "node scripts/ops/build/minify-js.js",
 		"build:assets": "npm run css:build && npm run css:minify && npm run js:minify",
 		"build:prod": "npm run build:assets && npm run css:purge"
 	},

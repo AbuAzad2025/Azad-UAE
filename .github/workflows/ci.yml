@@ -160,7 +160,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      # The cache-busting tests run scripts/build/minify-js.js from a temp dir
+      # The cache-busting tests run scripts/ops/build/minify-js.js from a temp dir
       # with NODE_PATH pointing here; without node_modules they fail on require.
       - name: Install Node dependencies
         run: npm ci --no-audit --no-fund
@@ -1134,7 +1134,7 @@ jobs:
           APP_ENV: testing
           AUTO_MIGRATE: "1"
         run: |
-          python scripts/auth/setup_test_users.py
+          python scripts/ops/auth/setup_test_users.py
       - name: Start app server for tours
         env:
           DATABASE_URL: postgresql://azad_test:azad_test@localhost:5432/azad_test

@@ -143,7 +143,7 @@
 9. ✅ `routes/sales.py` — a malformed sale line is reported to the operator instead of silently dropped.
 10. ✅ `routes/products.py`, `routes/purchases.py`, `routes/sales.py`, `routes/payroll.py`, `routes/assets.py`, `routes/unified_inventory.py`, `routes/payment_vault.py`, `routes/ai_routes/actions.py`, `routes/maintenance.py` — money enters the system as `Decimal`, not `float`.
 11. ✅ `services/payroll_service.py` — `Decimal(str(days_worked))` instead of `Decimal(float)`.
-12. ✅ `scripts/ops/start_azad_finance.ps1`, `scripts/ops/verify_azad_finance.ps1`, `scripts/ops/stop_azad_finance.ps1` — no hardcoded DB password, owner password or session key; all read from the environment (or a gitignored `scripts/local/azad-finance.env`); machine-local paths derived from `$PSScriptRoot`; CSRF stays on unless explicitly disabled. The three files are tracked but carry no secret.
+12. ✅ `scripts/ops/start_azad_finance.ps1`, `scripts/ops/verify_azad_finance.ps1`, `scripts/ops/stop_azad_finance.ps1` — no hardcoded DB password, owner password or session key; all read from the environment (or a gitignored `scripts/ops/local/azad-finance.env`); machine-local paths derived from `$PSScriptRoot`; CSRF stays on unless explicitly disabled. The three files are tracked but carry no secret.
 13. ✅ `models/_constants.py` — `SHOP_COGS` added to the concept registry (store orders failed to post their cost of goods sold).
 
 ### P2 & P3 — Medium / Robustness / Error Handling
@@ -172,11 +172,11 @@
 36. ✅ `utils/i18n.py` — 47 storefront keys added; one suspended-account message added.
 37. ✅ `docs/API_REFERENCE.md` — regenerated (839 live endpoints).
 38. ✅ `scripts/ops/verify_migration_preserves_data.py`, `utils/i18n.py` — `ruff format` applied (the CI Static quality gate was failing on these two files).
-39. ✅ `scripts/local/azad-finance.env.example` — committed template; `scripts/local/*` is gitignored.
+39. ✅ `scripts/ops/local/azad-finance.env.example` — committed template; `scripts/ops/local/*` is gitignored.
 
 ### Files created
 - `utils/numeric_input.py` — strict numeric parsing helper (`parse_decimal_field`, `parse_float_field`, `parse_int_field`).
-- `scripts/local/azad-finance.env.example` — the local configuration template.
+- `scripts/ops/local/azad-finance.env.example` — the local configuration template.
 - `dev/docs/AUDIT_REPORT_2026-11-12.md` — this report.
 
 ---
