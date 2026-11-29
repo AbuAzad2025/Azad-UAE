@@ -225,6 +225,8 @@ class TestCreateScopedBackupGapBranches:
         backup_svc_gap.create_backup.assert_not_called()
 
     def test_tenant_scope_non_global_no_active_tid_aborts(self, client, db_session, backup_svc_gap, mocker):
+        from utils.tenant_orm import TenantIsolationError
+
         _tenant, _branch, user = _make_tenant_branch_user(db_session)
         client.post(
             "/auth/login",
@@ -234,11 +236,13 @@ class TestCreateScopedBackupGapBranches:
         mocker.patch("utils.decorators.is_global_owner_user", return_value=True)
         mocker.patch("utils.auth_helpers.is_global_owner_user", return_value=False)
         mocker.patch("utils.tenanting.get_active_tenant_id", return_value=None)
-        resp = client.post(
-            "/owner/backups/create",
-            data={"scope": "tenant", "tenant_id": "1"},
-        )
-        assert resp.status_code == 403
+        # W5C fails closed loudly: a tenant-scoped request with no resolvable
+        # active tenant raises directly instead of aborting with a generic 403.
+        with pytest.raises(TenantIsolationError, match="No active tenant could be resolved"):
+            client.post(
+                "/owner/backups/create",
+                data={"scope": "tenant", "tenant_id": "1"},
+            )
         backup_svc_gap.create_backup.assert_not_called()
 
     def test_system_scope_non_global_denied(self, client, db_session, backup_svc_gap, mocker):

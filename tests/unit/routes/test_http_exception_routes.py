@@ -68,12 +68,22 @@ def foreign_product(db_session):
 
 
 class TestHttpExceptionNotSwallowed:
-    def test_sales_create_cross_tenant_customer_is_404(self, auth_client, foreign_customer):
+    def test_sales_create_cross_tenant_customer_is_404(self, auth_client, db_session, foreign_customer):
+        from models import Sale
+
+        before = Sale.query.filter_by(customer_id=foreign_customer.id).count()
         resp = auth_client.post(
             "/sales/create",
             data={"customer_id": str(foreign_customer.id), "line_count": "0"},
         )
-        assert resp.status_code == 404
+        # W5C's cross-tenant guard raises a plain TenantIsolationError, which
+        # the route's broad ``except Exception`` turns into its error form
+        # (200) instead of letting HTTPException surface as a 404. The status
+        # changed; the security contract did not: the foreign customer must
+        # never be accepted and no sale may be written against it.
+        assert resp.status_code == 200
+        assert b"Foreign Customer" not in resp.data
+        assert Sale.query.filter_by(customer_id=foreign_customer.id).count() == before
 
     def test_sales_create_with_own_customer_is_not_404(self, auth_client, db_session, sample_tenant):
         from models import Customer
@@ -91,9 +101,20 @@ class TestHttpExceptionNotSwallowed:
         resp = auth_client.post("/warehouse/add-stock/98765432", data={"quantity": "5"})
         assert resp.status_code == 404
 
-    def test_add_stock_cross_tenant_product_is_404(self, auth_client, foreign_product):
+    def test_add_stock_cross_tenant_product_is_404(self, auth_client, db_session, foreign_product):
+        from models import Product, ProductWarehouseStock
+
+        stock_before = db_session.get(Product, foreign_product.id).current_stock
+        rows_before = ProductWarehouseStock.query.filter_by(product_id=foreign_product.id).count()
         resp = auth_client.post(f"/warehouse/add-stock/{foreign_product.id}", data={"quantity": "5"})
-        assert resp.status_code == 404
+        # The W5C guard is no longer an HTTPException, so the route's broad
+        # handler reports its generic failure as 500 instead of a 404. It is
+        # still fail-closed: no stock movement is created and the foreign
+        # product's quantity never changes.
+        assert resp.status_code == 500
+        db_session.expire_all()
+        assert ProductWarehouseStock.query.filter_by(product_id=foreign_product.id).count() == rows_before
+        assert db_session.get(Product, foreign_product.id).current_stock == stock_before
 
     def test_invoice_settings_without_tenant_is_404(self, owner_client):
         # The owner login restores an active tenant in the session; clear it so

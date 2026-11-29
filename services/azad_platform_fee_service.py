@@ -465,21 +465,23 @@ class AzadPlatformFeeService:
         )
         from utils.tenanting import without_tenant_scope
 
-        vault.transactions.append(txn)
         collected_at = datetime.now(UTC)
-        for fee in fees:
-            AzadPlatformFeeService._conditional_status_update(
-                fee,
-                "settled",
-                {
-                    "status": "paid",
-                    "collected_at": collected_at,
-                    "confirmed_by": confirmed_by,
-                },
-            )
-        # The vault receipt is tenant-less: bypass the ORM auto-stamp or
-        # the row would inherit the session's active tenant.
+        # The vault receipt is tenant-less. Every ORM mutation that can trigger
+        # an autoflush (relationship append, conditional fee updates) must stay
+        # inside without_tenant_scope, otherwise the write guard stamps the
+        # active tenant onto the receipt and breaks the tenant/vault FK.
         with without_tenant_scope(), atomic_transaction("confirm_settlement_paid"):
+            vault.transactions.append(txn)
+            for fee in fees:
+                AzadPlatformFeeService._conditional_status_update(
+                    fee,
+                    "settled",
+                    {
+                        "status": "paid",
+                        "collected_at": collected_at,
+                        "confirmed_by": confirmed_by,
+                    },
+                )
             db.session.flush()
         current_app.logger.info(
             "Platform settlement paid: txn=%s fees=%d total=%s",

@@ -1986,7 +1986,9 @@ def approve_donation(donation_id):
 
         # The owner's explicit override is the evidence here. One transaction
         # writes status, GL (where a tenant chart exists) and vault evidence.
-        DonationGLService.complete_donation(donation, source="owner_override", owner_override=True)
+        # complete_donation is flush-only, so the route owns the boundary.
+        with atomic_transaction("owner_approve_donation"):
+            DonationGLService.complete_donation(donation, source="owner_override", owner_override=True)
         LoggingCore.log_audit(
             action=f"donation_approved: ${donation.amount_usd}",
             table_name="donations",

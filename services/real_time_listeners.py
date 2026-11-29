@@ -483,46 +483,90 @@ def _pending_rows(session):
 
 
 def _after_commit_dispatch(session):
-    """Dispatch durable events to the in-memory stream after the commit."""
+    """Dispatch durable events to the in-memory stream after the commit.
+
+    The session passed by ``after_commit`` is in the committed state and must
+    not issue further SQL (SQLAlchemy raises InvalidRequestError). Open a
+    short-lived scoped session via the same engine instead, so the durable
+    rows are read with a fresh transaction. The ORM objects are copied into
+    plain dicts before the session closes.
+    """
     global _has_pending_durable_events
     if not _has_pending_durable_events:
         return
     try:
-        rows = _pending_rows(session)
+        from sqlalchemy.orm import Session as SASession
+
+        # In production `session.bind` is the configured engine. Tests may
+        # pass a lightweight session double without one; fall back to the
+        # Flask-SQLAlchemy engine so the fresh session is never unbound.
+        bind = getattr(session, "bind", None) or db.engine
+        dispatch_session = SASession(bind=bind)
+        try:
+            dispatch_rows = _pending_rows(dispatch_session)
+            # Detach the values we need before closing the fresh session.
+            rows = [
+                {
+                    "id": row.id,
+                    "tenant_id": row.tenant_id,
+                    "user_id": row.user_id,
+                    "action": row.action,
+                    "table_name": row.table_name,
+                    "changes": row.changes,
+                }
+                for row in dispatch_rows
+            ]
+        finally:
+            dispatch_session.close()
     except Exception:
         logger.warning("Failed to dispatch persisted accounting events", exc_info=True)
         return
     _has_pending_durable_events = False
     for row in rows:
-        changes = _decode_changes(row.changes)
-        event_type = changes.get("event_type") or row.table_name or row.action
-        data = dict(changes.get("payload") or {})
-        data.update(
-            {
-                "tenant_id": row.tenant_id,
-                "user_id": row.user_id,
-                "entry_id": data.get("entry_id"),
-                "created_by": row.user_id,
-                "description": _describe(event_type, data),
-            }
-        )
-        accounting_event_stream.emit_event(
-            event_type,
-            data,
-            audit_id=row.id,
-            event_key=changes.get("event_key"),
-            created_at=row.created_at,
-        )
-        _derive_notifications(event_type, data)
+        try:
+            changes = _decode_changes(row["changes"])
+            event_type = changes.get("event_type") or row["table_name"] or row["action"]
+            data = dict(changes.get("payload") or {})
+            data.update(
+                {
+                    "tenant_id": row["tenant_id"],
+                    "user_id": row["user_id"],
+                    "entry_id": data.get("entry_id"),
+                    "created_by": row["user_id"],
+                    "description": _describe(event_type, data),
+                }
+            )
+            accounting_event_stream.emit_event(
+                event_type,
+                data,
+                audit_id=row["id"],
+                event_key=changes.get("event_key"),
+                created_at=data.get("created_at"),
+            )
+            _derive_notifications(event_type, data)
+        except Exception:
+            # External delivery stays best-effort; the durable row already exists.
+            logger.warning("Failed to emit persisted accounting event", exc_info=True)
     if rows:
-        RealTimeAccountingListeners._project_statistics(session)
-        for row in rows:
-            data = dict(_decode_changes(row.changes).get("payload") or {})
-            account_id = data.get("account_id")
-            if account_id is not None and (
-                row.table_name in {"journal_line_created", "account_updated", "account_balance_updated"}
-            ):
-                RealTimeAccountingListeners._project_account_balance(session, account_id, row.tenant_id)
+        # Projections also need a fresh session — the committing session is
+        # unusable after after_commit. Use another short-lived session.
+        try:
+            projection_session = SASession(bind=getattr(session, "bind", None) or db.engine)
+            try:
+                RealTimeAccountingListeners._project_statistics(projection_session)
+                for row in rows:
+                    data = dict(_decode_changes(row["changes"]).get("payload") or {})
+                    account_id = data.get("account_id")
+                    if account_id is not None and (
+                        row["table_name"] in {"journal_line_created", "account_updated", "account_balance_updated"}
+                    ):
+                        RealTimeAccountingListeners._project_account_balance(
+                            projection_session, account_id, row["tenant_id"]
+                        )
+            finally:
+                projection_session.close()
+        except Exception:
+            logger.warning("Failed to project persisted accounting events", exc_info=True)
 
 
 class AccountingEventStream:
@@ -635,7 +679,18 @@ class AccountingEventStream:
         for persisted in self._persisted_events(max(limit, _PERSISTED_FETCH_LIMIT)):
             if persisted.get("event_key") not in keys:
                 combined.append(persisted)
-        visible = self._visible(combined)
+        # A single audit row can arrive both from after_commit dispatch and
+        # from the persisted read; keep exactly one copy per audit id.
+        seen_audit_ids: set[int] = set()
+        deduped = []
+        for combined_event in combined:
+            audit_id = combined_event.get("audit_id")
+            if audit_id is not None:
+                if audit_id in seen_audit_ids:
+                    continue
+                seen_audit_ids.add(audit_id)
+            deduped.append(combined_event)
+        visible = self._visible(deduped)
         visible.sort(key=lambda event: str(event.get("timestamp") or ""), reverse=True)
         return visible[:limit]
 

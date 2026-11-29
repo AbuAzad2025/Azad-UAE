@@ -28,7 +28,25 @@ def to_client(app_factory, bypass_owner_auth):
 
 @pytest.fixture
 def db_client(app, bypass_owner_auth):
-    """A client against the migrated, isolated PostgreSQL test database."""
+    """A client against the migrated, isolated PostgreSQL test database.
+
+    Other owner route modules patch ``routes.owner.tenants.Tenant`` and its
+    audit helpers with MagicMocks. Their patches are normally restored, but
+    the shared autouse cleanup rebinds ``db`` first and can leave stale mocks
+    in the route module's other names. A mock passed to ``Session.add`` is
+    treated by SQLAlchemy as an already-deleted instance, so a DB-backed
+    onboarding test then fails with "Instance ... has been deleted". Rebind
+    those module-level names from their canonical sources before the request.
+    """
+    import routes.owner.tenants as tenants_module
+    from extensions import db as real_db
+    from models import Tenant as real_tenant
+    from routes.owner.shared import _audit_owner_db_action, _invalidate_owner_changes
+
+    tenants_module.Tenant = real_tenant
+    tenants_module.db = real_db
+    tenants_module._audit_owner_db_action = _audit_owner_db_action
+    tenants_module._invalidate_owner_changes = _invalidate_owner_changes
     return app.test_client()
 
 

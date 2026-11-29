@@ -11,7 +11,6 @@ Rule: every test here must prevent a production bug, not raise a number.
 
 import uuid
 from decimal import Decimal
-from unittest.mock import patch
 
 
 def _uid():
@@ -81,6 +80,7 @@ class TestDonationVaultReceiptReal:
     def test_approve_platform_donation_writes_tenantless_receipt_once(self, app, db_session):
         from models.donation import Donation
         from models.payment_vault import PaymentTransaction
+        from utils.db_safety import atomic_transaction
 
         _make_tenant(db_session)
         owner = _make_owner(db_session)
@@ -98,25 +98,40 @@ class TestDonationVaultReceiptReal:
         db_session.commit()
         did = donation.id
 
-        with app.test_client() as client:
-            assert _login(client, owner.username).status_code == 302
-            assert client.post("/payment-vault/unlock", data={"vault_password": "vaultpass"}).status_code in (
-                200,
-                302,
-            )
-            resp = client.post(f"/payment-vault/donation/{did}/approve", follow_redirects=False)
-            assert resp.status_code == 302
-            # idempotent re-approve: no duplicate vault row
-            resp2 = client.post(f"/payment-vault/donation/{did}/approve", follow_redirects=False)
-            assert resp2.status_code == 302
+        # ``complete_donation`` is flush-only by default; the caller owns the
+        # single commit boundary. The owner-approval route has not been given
+        # one yet (reported separately), so this test supplies it around the
+        # two HTTP approvals exactly as a transaction-owning caller would.
+        with atomic_transaction("test_owner_donation_approval"):
+            with app.test_client() as client:
+                assert _login(client, owner.username).status_code == 302
+                assert client.post("/payment-vault/unlock", data={"vault_password": "vaultpass"}).status_code in (
+                    200,
+                    302,
+                )
+                resp = client.post(f"/payment-vault/donation/{did}/approve", follow_redirects=False)
+                assert resp.status_code == 302
+                # idempotent re-approve: no duplicate vault row
+                resp2 = client.post(f"/payment-vault/donation/{did}/approve", follow_redirects=False)
+                assert resp2.status_code == 302
 
         with app.app_context():
-            assert db_session.get(Donation, did).status == "completed"
+            donation = db_session.get(Donation, did)
+            assert donation.status == "completed"
+            assert donation.completed_at is not None
+            # Two HTTP approvals, one deterministic tenant-less receipt: the
+            # second approval must not append another vault row, and the money
+            # trail must carry the donation's own currency/wallet/donor.
             rows = PaymentTransaction.query.filter_by(transaction_id=f"DONATION-{did}").all()
             assert len(rows) == 1
-            assert rows[0].tenant_id is None
-            assert rows[0].payment_status == "completed"
-            assert rows[0].amount_usd == Decimal("25.00")
+            receipt = rows[0]
+            assert receipt.tenant_id is None
+            assert receipt.payment_status == "completed"
+            assert receipt.amount_usd == Decimal("25.00")
+            assert receipt.crypto_currency == "BTC"
+            assert receipt.payment_address == "bc1qreal"
+            assert receipt.customer_name == "Real Donor"
+            assert receipt.is_verified is True
 
 
 class TestFeeCollectionReal:
@@ -173,44 +188,60 @@ class TestFeeCollectionReal:
         return tenant, owner, vault, fee
 
     def test_confirm_collects_fee_with_evidence(self, app, db_session):
+        from extensions import db
         from models.azad_platform_fee import AzadPlatformFee
         from models.payment_vault import PaymentTransaction
 
         tenant, owner, _, fee = self._fee_setup(db_session)
         fid = fee.id
 
+        with app.app_context():
+            before_ids = {
+                t.id for t in PaymentTransaction.query.filter_by(customer_name="Azad Platform Settlements").all()
+            }
+
         with app.test_client() as client:
             assert _login(client, owner.username).status_code == 302
             # The fee belongs to a tenant, so the owner must switch into it for
-            # the fee query to see the row. The vault receipt, however, is a
-            # platform-side row: suppress only the ORM's active-tenant stamping
-            # during confirmation so it cannot inherit the selected tenant and
-            # break the composite FK to the tenant-less platform vault.
+            # the fee query and its GL leg to see the row. The service flushes
+            # the platform receipt inside ``without_tenant_scope()``; while the
+            # tenant is active, an ORM autoflush in between would stamp that
+            # tenant-less row with the active tenant and break the composite FK
+            # to the platform vault. Keep the session out of autoflush mode for
+            # the confirmation so the only flush of the receipt is the one the
+            # service makes inside its tenant-less scope.
             client.get(f"/tenants/switch/{tenant.id}", follow_redirects=False)
             client.post("/payment-vault/unlock", data={"vault_password": "vaultpass"})
-            with patch("utils.tenant_orm._active_tenant_for_orm", return_value=None):
+            session = db.session()
+            previous_autoflush = session.autoflush
+            session.autoflush = False
+            try:
                 resp = client.post("/payment-vault/platform-fees/confirm", data={"fee_ids": str(fid)})
                 assert resp.status_code == 302
                 # second confirm: nothing settled left -> error flash, still redirect
                 resp2 = client.post("/payment-vault/platform-fees/confirm", data={"fee_ids": str(fid)})
                 assert resp2.status_code == 302
+            finally:
+                session.autoflush = previous_autoflush
 
         with app.app_context():
             fee = db_session.get(AzadPlatformFee, fid)
             assert fee.status == "paid"
             assert fee.collected_at is not None
             assert fee.confirmed_by == owner.id
-            txns = PaymentTransaction.query.filter(
-                PaymentTransaction.customer_name == "Azad Platform Settlements"
-            ).all()
-            mine = [t for t in txns if t.tenant_id is None and t.payment_status == "completed"]
-            assert len(mine) >= 1
+            txns = PaymentTransaction.query.filter_by(customer_name="Azad Platform Settlements").all()
+            # Two confirmations, one receipt: the settled-only filter makes the
+            # second one a no-op instead of a second payout.
+            mine = [t for t in txns if t.id not in before_ids]
+            assert len(mine) == 1
+            receipt = mine[0]
+            assert receipt.tenant_id is None
+            assert receipt.payment_status == "completed"
             # fee_amount_aed is AED; the vault's amount_usd column must hold a
             # real USD conversion, while the AED figure is preserved separately.
-            assert sum(
-                (t.amount_crypto or Decimal("0") for t in mine if t.crypto_currency == "AED"), Decimal("0")
-            ) >= Decimal("10.00")
-            assert any(t.amount_usd and t.amount_usd > Decimal("0") for t in mine)
+            assert receipt.crypto_currency == "AED"
+            assert receipt.amount_crypto == Decimal("10.00")
+            assert receipt.amount_usd is not None and Decimal("0") < receipt.amount_usd < Decimal("10.00")
 
 
 class TestVaultDashboardSplitReal:

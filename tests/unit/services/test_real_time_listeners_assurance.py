@@ -14,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 
@@ -845,6 +846,13 @@ class TestPersistenceAgainstDatabase:
         from models.audit import AuditLog
         from services.real_time_listeners import accounting_event_stream
 
+        # The shared stream accumulates events from earlier unit tests; start
+        # from a clean projection so this test asserts only its own row.
+        accounting_event_stream.events.clear()
+        accounting_event_stream.listeners.clear()
+        accounting_event_stream._last_seen_event_id = 0
+        key = f"endpoint-key-{uuid4().hex}"
+
         row = AuditLog(
             tenant_id=sample_tenant.id,
             user_id=None,
@@ -853,21 +861,28 @@ class TestPersistenceAgainstDatabase:
             record_id=42,
             changes={
                 "schema": 1,
-                "event_key": "endpoint-key",
+                # Unique per run so a reused test DB (PYTEST_KEEP_TEST_DB)
+                # cannot make stale rows from earlier runs inflate the count.
+                "event_key": key,
                 "event_type": "journal_entry_created",
                 "payload": {"entry_id": 42, "entry_number": "JE-42", "description": " persisted"},
             },
         )
         db_session.add(row)
         db_session.commit()
-        events = accounting_event_stream.get_recent_events(20)
-        persisted = [event for event in events if event.get("event_key") == "endpoint-key"]
+        events = accounting_event_stream.get_recent_events(100)
+        # A reused test DB holds events from earlier runs with the same type;
+        # identify this test's row by its unique event key, not by type.
+        persisted = [event for event in events if event.get("event_key") == key]
         assert len(persisted) == 1
         assert persisted[0]["tenant_id"] == sample_tenant.id
         assert persisted[0]["user_id"] is None
         assert persisted[0]["type"] == "journal_entry_created"
         assert persisted[0]["data"]["entry_id"] == 42
-        assert accounting_event_stream.get_events_by_type("journal_entry_created")
+        assert any(
+            event.get("event_key") == key
+            for event in accounting_event_stream.get_events_by_type("journal_entry_created")
+        )
 
     def test_after_commit_dispatch_reads_real_rows(self, db_session, sample_tenant, mocker, reset_cursor):
         from models.audit import AuditLog
