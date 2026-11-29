@@ -406,7 +406,7 @@
 
     // The "no cheques" state renders a single colspan cell. DataTables
     // requires every body row to have the same number of cells as the header
-    // and throws (_DT_CellIndex) otherwise, leaving the table uninitialised.
+    // and throws (_DT_CellIndex) otherwise, leaving the table uninitialized.
     // Leave the empty table as plain HTML and keep the print button inert.
     const columnCount = $table.find('thead th').length;
     const hasDataRow = $table.find('tbody tr').toArray().some(
