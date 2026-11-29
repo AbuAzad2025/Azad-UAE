@@ -245,6 +245,7 @@ function pageHTML(withModal = true, customerValue = '') {
     <form id="saleForm">
       <input type="hidden" name="csrf_token" value="t">
       <select id="customer_id"><option value="">-</option></select>
+      <select id="warehouse_id"><option value="3">Main</option></select>
       <div id="linesContainer"></div>
       <input type="hidden" id="line_count" value="0" name="line_count">
       <input name="discount_amount" value="0">
@@ -870,7 +871,7 @@ describe('sales-enhanced.js deep behaviors', () => {
 		expect(azadStubs.showLoading).toHaveBeenCalled();
 		const ajax = global.$.ajaxHandlers.at(-1);
 		expect(ajax.url).toBe('/sales/api/get-price');
-		expect(ajax.data).toEqual({ product_id: '55', customer_id: '9' });
+		expect(ajax.data).toEqual({ product_id: '55', customer_id: '9', warehouse_id: '3' });
 
 		ajax.success({
 			data: {

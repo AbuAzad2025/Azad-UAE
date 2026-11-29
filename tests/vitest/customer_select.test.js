@@ -181,6 +181,13 @@ describe('customer-select.js', () => {
     const res = cfg.ajax.processResults([{ id: 1, name: 'P', code: 'C1', price: 10, stock: 5 }]);
     expect(res.results[0].text).toContain('C1');
     expect(res.results[0].code).toBe('C1');
+    // The live endpoint answers with {data: [...], success: true}.
+    const wrapped = cfg.ajax.processResults({
+      data: [{ id: 2, name: 'Visual QA Product', code: 'SKU-1', price: 100, stock: 5 }],
+      success: true,
+    });
+    expect(wrapped.results).toHaveLength(1);
+    expect(wrapped.results[0].text).toContain('Visual QA Product');
   });
 
   it('destroys existing select2 before re-initializing', async () => {

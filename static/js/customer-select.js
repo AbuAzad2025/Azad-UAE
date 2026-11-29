@@ -151,7 +151,9 @@
 							page: params.page || 1,
 						}),
 						processResults: (data) => {
-							const items = Array.isArray(data) ? data : data.results || [];
+							// /products/api/search wraps rows in {data: [...], success: true};
+							// accept the bare array and the Select2 {results: [...]} shape too.
+							const items = Array.isArray(data) ? data : data?.data || data.results || [];
 							const results = {
 								results: items.map((item) => ({
 									id: item.id,

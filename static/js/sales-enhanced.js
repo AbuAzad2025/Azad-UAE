@@ -200,6 +200,9 @@ function addLine() {
 				data: {
 					product_id: selectedData.id,
 					customer_id: customerId,
+					// The endpoint checks branch access on the chosen warehouse;
+					// omitting it makes every price/stock lookup answer 403.
+					warehouse_id: $("#warehouse_id").val(),
 				},
 				success: (response) => {
 					const data = response?.data ? response.data : response;
@@ -320,6 +323,7 @@ function _loadProductPrice(index) {
 		data: {
 			product_id: productId,
 			customer_id: customerId,
+			warehouse_id: $("#warehouse_id").val(),
 		},
 		success: (response) => {
 			const data = response?.data ? response.data : response;

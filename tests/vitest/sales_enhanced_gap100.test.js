@@ -240,6 +240,7 @@ function pageHTML() {
 	return `
     <form id="saleForm">
       <select id="customer_id"><option value="">-</option><option value="9">Sara</option></select>
+      <select id="warehouse_id"><option value="4">Main</option></select>
       <div id="linesContainer"></div>
       <input type="hidden" id="line_count" value="0" name="line_count">
       <input name="discount_amount" value="0">
@@ -337,6 +338,7 @@ describe("sales-enhanced.js gap100", () => {
 		const select = document.querySelector("#line_0 select.product-select");
 		emitSelect2Select(select, { id: 7, price: 99 });
 		await wait();
+		expect(global.$.ajaxHandlers.at(-1).data.warehouse_id).toBe("4");
 		global.$.ajaxHandlers.at(-1).error();
 		await wait();
 		expect(document.getElementById("price_0").value).toBe("99.00");
@@ -372,6 +374,7 @@ describe("sales-enhanced.js gap100", () => {
 		window.loadProductPrice(0);
 		const ajax = global.$.ajaxHandlers.at(-1);
 		expect(ajax.url).toBe("/sales/api/get-price");
+		expect(ajax.data.warehouse_id).toBe("4");
 		ajax.success({
 			data: {
 				price: 200,

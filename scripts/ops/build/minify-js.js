@@ -41,9 +41,31 @@ function addImportHashes(code, relPath, hashes) {
   });
 }
 
+// The minifier was moved from scripts/build to scripts/ops/build; __dirname
+// is therefore one level deeper. Pick the candidate that actually contains
+// JS sources (the legacy path works for the cache-busting unit tests, which
+// copy this script into <tmp>/scripts/build).
+function findSourceDir() {
+  const candidates = [
+    path.resolve(__dirname, "../../static/js"),
+    path.resolve(__dirname, "../../../static/js"),
+  ];
+  let best = candidates[0];
+  let bestCount = -1;
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue;
+    const count = getFiles(candidate).length;
+    if (count > bestCount) {
+      best = candidate;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 async function main() {
-  const srcDir = path.resolve(__dirname, "../../static/js");
-  const outDir = path.resolve(__dirname, "../../static/js/dist");
+  const srcDir = findSourceDir();
+  const outDir = path.resolve(srcDir, "dist");
 
   fs.mkdirSync(outDir, { recursive: true });
 

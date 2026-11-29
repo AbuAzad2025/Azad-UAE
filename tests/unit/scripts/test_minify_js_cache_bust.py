@@ -39,6 +39,25 @@ def test_relative_module_imports_carry_a_content_hash(tmp_path: Path) -> None:
     assert f"dep.js?v={digest}" in main
 
 
+def test_build_works_from_installed_scripts_ops_build_location(tmp_path: Path) -> None:
+    """The committed tool lives at scripts/ops/build, one level deeper."""
+    build_dir = tmp_path / "scripts" / "ops" / "build"
+    build_dir.mkdir(parents=True)
+    shutil.copy(BUILD_SCRIPT, build_dir / "minify-js.js")
+
+    src_dir = tmp_path / "static" / "js" / "pos"
+    src_dir.mkdir(parents=True)
+    (src_dir / "main.js").write_text("console.log('installed');\n", encoding="utf-8")
+
+    env = os.environ.copy()
+    env["NODE_PATH"] = str(REPO / "node_modules")
+    subprocess.run(["node", str(build_dir / "minify-js.js")], check=True, env=env, capture_output=True)
+
+    output = tmp_path / "static" / "js" / "dist" / "pos" / "main.js"
+    assert output.exists()
+    assert "installed" in output.read_text(encoding="utf-8")
+
+
 def test_hash_changes_when_a_dependency_changes(tmp_path: Path) -> None:
     build_dir = tmp_path / "scripts" / "build"
     build_dir.mkdir(parents=True)
