@@ -638,8 +638,13 @@ jobs:
       # and the scan destroyed its own findings. Run 36824832100 failed repo-security
       # with no retrievable SARIF for exactly that reason - a security gate that
       # cannot tell you what it found.
+      # Best-effort only: the scan above is the enforcement gate (exit-code 1).
+      # The SARIF upload needs GitHub Code Scanning enabled in repo settings;
+      # when it is not, upload-sarif fails and must not fail the whole gate —
+      # the findings are still in trivy-results.sarif and the job log.
       - name: Upload Trivy results to GitHub Security
         if: always()
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: 'trivy-results.sarif'
