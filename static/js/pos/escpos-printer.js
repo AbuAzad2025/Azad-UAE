@@ -141,7 +141,7 @@ function _lineBytes(text, { align = "left", bold = false, double = false, encodi
 
 /**
  * Build a full receipt as a Uint8Array: init, lines, optional drawer pulse,
- * optional cut. Mirrors scripts/ops/hardware_agent/pos_hardware_agent.py.
+ * optional cut. Mirrors pos_hardware_agent.py.
  */
 function buildReceiptBytes(content = {}) {
 	const bytes = [...CMD_INIT];

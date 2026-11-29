@@ -19,7 +19,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scripts.ops.hardware_agent import pos_hardware_agent as agent
+import pos_hardware_agent as agent
 from services import pos_terminal_service as pts
 from utils.pos_helpers import (
     build_print_tickets,

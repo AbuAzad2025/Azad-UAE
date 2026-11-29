@@ -279,7 +279,7 @@ AZADEXA ERP هو نظام متكامل لإدارة الموارد المؤسس�
 
 | المكوّن | الملف / المسار | الوظيفة |
 |---|---|---|
-| وكيل الأجهزة | `scripts/ops/hardware_agent/pos_hardware_agent.py` | جسر محلي للطابعات والدرج عبر ESC/POS |
+| وكيل الأجهزة | `pos_hardware_agent.py` | جسر محلي للطابعات والدرج عبر ESC/POS |
 | إعدادات الطابعات | `/pos/settings/printers` | تعريف الطابعات وأدوارها وتوجيه الفئات |
 | توزيع التذاكر | `GET /pos/api/sale/<id>/print-tickets` | تقسيم الفاتورة إلى تذاكر حسب الدور |
 | الميزان | `static/js/pos/scale-serial.js` | قراءة الوزن عبر Web Serial |
@@ -294,7 +294,7 @@ AZADEXA ERP هو نظام متكامل لإدارة الموارد المؤسس�
 **التشغيل:**
 
 ```bash
-python scripts/ops/hardware_agent/pos_hardware_agent.py
+python pos_hardware_agent.py
 ```
 
 - تغيير المنفذ: متغير البيئة `POS_HARDWARE_AGENT_PORT`
@@ -428,7 +428,7 @@ python scripts/ops/hardware_agent/pos_hardware_agent.py
 
 1. ☐ جهاز كاشير بمتصفح Chrome/Edge حديث، يفتح النظام عبر HTTPS أو `http://localhost`
 2. ☐ طابعة حرارية على نفس الشبكة (دوّن IP — مثلاً `192.168.1.50`) أو USB
-3. ☐ شغّل الوكيل على الكاشير: `python scripts/ops/hardware_agent/pos_hardware_agent.py`
+3. ☐ شغّل الوكيل على الكاشير: `python pos_hardware_agent.py`
 4. ☐ تحقق: افتح `http://127.0.0.1:8567/status` — يجب أن يرد JSON
 
 **ب. الإقران:**
