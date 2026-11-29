@@ -613,6 +613,9 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      # Trivy's SARIF uploader queries the current workflow run to attach
+      # results; without `actions: read` that API call 403s and fails the job.
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:

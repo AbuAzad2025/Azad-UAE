@@ -13,6 +13,9 @@ venv/
 .venv-st/
 ENV/
 build/
+# The POS asset minifier is a committed build tool (not a generated artifact).
+!scripts/ops/build/
+!scripts/ops/build/minify-js.js
 develop-eggs/
 dist/
 downloads/
