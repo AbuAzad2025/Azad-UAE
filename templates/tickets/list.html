@@ -70,5 +70,17 @@
 {% endblock %}
 {% block extra_js %}
 {% include 'partials/datatables_assets.html' %}
-<script nonce="{{ csp_nonce() }}">$(document).ready(()=> {if($.fn.DataTable&&!$.fn.DataTable.isDataTable('#ticketsTable')){$('#ticketsTable').DataTable({language:{url:"{{ url_for("static", filename=("datatables/Arabic.json" if is_rtl else "datatables/English.json")) }}"},pageLength:25})}});</script>
+<script nonce="{{ csp_nonce() }}">
+$(document).ready(() => {
+  const $table = $('#ticketsTable');
+  if (!$.fn.DataTable || $.fn.DataTable.isDataTable($table)) return;
+  // The empty state is one colspan cell; DataTables needs a cell per header.
+  const columns = $table.find('thead th').length;
+  const hasDataRow = $table.find('tbody tr').toArray().some(
+    (row) => row.querySelectorAll('td, th').length === columns
+  );
+  if (!hasDataRow) return;
+  $table.DataTable({language:{url:"{{ url_for("static", filename=("datatables/Arabic.json" if is_rtl else "datatables/English.json")) }}"},pageLength:25});
+});
+</script>
 {% endblock %}
