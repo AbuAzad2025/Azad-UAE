@@ -72,6 +72,9 @@ a.btn.btn-outline-secondary span {
 <div class="card">
   <form class="needs-validation customer-create-form" method="POST" action="{{ url_for('customers.create') }}" novalidate>
     {{ form.hidden_tag() }}
+    {# This form is posted natively (no AJAX wrapper), so it needs its own
+       CSRF field; form.hidden_tag() renders nothing for this plain form. #}
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
     <div class="card-body">
       <div class="row">
         <div class="col-md-6">

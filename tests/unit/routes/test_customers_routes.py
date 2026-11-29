@@ -51,6 +51,8 @@ class TestCustomersCrud:
         assert resp.status_code == 200
         # Check form renders
         assert b"name" in resp.data.lower() or b"Name" in resp.data
+        # Native POST form: it must carry its own CSRF field in production.
+        assert b'name="csrf_token"' in resp.data
 
     def test_create_post_success(self, auth_client, db_session, test_factory, sample_user):
         client = auth_client
