@@ -35,6 +35,7 @@ def _mock_entry(**kwargs):
     line = MagicMock()
     line.account.code = "1100"
     line.account.full_name = "Cash"
+    line.account.is_header = False
     line.debit = Decimal("100")
     line.credit = Decimal("0")
     line.description = "line"
@@ -147,14 +148,24 @@ class TestUpdateEntry:
                 1,
             )
 
-    def test_commits_on_success(self, mocker):
+    def test_flushes_on_success_without_committing(self, mocker):
         entry = _mock_entry()
         mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
         mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
         mock_db = mocker.patch("services.advanced_journal_manager.db")
         result = AdvancedJournalEntryManager.update_entry(1, {"description": "new"}, 1)
         mock_db.session.flush.assert_called_once()
+        mock_db.session.commit.assert_not_called()
         assert result is entry
+
+    def test_deprecated_commit_false_still_flushes_without_committing(self, mocker):
+        entry = _mock_entry()
+        mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
+        mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
+        mock_db = mocker.patch("services.advanced_journal_manager.db")
+        AdvancedJournalEntryManager.update_entry(1, {"description": "new"}, 1, commit=False)
+        mock_db.session.flush.assert_called_once()
+        mock_db.session.commit.assert_not_called()
 
     def test_rolls_back_on_commit_failure(self, mocker):
         entry = _mock_entry()
@@ -276,30 +287,44 @@ class TestApproveEntry:
             AdvancedJournalEntryManager.approve_entry(1, 1)
 
     def test_rejects_unbalanced(self, mocker):
+        from services.advanced_journal_manager import JournalValidationError
+        from services.gl_posting import GlPostingError
+
         entry = _mock_entry(status="draft")
         entry.lines[0].debit = Decimal("200")
         mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
         mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
+        post = mocker.patch.object(AdvancedJournalEntryManager, "post_entry")
         mocker.patch("services.advanced_journal_manager.db")
-        AdvancedJournalEntryManager.approve_entry(1, 1)
-        # validate_entry catches balance errors and sets status='error' instead of raising
+        with pytest.raises(JournalValidationError, match="validation_errors") as excinfo:
+            AdvancedJournalEntryManager.approve_entry(1, 1)
+        # validate_entry catches balance errors and sets status='error'; the
+        # approval must then refuse to post instead of reporting success.
         assert entry.status == "error"
+        assert "Balance" in entry.validation_errors
+        assert "Balance" in str(excinfo.value)
+        assert isinstance(excinfo.value, ValueError)
+        assert isinstance(excinfo.value, GlPostingError)
+        post.assert_not_called()
 
     def test_validates_entry(self, mocker):
         credit_line = MagicMock()
         credit_line.debit = Decimal("0")
         credit_line.credit = Decimal("100")
+        credit_line.account.is_header = False
         entry = _mock_entry(status="draft", lines=[_mock_entry().lines[0], credit_line])
         mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
         mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
         mocker.patch("services.advanced_journal_manager.db")
         result = AdvancedJournalEntryManager.approve_entry(1, 1, "ok")
         assert result is entry
+        assert entry.status == "posted"
 
     def test_approve_rollback_on_commit_failure(self, mocker):
         credit_line = MagicMock()
         credit_line.debit = Decimal("0")
         credit_line.credit = Decimal("100")
+        credit_line.account.is_header = False
         entry = _mock_entry(status="draft", lines=[_mock_entry().lines[0], credit_line])
         mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
         mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")

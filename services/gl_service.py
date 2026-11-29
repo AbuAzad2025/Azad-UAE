@@ -500,7 +500,7 @@ class GLService:
         entry.total_debit = total_debit
         entry.total_credit = total_credit
 
-        if abs(total_debit - total_credit) > Decimal("0.001"):
+        if abs(total_debit - total_credit) > gl_helpers.balance_tolerance(currency):
             from services.gl_posting import UnbalancedJournalEntryError
 
             log_financial(
@@ -1474,7 +1474,7 @@ class GLService:
         # A trial balance that does not balance is not a report to render — it
         # is evidence of a posting defect. Refuse it instead of showing totals
         # that look plausible while the ledger is broken.
-        if abs(total_debit - total_credit) > Decimal("0.001"):
+        if abs(total_debit - total_credit) > gl_helpers.balance_tolerance():
             raise ValueError(gettext(f"ميزان المراجعة غير متوازن: مدين {total_debit} ≠ دائن {total_credit}."))
 
         return {
@@ -2361,7 +2361,7 @@ class FiscalYearService:
         # close even when the entry itself passed the posting gateway.
         for check_code, bal, account_type, debit, credit in closing_checks:
             remaining = bal - debit + credit if account_type == "revenue" else bal + debit - credit
-            if abs(remaining) > Decimal("0.001"):
+            if abs(remaining) > gl_helpers.balance_tolerance():
                 raise ValueError(gettext(f"إقفال السنة المالية لم يُصفر حساب {check_code}: المتبقي {remaining}."))
 
         # Lock all periods for the fiscal year (redundant safety)

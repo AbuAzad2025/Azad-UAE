@@ -99,6 +99,7 @@ class TestStripeWebhook:
             tenant_id=3,
             package_id=4,
             duration_type="annual",
+            commit=False,
             purchase_id=17,
         )
 
@@ -116,6 +117,7 @@ class TestStripeWebhook:
             tenant_id=3,
             package_id=4,
             duration_type="annual",
+            commit=False,
             require_purchase=True,
         )
 
@@ -239,6 +241,7 @@ class TestGenericWebhook:
             tenant_id=3,
             package_id=4,
             duration_type="monthly",
+            commit=False,
             require_purchase=True,
         )
 
@@ -263,6 +266,7 @@ class TestGenericWebhook:
             tenant_id=3,
             package_id=4,
             duration_type="monthly",
+            commit=False,
             purchase_id=21,
         )
 

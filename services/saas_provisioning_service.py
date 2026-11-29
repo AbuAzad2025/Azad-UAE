@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import calendar
 import logging
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
 from flask_babel import gettext
@@ -231,13 +232,17 @@ class SaaSProvisioningService:
         purchase_id: int | None = None,
         require_purchase: bool = False,
         owner_override: bool = False,
-        commit: bool = True,
+        commit: bool = False,
     ) -> dict:
         """Activate a package onto a tenant.
 
         ``purchase_id`` / ``require_purchase`` prove ownership of the tenant
         and package; a gateway-verified status is additionally required unless
         ``owner_override`` is passed by an owner acting through a route.
+
+        Flush-only by default: the caller (route, webhook or scheduler) owns the
+        commit boundary. A standalone caller may pass ``commit=True`` to get
+        exactly one boundary around this activation.
         """
         from models.package import Package, PackagePurchase
         from models.tenant import Tenant
@@ -324,13 +329,10 @@ class SaaSProvisioningService:
 
         package.apply_to_tenant(tenant)
 
-        # A caller that already owns a transaction (tenant onboarding) asks for
-        # a flush only, so activation cannot commit half of that boundary.
-        # Standalone callers keep the historical single-step commit.
-        if commit:
-            with atomic_transaction("saas_provisioning_activate"):
-                db.session.flush()
-        else:
+        # Default: flush only. The caller owns the boundary, so activation can
+        # never commit half of a larger operation. ``commit=True`` is the
+        # standalone entry point and opens exactly one boundary here.
+        with atomic_transaction("saas_provisioning_activate") if commit else nullcontext():
             db.session.flush()
 
         logger.info(
@@ -360,13 +362,15 @@ class SaaSProvisioningService:
         }
 
     @staticmethod
-    def sync_tenant_package_flags(tenant_id: int, *, commit: bool = True) -> list[str]:
+    def sync_tenant_package_flags(tenant_id: int, *, commit: bool = False) -> list[str]:
         """Backfill a tenant's module flags *and limits* from its active Package.
 
         Safe for existing tenants: only columns with a real package counterpart
         are touched, and the flag the owner can override per tenant
         (allow_custom_integrations) is deliberately skipped. Idempotent.
-        Pass ``commit=False`` when the caller already owns the transaction.
+
+        Flush-only by default; pass ``commit=True`` only when this is the
+        standalone entry point (exactly one boundary is then opened here).
         """
         from models.package import TENANT_FLAG_COLUMNS, TENANT_LIMIT_COLUMNS, Package
         from models.tenant import Tenant
@@ -396,10 +400,7 @@ class SaaSProvisioningService:
                 setattr(tenant, col, value)
                 changed.append(col)
         if changed:
-            if commit:
-                with atomic_transaction("sync_tenant_package_flags"):
-                    db.session.flush()
-            else:
+            with atomic_transaction("sync_tenant_package_flags") if commit else nullcontext():
                 db.session.flush()
         return changed
 
@@ -463,7 +464,8 @@ class SaaSProvisioningService:
         return True
 
     @staticmethod
-    def activate_demo_tenant(tenant_id: int) -> dict:
+    def activate_demo_tenant(tenant_id: int, *, commit: bool = False) -> dict:
+        """Activate the demo package; flush-only unless ``commit=True``."""
         from models.package import Package
 
         demo = Package.query.filter_by(slug="demo", is_active=True).first()
@@ -476,6 +478,7 @@ class SaaSProvisioningService:
             tenant_id=tenant_id,
             package_id=demo.id,
             duration_type="trial",
+            commit=commit,
         )
 
     @staticmethod

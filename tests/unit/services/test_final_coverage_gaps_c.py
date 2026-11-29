@@ -82,16 +82,24 @@ class TestCeleryTasksRemaining:
         assert sync_carrier_tracking() == {"synced": 0, "error": "query failed"}
 
     def test_sync_carrier_tracking_success_and_sync_failure(self, app, mocker):
-        """Lines 422-427, 429 — counted success and swallowed sync exception."""
+        """Lines 422-427, 429 — counted success and swallowed sync exception, per tenant."""
         from models.shipment import Shipment
 
-        query = MagicMock()
-        query.filter.return_value.all.return_value = [
-            MagicMock(id=1, tenant_id=1),
-            MagicMock(id=2, tenant_id=1),
-        ]
-        mocker.patch.object(Shipment, "query", query)
-        mocker.patch(
+        mocker.patch("app.create_app", return_value=app)
+
+        tenant_query = MagicMock()
+        tenant_query.filter.return_value.distinct.return_value.all.return_value = [(1,), (2,)]
+        fake_db = MagicMock()
+        fake_db.session.query.return_value = tenant_query
+        mocker.patch("extensions.db", fake_db)
+
+        sh1 = MagicMock(id=1, tenant_id=1)
+        sh2 = MagicMock(id=2, tenant_id=2)
+        shipment_query = MagicMock()
+        shipment_query.filter.return_value.all.side_effect = [[sh1], [sh2]]
+        mocker.patch.object(Shipment, "query", shipment_query)
+
+        sync = mocker.patch(
             "services.carrier_tracking_service.CarrierTrackingService.sync_shipment",
             side_effect=[{"success": True}, RuntimeError("carrier down")],
         )
@@ -99,6 +107,9 @@ class TestCeleryTasksRemaining:
         from services.celery_tasks import sync_carrier_tracking
 
         assert sync_carrier_tracking() == {"synced": 1, "total": 2}
+        # One tenant predicate per tenant, and each shipment synced with its own tenant id.
+        assert shipment_query.filter.call_count == 2
+        assert [call.kwargs["tenant_id"] for call in sync.call_args_list] == [1, 2]
 
 
 # ═══════════════════════ services/purchase_service.py ═════════════════════
@@ -447,12 +458,16 @@ class TestARReconciliationRemaining:
 
 
 class TestFXRevaluationRemaining:
-    def test_compat_atomic_transaction(self, db_session):
-        """Lines 40-41 — the backward-compatible savepoint wrapper."""
-        from services.fx_revaluation_service import atomic_transaction
+    def test_compat_atomic_transaction(self, mocker):
+        """fx_savepoint opens a nested savepoint only — the caller owns the commit."""
+        from services import fx_revaluation_service
 
-        with atomic_transaction("cov-c"):
+        session = MagicMock()
+        mocker.patch.object(fx_revaluation_service, "db", MagicMock(session=session))
+        with fx_revaluation_service.fx_savepoint("cov-c"):
             pass
+        session.begin_nested.assert_called_once_with()
+        session.commit.assert_not_called()
 
     def test_revaluation_resolves_tenant_from_context(self, mocker):
         """Line 151 — a non-owner caller inherits the active tenant."""

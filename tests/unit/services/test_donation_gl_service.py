@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -189,3 +190,49 @@ class TestPostCompletedDonation:
         )
         with pytest.raises(ValueError, match="unbalanced"):
             DonationGLService.post_completed_donation(donation)
+
+
+class TestCompleteDonationCommitBoundary:
+    """Completion is flush-only by default; one boundary only on request."""
+
+    @staticmethod
+    def _platform_donation():
+        donation = MagicMock()
+        donation.id = 901
+        donation.tenant_id = None
+        donation.amount_usd = Decimal("50")
+        donation.status = "pending"
+        donation.completed_at = None
+        donation.gl_posted = False
+        return donation
+
+    @staticmethod
+    def _boundary(mocker):
+        return mocker.patch(
+            "services.donation_gl_service.atomic_transaction",
+            side_effect=lambda *_args, **_kwargs: nullcontext(),
+        )
+
+    def test_default_is_flush_only(self, app, mocker):
+        donation = self._platform_donation()
+        mocker.patch("services.donation_gl_service.DonationGLService._post_platform_donation_revenue")
+        receipt = mocker.patch("services.donation_gl_service.DonationGLService._platform_receipt_rows")
+        boundary = self._boundary(mocker)
+
+        with app.app_context():
+            assert DonationGLService.complete_donation(donation, source="webhook") is True
+
+        boundary.assert_not_called()
+        receipt.assert_called_once()
+
+    def test_commit_true_opens_exactly_one_boundary(self, app, mocker):
+        donation = self._platform_donation()
+        mocker.patch("services.donation_gl_service.DonationGLService._post_platform_donation_revenue")
+        mocker.patch("services.donation_gl_service.DonationGLService._platform_receipt_rows")
+        boundary = self._boundary(mocker)
+
+        with app.app_context():
+            assert DonationGLService.complete_donation(donation, source="webhook", commit=True) is True
+
+        assert boundary.call_count == 1
+        assert boundary.call_args.args == ("complete_donation:webhook",)

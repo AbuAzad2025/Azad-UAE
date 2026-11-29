@@ -3,6 +3,21 @@
 Records all system errors (backend, DB, frontend, system-init, API).
 This table is NOT tenant-scoped; it stores tenant_id as metadata only
 so errors can be traced to the tenant where they occurred.
+
+Model invariants (wave 4B)
+--------------------------
+* ``tenant_id`` may be NULL **only** for a platform-level event, i.e. a
+  category in :data:`ErrorAuditLog.PLATFORM_LEVEL_CATEGORIES`.  A tenant
+  event with a NULL tenant is a P0 tenant-isolation defect.  Enforcement is
+  via :meth:`ErrorAuditLog.validate_invariants` rather than a database CHECK
+  constraint, because adding one would need a migration.
+* ``message`` is rendered in owner panels and exports.  The service stores a
+  generic, safe message there (exception text and tracebacks stay in the
+  operator-only ``stack_trace``); :attr:`user_facing_message` is the explicit
+  read-side guard.
+* ``request_data`` carries the bounded per-occurrence history
+  (``occurrences``) plus ``occurrence_overflow``.  Entries beyond the cap are
+  counted, never silently dropped.
 """
 
 from datetime import UTC, datetime
@@ -12,6 +27,10 @@ from extensions import db
 
 class ErrorAuditLog(db.Model):
     __tablename__ = "error_audit_logs"
+
+    # Categories whose events are platform-level: a NULL tenant_id is legal
+    # only for these.  Everything else must name the tenant it belongs to.
+    PLATFORM_LEVEL_CATEGORIES = frozenset({"SYSTEM_INIT", "SECURITY", "RATE_LIMIT"})
 
     id = db.Column(db.Integer, primary_key=True)
 
@@ -83,6 +102,39 @@ class ErrorAuditLog(db.Model):
     def __repr__(self):
         return f"<ErrorAuditLog {self.category} {self.level}: {self.message[:60]}>"
 
+    @classmethod
+    def tenant_is_optional(cls, category: str | None) -> bool:
+        """Whether a NULL tenant_id is legal for this category."""
+        return (category or "") in cls.PLATFORM_LEVEL_CATEGORIES
+
+    @property
+    def user_facing_message(self) -> str:
+        """A message safe to show to a user.
+
+        Raw exception text and tracebacks belong in ``stack_trace`` only.
+        """
+        message = self.message or ""
+        if "Traceback (most recent call last)" in message or "\n  File " in message:
+            return f"Error in {self.source or 'the application'} (details in the audit trail)"
+        if self.exception_type:
+            return f"Error ({self.exception_type[:100]}) — details in the audit trail"
+        return message
+
+    def validate_invariants(self) -> list[str]:
+        """Return every violated invariant; an empty list means valid."""
+        problems: list[str] = []
+        if self.tenant_id is None and not self.tenant_is_optional(self.category):
+            problems.append(f"category {self.category!r} is tenant-level and cannot have a NULL tenant_id")
+        if self.user_facing_message != (self.message or "") and self.exception_type is None:
+            problems.append("message contains raw exception text")
+        return problems
+
+    def assert_invariants(self) -> None:
+        """Raise ValueError when a model invariant is broken."""
+        problems = self.validate_invariants()
+        if problems:
+            raise ValueError("; ".join(problems))
+
     def to_dict(self):
         return {
             "id": self.id,
@@ -94,6 +146,7 @@ class ErrorAuditLog(db.Model):
             "category": self.category,
             "source": self.source,
             "message": self.message,
+            "user_facing_message": self.user_facing_message,
             "exception_type": self.exception_type,
             "stack_trace": self.stack_trace,
             "request_id": self.request_id,

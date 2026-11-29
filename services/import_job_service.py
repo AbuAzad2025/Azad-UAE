@@ -37,6 +37,12 @@ logger = logging.getLogger(__name__)
 # purchases made *after* the import.
 _ROLLBACK_ARTIFACTS_KEY = "_rollback_artifacts"
 _UPLOAD_PAYLOAD_KEY = "_upload_payload"
+# Celery retry bookkeeping rides in the same JSON summary. A non-final failure
+# keeps the job retryable and records that a retry is pending; the final failure
+# marks it FAILED and records that retries are exhausted. Neither needs a new
+# column or migration.
+_RETRY_PENDING_KEY = "_celery_retry_pending"
+_RETRY_EXHAUSTED_KEY = "_celery_retry_exhausted"
 
 _TERMINAL_JOB_STATUSES = frozenset(
     {
@@ -95,6 +101,20 @@ def _row_limit_error() -> NonRetryableImportError:
     as non-retryable instead of burning three backoffs on the same rejection.
     """
     return NonRetryableImportError(f"الملف يتجاوز الحد الأقصى ({MAX_IMPORT_ROWS} سطر). قسّمه إلى ملفات أصغر.")
+
+
+def _retries_exhausted(task: Any) -> bool:
+    """True on the attempt after which Celery has no retry left.
+
+    The terminal FAILED marker is deferred until then so a redelivered retry
+    message is not skipped while work is still pending.
+    """
+    try:
+        retries = int(getattr(task.request, "retries", 0) or 0)
+        max_retries = int(getattr(task, "max_retries", 3) or 0)
+    except (TypeError, ValueError):
+        return False
+    return max_retries >= 0 and retries >= max_retries
 
 
 class ImportJobService:
@@ -225,12 +245,45 @@ class ImportJobService:
         return job
 
     @staticmethod
-    def fail_job(job_id: int, error: str) -> ProductImportJob:
-        """Mark job as failed."""
+    def _append_job_error(job: ProductImportJob, error: str, *, retry_pending: bool = False) -> None:
+        """Keep every attempt's error instead of overwriting the failure history."""
+        history = job.errors if isinstance(job.errors, list) else []
+        entry: dict[str, object] = {"error": error, "timestamp": datetime.now(UTC).isoformat()}
+        if retry_pending:
+            entry["retry_pending"] = True
+        history.append(entry)
+        job.errors = history
+
+    @staticmethod
+    def fail_job(job_id: int, error: str, *, retry_exhausted: bool = False) -> ProductImportJob:
+        """Mark a job as terminally failed, preserving the earlier error history."""
         job = ProductImportJob.query.get_or_404(job_id)
         job.status = ProductImportJobStatus.FAILED
         job.completed_at = datetime.now(UTC)
-        job.errors = [{"error": error, "timestamp": datetime.now(UTC).isoformat()}]
+        ImportJobService._append_job_error(job, error)
+        summary = job.summary if isinstance(job.summary, dict) else {}
+        summary.pop(_RETRY_PENDING_KEY, None)
+        if retry_exhausted:
+            summary[_RETRY_EXHAUSTED_KEY] = True
+        job.summary = summary
+        db.session.flush()
+        return job
+
+    @staticmethod
+    def record_retry_failure(job_id: int, error: str, tenant_id: int | None = None) -> ProductImportJob:
+        """Record a failed attempt that Celery will retry.
+
+        The job deliberately stays PENDING/RUNNING: marking it FAILED here would
+        make the redelivered message hit the skip guard instead of retrying.
+        """
+        query = ProductImportJob.query.filter_by(id=job_id)
+        if tenant_id is not None:
+            query = query.filter_by(tenant_id=int(tenant_id))
+        job = query.first_or_404()
+        ImportJobService._append_job_error(job, error, retry_pending=True)
+        summary = job.summary if isinstance(job.summary, dict) else {}
+        summary[_RETRY_PENDING_KEY] = True
+        job.summary = summary
         db.session.flush()
         return job
 
@@ -897,25 +950,35 @@ def process_product_import_task(
 
     with app.app_context():
         try:
+            # Read the job and decide whether it may run BEFORE opening a
+            # commit boundary. A skipped message must not commit anything.
+            job_query = ProductImportJob.query.filter_by(id=job_id)
+            if tenant_id is not None:
+                job_query = job_query.filter_by(tenant_id=int(tenant_id))
+            job = job_query.first_or_404()
+
+            # FAILED is terminal too: a redelivered message after a final
+            # failure (or a user retry that was queued twice) must never start
+            # the import again. The retry marker is the other terminal signal.
+            summary = job.summary if isinstance(job.summary, dict) else {}
+            if job.status in _TERMINAL_JOB_STATUSES or summary.get(_RETRY_EXHAUSTED_KEY):
+                status = job.status.value if hasattr(job.status, "value") else str(job.status)
+                if status in (
+                    ProductImportJobStatus.CANCELLED.value,
+                    ProductImportJobStatus.ROLLED_BACK.value,
+                    ProductImportJobStatus.FAILED.value,
+                ) or summary.get(_RETRY_EXHAUSTED_KEY):
+                    return {"status": "skipped", "reason": f"job is {status}"}
+                # Idempotency: a redelivered message must not import twice.
+                return {"status": "skipped", "reason": "job already finished"}
+
             with atomic_transaction("background_import"):
-                job_query = ProductImportJob.query.filter_by(id=job_id)
-                if tenant_id is not None:
-                    job_query = job_query.filter_by(tenant_id=int(tenant_id))
-                job = job_query.first_or_404()
-
-                # A cancelled/rolled-back job must never be resurrected by a
-                # message that was already in the queue when the user acted.
-                if job.status in (ProductImportJobStatus.CANCELLED, ProductImportJobStatus.ROLLED_BACK):
-                    return {"status": "skipped", "reason": f"job is {job.status.value}"}
-                if job.status in (
-                    ProductImportJobStatus.COMPLETED,
-                    ProductImportJobStatus.COMPLETED_WITH_ERRORS,
-                    ProductImportJobStatus.DRY_RUN_COMPLETE,
-                ):
-                    # Idempotency: a redelivered message must not import twice.
-                    return {"status": "skipped", "reason": "job already finished"}
-
                 job.celery_task_id = self.request.id
+                # This is a fresh attempt: the previous failure's retry marker
+                # must not survive into the new run. A rollback restores it.
+                attempt_summary = job.summary if isinstance(job.summary, dict) else {}
+                attempt_summary.pop(_RETRY_PENDING_KEY, None)
+                job.summary = attempt_summary
                 db.session.flush()
 
                 service = ProductImportService(job.tenant_id, job.user_id)
@@ -973,9 +1036,14 @@ def process_product_import_task(
             logger.exception(f"Import task failed: {exc}")
             # The outer transaction rolled back on the exception. Record the
             # failure in a SEPARATE boundary — a nested atomic_transaction
-            # would commit the partial import before retry re-runs it.
+            # would commit the partial import before retry re-runs it. The
+            # terminal FAILED marker is deferred until the last attempt, so a
+            # redelivered retry still passes the skip guard above.
             with atomic_transaction("import_task_fail"):
-                ImportJobService.fail_job(job_id, str(exc))
+                if _retries_exhausted(self):
+                    ImportJobService.fail_job(job_id, str(exc), retry_exhausted=True)
+                else:
+                    ImportJobService.record_retry_failure(job_id, str(exc), tenant_id)
             raise self.retry(exc=exc)
 
 

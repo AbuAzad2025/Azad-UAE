@@ -297,7 +297,13 @@ class NOWPaymentsService:
             db.session.flush()
 
             if normalized_status == "completed":
-                DonationGLService.complete_donation(donation, source="nowpayments_callback")
+                # This static method is a genuine entry point: the verified
+                # /auth/payment/callback route calls it without opening a
+                # boundary of its own. Keep complete_donation flush-only for
+                # every other caller and let this one call own the single
+                # commit — no outer atomic_transaction here, so there is no
+                # nested commit.
+                DonationGLService.complete_donation(donation, source="nowpayments_callback", commit=True)
             else:
                 if status == "failed":
                     donation.status = "failed"

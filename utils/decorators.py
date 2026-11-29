@@ -551,12 +551,12 @@ def api_key_required(scope="read"):
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
+            from contextlib import suppress
             from datetime import datetime
 
             from flask import g, jsonify, request
 
             from extensions import db
-            from utils.db_safety import atomic_transaction
             from utils.tenanting import get_tenant_status, without_tenant_scope
 
             raw_key = (request.headers.get("X-API-Key") or "").strip()
@@ -593,14 +593,34 @@ def api_key_required(scope="read"):
             # Activate tenant for ORM auto-scoping
             g.active_tenant_id = api_key.tenant_id
 
-            # Track usage (best-effort)
+            # Track usage without owning a commit boundary. An atomic_transaction
+            # here would commit every unrelated write the route (or an earlier
+            # decorator) had pending before the route even ran. A savepoint keeps
+            # the counter inside the caller's business transaction: it is
+            # committed only by the route's own boundary, and rolls back with it.
+            # Failures are visible at WARNING (with the key id) because a silently
+            # unmetered request is an accounting/audit defect, not a debug detail.
+            savepoint = None
             try:
-                with atomic_transaction("api_key_usage_tracking"):
-                    api_key.last_used = datetime.now(UTC)
-                    api_key.usage_count = (api_key.usage_count or 0) + 1
-                    db.session.flush()
-            except Exception:
-                logging.getLogger(__name__).debug("API key usage tracking failed (best-effort)", exc_info=True)
+                savepoint = db.session.begin_nested()
+                api_key.last_used = datetime.now(UTC)
+                api_key.usage_count = (api_key.usage_count or 0) + 1
+                db.session.flush()
+                savepoint.commit()
+                savepoint = None
+            except Exception as exc:
+                if savepoint is not None:
+                    with suppress(Exception):
+                        savepoint.rollback()
+                # Drop the unflushed increment so a later retry cannot commit a
+                # stale value on top of the fresh one.
+                with suppress(Exception):
+                    db.session.expire(api_key, ["last_used", "usage_count"])
+                logging.getLogger(__name__).warning(
+                    "API key usage tracking failed for api_key_id=%s: %s",
+                    api_key.id,
+                    exc,
+                )
 
             return f(*args, **kwargs)
 

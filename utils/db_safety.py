@@ -3,7 +3,10 @@ Database Transaction Safety Utilities
 Ensures all multi-step financial operations are atomic.
 """
 
+import contextvars
 import logging
+import random
+import time
 from contextlib import contextmanager
 
 from extensions import db
@@ -12,12 +15,33 @@ logger = logging.getLogger(__name__)
 
 MAX_LOCK_RETRIES = 3
 
-
-import random
-import time
-
 _MAX_LOCK_RETRIES = 5
 _BASE_LOCK_RETRY_DELAY = 0.02  # 20ms base delay
+
+# Nesting depth of active ``atomic_transaction`` blocks. A ContextVar keeps the
+# counter per thread/task: two concurrent requests (or two Celery tasks) must
+# never mistake each other's boundary for their own and hand a savepoint to the
+# wrong caller. 0 means no boundary is active, so the next call owns the real
+# commit; >0 means an outer caller owns it and the inner call gets a savepoint.
+_txn_depth: contextvars.ContextVar[int] = contextvars.ContextVar("azad_atomic_txn_depth", default=0)
+
+
+class NestedTransactionError(RuntimeError):
+    """Raised when a session-ending helper is called inside an active boundary.
+
+    A helper that commits or rolls back while ``atomic_transaction`` is active
+    would end the *outer* caller's transaction. That is the T-01 defect; it must
+    be loud rather than a silent commit/rollback.
+    """
+
+
+def _guard_not_nested(helper_name: str) -> None:
+    depth = _txn_depth.get()
+    if depth > 0:
+        raise NestedTransactionError(
+            f"{helper_name}() cannot be called inside atomic_transaction() "
+            f"(depth={depth}); the outer caller owns the commit boundary"
+        )
 
 
 def lock_row_for_update(model, pk, *, label=None, populate_existing=True):
@@ -92,24 +116,54 @@ def lock_row_for_update(model, pk, *, label=None, populate_existing=True):
 
 @contextmanager
 def atomic_transaction(description: str = "unnamed"):
-    """
-    Context manager for atomic database transactions.
-    Automatically rolls back on any exception.
+    """Run a block as one atomic unit of work.
 
-    Usage:
-        with atomic_transaction("sale_creation"):
-            sale = Sale(...)
-            db.session.add(sale)
-            # if any step fails, everything rolls back
+    Depth 0 (the outermost call) owns the real transaction boundary: normal
+    exit commits, an exception rolls the whole session back and re-raises.
+
+    A nested call (depth > 0) does **not** own the boundary. It opens a
+    SAVEPOINT with ``db.session.begin_nested()``: normal exit releases the
+    savepoint (``savepoint.commit()``) and an exception rolls back to it
+    (``savepoint.rollback()``). The inner step is still atomic, but the outer
+    caller's pending work is never committed or discarded by the inner call.
+    This makes helpers that wrap themselves in ``atomic_transaction`` safe to
+    call from a service or route that already opened one (T-01).
+
+    The public signature and ``flush()`` semantics are unchanged: callers still
+    flush where they need the database to assign ids, and this helper only
+    decides *where the boundary is*.
     """
+    depth = _txn_depth.get()
+    token = _txn_depth.set(depth + 1)
     try:
-        yield
-        db.session.commit()
-        logger.debug(f"Transaction committed: {description}")
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Transaction rolled back: {description} — {e}")
-        raise
+        if depth == 0:
+            try:
+                yield
+                db.session.commit()
+                logger.debug("Transaction committed: %s", description)
+            except Exception as e:
+                db.session.rollback()
+                logger.error("Transaction rolled back: %s — %s", description, e)
+                raise
+        else:
+            savepoint = db.session.begin_nested()
+            try:
+                yield
+            except Exception as e:
+                savepoint.rollback()
+                logger.error("Nested transaction rolled back (savepoint): %s — %s", description, e)
+                raise
+            else:
+                # Only release a savepoint that is still open. Rolling back a
+                # savepoint whose release just failed would mask the real error
+                # with "no such savepoint".
+                savepoint.commit()
+                logger.debug("Nested transaction committed (savepoint): %s", description)
+    finally:
+        # Reset in the same context the token was created in. Without this a
+        # caught inner failure would leave depth > 0, turn the next independent
+        # call into a savepoint, and silently stop committing its work.
+        _txn_depth.reset(token)
 
 
 def release_session(description: str = "unnamed") -> bool:
@@ -128,7 +182,11 @@ def release_session(description: str = "unnamed") -> bool:
 
     Returns True if a transaction was actually ended, False if there was nothing
     to clear or the session refused.
+
+    Raises NestedTransactionError inside atomic_transaction(): discarding the
+    session there would roll back the outer caller's work.
     """
+    _guard_not_nested("release_session")
     try:
         # db.session is a scoped_session proxy, so the Session API is behind the
         # call: db.session() returns the underlying Session, which is what has
@@ -149,7 +207,13 @@ def safe_commit(description: str = "unnamed"):
     """
     Safe commit with automatic rollback on failure.
     Returns True on success, False on failure.
+
+    There are no production callers of this helper; it is kept for callers that
+    want a boolean result. Raises NestedTransactionError inside
+    atomic_transaction(), because committing (or rolling back on failure) there
+    would end the outer caller's transaction instead of its own step.
     """
+    _guard_not_nested("safe_commit")
     try:
         db.session.commit()
         return True

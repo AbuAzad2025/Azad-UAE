@@ -3,6 +3,8 @@
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 MODULE = "services.fx_revaluation_service"
 
 
@@ -27,7 +29,7 @@ def _run_revaluate(open_sales=None, open_purchases=None, current_rate="3.5", exi
         patch(f"{MODULE}._current_rate", return_value=Decimal(current_rate)),
         patch(f"{MODULE}.GLService") as gl,
         patch(f"{MODULE}.post_or_fail", return_value=entry) as post,
-        patch(f"{MODULE}.atomic_transaction"),
+        patch(f"{MODULE}.fx_savepoint"),
         patch(f"{MODULE}.db"),
     ):
         _gl_mock(gl)
@@ -160,3 +162,105 @@ class TestApRevaluation:
         assert lines[0]["debit"] == Decimal("50.000")
         assert lines[1]["concept_code"] == "FX_GAIN"
         assert lines[1]["credit"] == Decimal("50.000")
+
+
+class TestTransactionBoundary:
+    """T-11/F-12: the service owns a savepoint, never the commit boundary."""
+
+    def test_service_flushes_but_never_commits(self):
+        sale = MagicMock(
+            id=5,
+            currency="USD",
+            exchange_rate=Decimal("3.0"),
+            balance_due=Decimal("300"),
+            sale_number="S-W1C",
+            branch_id=None,
+        )
+        with (
+            patch(f"{MODULE}.resolve_tenant_base_currency", return_value="AED"),
+            patch(f"{MODULE}._posted_period_entries", return_value=[]),
+            patch(f"{MODULE}._live_revaluation_periods", return_value=[]),
+            patch(f"{MODULE}._open_sales", return_value=[sale]),
+            patch(f"{MODULE}._open_purchases", return_value=[]),
+            patch(f"{MODULE}._current_rate", return_value=Decimal("3.5")),
+            patch(f"{MODULE}.GLService") as gl,
+            patch(f"{MODULE}.post_or_fail", return_value=MagicMock(id=77)),
+            patch(f"{MODULE}.fx_savepoint"),
+            patch(f"{MODULE}.db") as db_mock,
+        ):
+            _gl_mock(gl)
+            from services.fx_revaluation_service import revaluate_open_items
+
+            summary = revaluate_open_items(tenant_id=1)
+
+        assert summary["entry_ids"] == [77]
+        db_mock.session.flush.assert_called()
+        db_mock.session.commit.assert_not_called()
+        db_mock.session.rollback.assert_not_called()
+
+    def test_mid_posting_failure_restores_prior_carrying_amounts(self, db_session, sample_tenant, sample_customer):
+        """The prior-period unwind and the new postings share ONE savepoint."""
+        from models import Customer
+        from services import fx_revaluation_service as fx
+
+        customer_id = sample_customer.id
+
+        def _fresh_balance():
+            db_session.expire_all()
+            return Decimal(str(db_session.get(Customer, customer_id).balance or 0))
+
+        original = _fresh_balance()
+        observed = []
+
+        def _fake_unwind(period, tenant_id):
+            customer = db_session.get(Customer, customer_id)
+            customer.balance = Decimal("999.000")
+            db_session.flush()
+            observed.append(_fresh_balance())
+            return [42]
+
+        sales = [
+            MagicMock(
+                id=700 + index,
+                currency="USD",
+                exchange_rate=Decimal("3.0"),
+                balance_due=Decimal("300"),
+                sale_number=f"S-W1C-{index}",
+                branch_id=None,
+            )
+            for index in range(2)
+        ]
+        posted_ids = []
+
+        def _fake_post(lines, **kwargs):
+            posted_ids.append(kwargs["reference_id"])
+            if len(posted_ids) == 2:
+                raise RuntimeError("mid-posting failure")
+            customer = db_session.get(Customer, customer_id)
+            customer.balance = (customer.balance or Decimal("0")) + Decimal("1.000")
+            db_session.flush()
+            observed.append(_fresh_balance())
+            return MagicMock(id=9000)
+
+        gl = MagicMock()
+        _gl_mock(gl)
+
+        with (
+            patch.object(fx, "resolve_tenant_base_currency", return_value="AED"),
+            patch.object(fx, "_posted_period_entries", return_value=[]),
+            patch.object(fx, "_live_revaluation_periods", return_value=["2026-07"]),
+            patch.object(fx, "reverse_previous_revaluation", side_effect=_fake_unwind),
+            patch.object(fx, "_open_sales", return_value=sales),
+            patch.object(fx, "_open_purchases", return_value=[]),
+            patch.object(fx, "_current_rate", return_value=Decimal("3.5")),
+            patch.object(fx, "GLService", gl),
+            patch.object(fx, "post_or_fail", side_effect=_fake_post),
+        ):
+            with pytest.raises(RuntimeError, match="mid-posting failure"):
+                fx.revaluate_open_items(tenant_id=sample_tenant.id, period_month="2026-09")
+
+        # Prove the mutations happened inside the boundary — otherwise the
+        # final assertion would pass for a service that simply did nothing.
+        assert observed == [Decimal("999.000"), Decimal("1000.000")]
+        assert posted_ids == [700, 701]
+        assert _fresh_balance() == original

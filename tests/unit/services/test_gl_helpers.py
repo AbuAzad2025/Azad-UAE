@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
 
+from extensions import db
 from models import GLAccount, GLPeriod
+from services.document_sequence_service import DocumentSequenceService
 from services.gl_helpers import (
     assert_period_open,
+    balance_tolerance,
     get_account,
     next_entry_number,
     resolve_tenant_id,
@@ -124,47 +128,100 @@ class TestGetAccount:
         assert get_account("NONEXIST", tenant_id=sample_tenant.id) is None
 
 
-def _mock_journal_query(mocker, latest_entry):
-    mock_query = mocker.patch("services.gl_helpers.GLJournalEntry.query")
-    end = mock_query.filter.return_value
-    end.order_by.return_value.with_for_update.return_value.first.return_value = latest_entry
-    end.filter.return_value.order_by.return_value.with_for_update.return_value.first.return_value = latest_entry
-    return mock_query
-
-
 class TestNextEntryNumber:
-    def test_first_entry_of_year(self, mocker, sample_tenant):
-        _mock_journal_query(mocker, None)
+    """The counter is a row-locked DocumentSequence, not MAX(entry_number).
+
+    The old MAX+1 scan returned the same number to two writers on an empty
+    table (unique violation → 500 → full rollback). These tests pin the
+    counter semantics that make that impossible.
+    """
+
+    def test_first_entry_of_year(self, db_session, sample_tenant):
         num = next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC))
         assert num == "JE-2026-0001"
 
-    def test_increments_from_latest(self, mocker, sample_tenant):
-        latest = MagicMock(entry_number="JE-2025-0005")
-        _mock_journal_query(mocker, latest)
-        num = next_entry_number(sample_tenant.id, entry_date=datetime(2025, 6, 15, tzinfo=UTC))
-        assert num == "JE-2025-0006"
+    def test_two_attempts_get_distinct_numbers(self, db_session, sample_tenant):
+        # Two allocations must never collide — this is the exact case the old
+        # MAX(entry_number)+1 approach got wrong on an empty journal.
+        first = next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC))
+        second = next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC))
+        assert first == "JE-2026-0001"
+        assert second == "JE-2026-0002"
 
-    def test_unparseable_entry_number_defaults(self, mocker, sample_tenant):
-        latest = MagicMock(entry_number="CORRUPT")
-        _mock_journal_query(mocker, latest)
-        num = next_entry_number(sample_tenant.id, entry_date=datetime(2025, 7, 1, tzinfo=UTC))
-        assert num == "JE-2025-0001"
+    def test_increments_from_existing_counter(self, db_session, sample_tenant):
+        seq = DocumentSequenceService.get_or_create(sample_tenant.id, "gl_entry", prefix="JE")
+        seq.counter = 5
+        db_session.flush()
+        num = next_entry_number(sample_tenant.id, entry_date=datetime(2026, 6, 15, tzinfo=UTC))
+        assert num == "JE-2026-0005"
 
-    def test_unparseable_entry_logging_core_failure(self, mocker, sample_tenant):
-        latest = MagicMock(entry_number="CORRUPT")
-        _mock_journal_query(mocker, latest)
-        mocker.patch(
-            "services.logging_core.LoggingCore.log_error",
-            side_effect=RuntimeError("log sink down"),
+    def test_counter_is_tenant_scoped(self, db_session, sample_tenant):
+        from models import Tenant
+
+        other = Tenant(
+            name="Second tenant",
+            name_ar="مستأجر ثانٍ",
+            slug="gl-entry-second-tenant",
+            email="gl-entry-second@example.com",
+            country="AE",
+            is_active=True,
         )
-        num = next_entry_number(sample_tenant.id, entry_date=datetime(2025, 7, 1, tzinfo=UTC))
-        assert num == "JE-2025-0001"
+        db_session.add(other)
+        db_session.flush()
+        assert next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC)) == "JE-2026-0001"
+        assert next_entry_number(other.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC)) == "JE-2026-0001"
 
-    def test_without_tenant_id(self, mocker):
-        latest = MagicMock(entry_number="JE-2025-0010")
-        _mock_journal_query(mocker, latest)
-        num = next_entry_number(None, entry_date=datetime(2025, 8, 1, tzinfo=UTC))
-        assert num == "JE-2025-0011"
+    def test_counter_rolls_back_with_caller_transaction(self, db_session, sample_tenant):
+        # A failed posting must not burn the number: the counter increment is
+        # flushed inside the caller's boundary, never committed on its own.
+        first = next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC))
+        assert first == "JE-2026-0001"
+        savepoint = db_session.begin_nested()
+        burned = next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC))
+        assert burned == "JE-2026-0002"
+        savepoint.rollback()
+        again = next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC))
+        assert again == burned
+
+    def test_never_commits(self, db_session, sample_tenant, mocker):
+        commit_spy = mocker.patch.object(db.session, "commit")
+        next_entry_number(sample_tenant.id, entry_date=datetime(2026, 1, 1, tzinfo=UTC))
+        commit_spy.assert_not_called()
+
+    def test_without_tenant_id_uses_active_tenant(self, mocker, sample_tenant):
+        mocker.patch("services.gl_helpers.resolve_tenant_id", return_value=sample_tenant.id)
+        assert next_entry_number(None, entry_date=datetime(2026, 1, 1, tzinfo=UTC)) == "JE-2026-0001"
+
+
+class TestBalanceTolerance:
+    def test_ledger_quantum_default(self):
+        assert balance_tolerance() == Decimal("0.001")
+        assert balance_tolerance(None) == Decimal("0.001")
+        assert balance_tolerance("UNKNOWN") == Decimal("0.001")
+
+    @pytest.mark.parametrize("currency", ["AED", "ILS", "USD", "EUR"])
+    def test_three_decimal_currencies(self, currency):
+        assert balance_tolerance(currency) == Decimal("0.001")
+
+    @pytest.mark.parametrize("currency", ["JOD", "BHD", "KWD", "OMR", "QAR"])
+    def test_five_decimal_currencies(self, currency):
+        assert balance_tolerance(currency) == Decimal("0.00001")
+
+    def test_currency_normalisation(self):
+        assert balance_tolerance("  kwd ") == Decimal("0.00001")
+
+    def test_matches_canonical_currency_map(self):
+        from utils.balance_tolerance import CURRENCY_BALANCE_TOLERANCE
+
+        for code, expected in CURRENCY_BALANCE_TOLERANCE.items():
+            assert balance_tolerance(code) == expected
+
+    def test_reexports_the_canonical_helper(self):
+        from services.gl_posting import balance_tolerance as posting_helper
+        from utils.balance_tolerance import balance_tolerance as canonical
+
+        assert balance_tolerance is canonical
+        assert posting_helper is canonical
 
 
 class TestAssertPeriodOpen:

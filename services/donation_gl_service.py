@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -83,14 +84,23 @@ class DonationGLService:
         return debit, credit
 
     @staticmethod
-    def complete_donation(donation: Donation | None, source: str = "manual", *, owner_override: bool = False) -> bool:
+    def complete_donation(
+        donation: Donation | None,
+        source: str = "manual",
+        *,
+        owner_override: bool = False,
+        commit: bool = False,
+    ) -> bool:
         """Complete a settled donation once: status, GL and platform receipt.
 
-        One transaction covers all three effects. The gateway was already
-        verified by the caller *before* entering this method — no external
-        call is ever made while the transaction is open. Idempotency is twofold:
-        ``gl_posted`` guards the tenant GL leg and the deterministic vault
-        transaction id / GL idempotency key guard the other two.
+        Flush-only by default: the caller (route, webhook or auto-approval
+        batch) owns the commit boundary. ``commit=True`` is the standalone
+        entry point and opens exactly one boundary around all three effects.
+        The gateway was already verified by the caller *before* entering this
+        method — no external call is ever made while the transaction is open.
+        Idempotency is twofold: ``gl_posted`` guards the tenant GL leg and the
+        deterministic vault transaction id / GL idempotency key guard the
+        other two.
         """
         if donation is None:
             return False
@@ -111,7 +121,9 @@ class DonationGLService:
                 db.session.flush()
             return True
 
-        with atomic_transaction(f"complete_donation:{source}"):
+        # Default: flush only into the caller's transaction. A standalone
+        # caller asks for exactly one boundary here.
+        with atomic_transaction(f"complete_donation:{source}") if commit else nullcontext():
             if getattr(donation, "status", None) != "completed":
                 donation.status = "completed"
             if getattr(donation, "completed_at", None) is None:

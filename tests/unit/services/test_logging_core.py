@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import sys
+import uuid
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
@@ -195,11 +196,12 @@ class TestErrorLogging:
         row_id = LoggingCore._persist_error("new", category="BACKEND", level="ERROR", source="s")
         assert row_id == 99
 
-    def test_persist_error_fallback_on_db_failure(self, app, mocker):
+    def test_persist_error_fallback_on_db_failure(self, app, mocker, tmp_path):
         mocker.patch.object(LoggingCore, "_find_duplicate", return_value=None)
         mocker.patch("extensions.db.engine.connect", side_effect=RuntimeError("db down"))
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
         fb = mocker.patch.object(LoggingCore, "_fallback_write")
-        assert LoggingCore._persist_error("x", category="BACKEND", level="ERROR", source="s") is None
+        assert LoggingCore._persist_error("x", category="BACKEND", level="ERROR", source="s") == "queued"
         fb.assert_called_once()
 
     def test_find_and_bump_duplicate_errors(self, mocker):
@@ -293,10 +295,13 @@ class TestAuditAndSecurity:
         LoggingCore.log_security("failed_login", "bad attempt", user="u", ip="1.1.1.1")
         mock_db.session.flush.assert_called_once()
 
-    def test_log_security_rollback(self, mocker):
-        mocker.patch("models.security_alert.SecurityAlert", side_effect=RuntimeError())
+    def test_log_security_failure_reraises(self, mocker):
+        mocker.patch("models.security_alert.SecurityAlert", side_effect=RuntimeError("alert failed"))
         mocker.patch("extensions.db")
-        LoggingCore.log_security("failed_login", "bad")
+        err = mocker.patch("services.logging_core.logger.error")
+        with pytest.raises(RuntimeError, match="alert failed"):
+            LoggingCore.log_security("failed_login", "bad")
+        assert err.call_args.kwargs.get("exc_info") is True
 
 
 class TestHealthAndMetrics:
@@ -504,3 +509,168 @@ class TestAutoCleanup:
                 with patch("services.logging_core.time.time", return_value=0.75):
                     resp = func(MagicMock(status_code=200))
                     assert resp is not None
+
+
+class TestWave4ATransactionSafety:
+    """T-04/T-19: log rows must never outlive the business work they describe."""
+
+    def test_log_audit_rolls_back_with_failed_business_transaction(self, db_session, tmp_path, mocker):
+        from sqlalchemy import text
+
+        from extensions import db
+        from utils.db_safety import atomic_transaction
+
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
+        marker = uuid.uuid4().hex[:12]
+
+        with pytest.raises(RuntimeError, match="business failure"):
+            with atomic_transaction("w4a-failing-business"):
+                db.session.execute(
+                    text("INSERT INTO audit_logs (action, created_at) VALUES (:action, now())"),
+                    {"action": f"w4a-business-{marker}"},
+                )
+                LoggingCore.log_audit("w4a-audit-rollback", "sales", 123, {"marker": marker})
+                db.session.flush()
+                raise RuntimeError("business failure")
+
+        count = db.session.execute(
+            text("SELECT count(*) FROM audit_logs WHERE action = :action AND table_name = 'sales'"),
+            {"action": "w4a-audit-rollback"},
+        ).scalar()
+        assert count == 0
+
+    def test_log_audit_joins_successful_transaction(self, db_session, tmp_path, mocker):
+        from sqlalchemy import text
+
+        from extensions import db
+        from utils.db_safety import atomic_transaction
+
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
+        marker = uuid.uuid4().hex[:12]
+        with atomic_transaction("w4a-successful-business"):
+            LoggingCore.log_audit("w4a-audit-commit", "sales", 456, {"marker": marker})
+
+        count = db.session.execute(
+            text("SELECT count(*) FROM audit_logs WHERE action = 'w4a-audit-commit' AND changes::text LIKE :marker"),
+            {"marker": f"%{marker}%"},
+        ).scalar()
+        assert count == 1
+
+    def test_log_audit_out_of_band_keeps_separate_connection(self, mocker):
+        mock_db = mocker.patch("extensions.db")
+        mocker.patch.object(LoggingCore, "_flush_audit_outbox")
+        mocker.patch.object(LoggingCore, "_session_has_pending_work", return_value=True)
+
+        LoggingCore.log_audit("view_stats", "database", 0, out_of_band=True)
+
+        mock_db.session.add.assert_not_called()
+        mock_db.session.flush.assert_not_called()
+        mock_db.engine.connect.assert_called_once()
+
+    def test_log_security_never_commits(self, mocker):
+        mock_db = mocker.patch("extensions.db")
+        mocker.patch("models.security_alert.SecurityAlert")
+        atomic = mocker.patch("services.logging_core.atomic_transaction")
+
+        LoggingCore.log_security("failed_login", "bad attempt", user="u", ip="1.1.1.1")
+
+        atomic.assert_not_called()
+        mock_db.session.commit.assert_not_called()
+        mock_db.session.rollback.assert_not_called()
+        mock_db.session.flush.assert_called_once()
+
+    def test_track_login_attempt_never_commits(self, mocker):
+        user = MagicMock(login_attempts=4)
+        mocker.patch("models.User").query.filter_by.return_value.first.return_value = user
+        mock_db = mocker.patch("extensions.db")
+        atomic = mocker.patch("services.logging_core.atomic_transaction")
+
+        LoggingCore.track_login_attempt("alice", success=False, ip_address="1.1.1.1")
+
+        assert user.login_attempts == 5
+        atomic.assert_not_called()
+        mock_db.session.commit.assert_not_called()
+        mock_db.session.rollback.assert_not_called()
+        mock_db.session.flush.assert_called_once()
+
+    def test_log_security_alert_rolls_back_with_caller(self, db_session, tmp_path, mocker):
+        from sqlalchemy import text
+
+        from extensions import db
+        from utils.db_safety import atomic_transaction
+
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
+        marker = uuid.uuid4().hex[:12]
+        with pytest.raises(RuntimeError, match="outer failure"):
+            with atomic_transaction("w4a-failing-security"):
+                LoggingCore.log_security("w4a_alert", f"w4a alert {marker}")
+                raise RuntimeError("outer failure")
+
+        count = db.session.execute(
+            text("SELECT count(*) FROM security_alerts WHERE title = :title"),
+            {"title": f"w4a alert {marker}"},
+        ).scalar()
+        assert count == 0
+
+    def test_persist_error_db_failure_never_sleeps(self, app, mocker, tmp_path):
+        mocker.patch.object(LoggingCore, "_find_duplicate", return_value=None)
+        connect = mocker.patch("extensions.db.engine.connect", side_effect=RuntimeError("db down"))
+        sleep = mocker.patch("services.logging_core.time.sleep")
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
+        mocker.patch.object(LoggingCore, "_fallback_write")
+
+        status = LoggingCore._persist_error("no sleep", category="BACKEND", level="ERROR", source="s")
+
+        assert status == "queued"
+        assert connect.call_count == 1
+        sleep.assert_not_called()
+        assert "no sleep" in (tmp_path / "error_outbox.jsonl").read_text(encoding="utf-8")
+
+    def _audit_outbox_payload(self, marker: str) -> dict:
+        return {
+            "tenant_id": None,
+            "user_id": None,
+            "action": f"w4a-outbox-{marker}",
+            "table_name": "sales",
+            "record_id": 1,
+            "changes": json.dumps({"marker": marker}),
+            "ip_address": None,
+            "user_agent": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+
+    def test_outbox_replay_is_idempotent(self, db_session, tmp_path, mocker):
+        from sqlalchemy import text
+
+        from extensions import db
+
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
+        marker = uuid.uuid4().hex[:12]
+        payload = self._audit_outbox_payload(marker)
+        (tmp_path / "audit_outbox.jsonl").write_text(
+            (json.dumps(payload) + "\n") * 3,
+            encoding="utf-8",
+        )
+
+        LoggingCore._flush_audit_outbox(db=db, text=text)
+
+        count = db.session.execute(
+            text("SELECT count(*) FROM audit_logs WHERE action = :action"),
+            {"action": payload["action"]},
+        ).scalar()
+        assert count == 1
+        assert (tmp_path / "audit_outbox.jsonl").read_text(encoding="utf-8") == ""
+
+    def test_outbox_replay_commits_once_for_the_batch(self, mocker, tmp_path):
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
+        lines = "".join(json.dumps(self._audit_outbox_payload(uuid.uuid4().hex[:8])) + "\n" for _ in range(3))
+        (tmp_path / "audit_outbox.jsonl").write_text(lines, encoding="utf-8")
+        conn = MagicMock()
+        ctx = MagicMock()
+        ctx.__enter__.return_value = conn
+        mocker.patch("extensions.db.engine.connect", return_value=ctx)
+
+        LoggingCore._flush_audit_outbox()
+
+        assert conn.execute.call_count == 3
+        conn.commit.assert_called_once()

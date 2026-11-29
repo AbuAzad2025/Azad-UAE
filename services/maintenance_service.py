@@ -111,6 +111,7 @@ class MaintenanceService:
         from app import create_app
         from models import Tenant
         from services.gl_tree_builder import GLTreeBuilder
+        from utils.db_safety import atomic_transaction
 
         app = create_app()
         with app.app_context():
@@ -126,76 +127,87 @@ class MaintenanceService:
             tenants_updated = 0
             tenant_reports = []
 
-            for tenant in tenants:
-                print(f"\nProcessing Tenant: {tenant.name} (ID: {tenant.id}, Slug: {tenant.slug})")
-                print("-" * 80)
+            # One boundary for the whole rebuild. GLTreeBuilder.build() is now
+            # flush-only: a CLI/direct call (no route above it) used to rely on
+            # the deprecated commit= argument, so the tree was never persisted.
+            # If any tenant fails, the exception escapes this block and the
+            # whole rebuild rolls back — no half tree is committed. When an
+            # HTTP route already owns a boundary, this becomes a SAVEPOINT and
+            # the route keeps the single commit.
+            with atomic_transaction("rebuild_maintenance_gl_tree"):
+                for tenant in tenants:
+                    print(f"\nProcessing Tenant: {tenant.name} (ID: {tenant.id}, Slug: {tenant.slug})")
+                    print("-" * 80)
 
-                try:
-                    # Build the GL tree
-                    audit_report = GLTreeBuilder.build(tenant.id, cleanup_extra=cleanup_extra, commit=True)
+                    try:
+                        # Build the GL tree (flush-only; the boundary above owns the commit)
+                        audit_report = GLTreeBuilder.build(tenant.id, cleanup_extra=cleanup_extra)
 
-                    # Print results
-                    created_count = len(audit_report["created"])
-                    updated_count = len(audit_report["updated"])
-                    converted_count = len(audit_report["converted"])
-                    deactivated_count = len(audit_report["deactivated"])
-                    errors_count = len(audit_report["errors"])
+                        # Print results
+                        created_count = len(audit_report["created"])
+                        updated_count = len(audit_report["updated"])
+                        converted_count = len(audit_report["converted"])
+                        deactivated_count = len(audit_report["deactivated"])
+                        errors_count = len(audit_report["errors"])
 
-                    if created_count or updated_count or converted_count or deactivated_count:
-                        tenants_updated += 1
+                        if created_count or updated_count or converted_count or deactivated_count:
+                            tenants_updated += 1
 
-                    total_created += created_count
-                    total_updated += updated_count
-                    total_converted += converted_count
-                    total_deactivated += deactivated_count
+                        total_created += created_count
+                        total_updated += updated_count
+                        total_converted += converted_count
+                        total_deactivated += deactivated_count
 
-                    print(f"  Created: {created_count} accounts")
-                    print(f"  Updated: {updated_count} accounts")
-                    print(f"  Converted: {converted_count} accounts")
-                    if cleanup_extra:
-                        print(f"  Deactivated: {deactivated_count} extra accounts")
+                        print(f"  Created: {created_count} accounts")
+                        print(f"  Updated: {updated_count} accounts")
+                        print(f"  Converted: {converted_count} accounts")
+                        if cleanup_extra:
+                            print(f"  Deactivated: {deactivated_count} extra accounts")
 
-                    if errors_count:
-                        print(f"  WARNING: {errors_count} errors!")
-                        for err in audit_report["errors"]:
-                            print(f"    - {err['code']}: {err['error']}")
+                        if errors_count:
+                            print(f"  WARNING: {errors_count} errors!")
+                            for err in audit_report["errors"]:
+                                print(f"    - {err['code']}: {err['error']}")
 
-                    # Validate the tree
-                    validation = GLTreeBuilder.validate_tree(tenant.id)
+                        # Validate the tree
+                        validation = GLTreeBuilder.validate_tree(tenant.id)
 
-                    if validation["valid"]:
-                        print("  Validation: ✅ Tree is valid!")
-                        print(f"  Total accounts: {validation['total_accounts']}")
-                        print(f"  Core accounts present: {validation['core_accounts_found']}")
-                        if validation["extra_accounts"]:
-                            print(f"  Extra accounts found: {len(validation['extra_accounts'])}")
-                    else:
-                        print("  Validation: ❌ Tree has issues!")
-                        for issue in validation["issues"]:
-                            print(f"    - {issue['code']}: {issue['issue']}")
+                        if validation["valid"]:
+                            print("  Validation: ✅ Tree is valid!")
+                            print(f"  Total accounts: {validation['total_accounts']}")
+                            print(f"  Core accounts present: {validation['core_accounts_found']}")
+                            if validation["extra_accounts"]:
+                                print(f"  Extra accounts found: {len(validation['extra_accounts'])}")
+                        else:
+                            print("  Validation: ❌ Tree has issues!")
+                            for issue in validation["issues"]:
+                                print(f"    - {issue['code']}: {issue['issue']}")
 
-                        if validation["missing_core_accounts"]:
-                            print(f"    - Missing {len(validation['missing_core_accounts'])} core accounts!")
+                            if validation["missing_core_accounts"]:
+                                print(f"    - Missing {len(validation['missing_core_accounts'])} core accounts!")
 
-                    tenant_reports.append(
-                        {
-                            "tenant_id": tenant.id,
-                            "tenant_name": tenant.name,
-                            "tenant_slug": tenant.slug,
-                            "created": created_count,
-                            "updated": updated_count,
-                            "converted": converted_count,
-                            "deactivated": deactivated_count,
-                            "errors": errors_count,
-                            "validation": validation,
-                        }
-                    )
+                        tenant_reports.append(
+                            {
+                                "tenant_id": tenant.id,
+                                "tenant_name": tenant.name,
+                                "tenant_slug": tenant.slug,
+                                "created": created_count,
+                                "updated": updated_count,
+                                "converted": converted_count,
+                                "deactivated": deactivated_count,
+                                "errors": errors_count,
+                                "validation": validation,
+                            }
+                        )
 
-                except Exception as e:
-                    print(f"  ERROR: Failed to process tenant {tenant.id}: {str(e)}")
-                    import traceback
+                    except Exception as e:
+                        print(f"  ERROR: Failed to process tenant {tenant.id}: {str(e)}")
+                        import traceback
 
-                    traceback.print_exc()
+                        traceback.print_exc()
+                        # Do not swallow: a contained failure would still be
+                        # committed by the boundary above, leaving a half tree.
+                        raise
 
             print("\n" + "=" * 80)
             print("✅ Rebuild Complete!")

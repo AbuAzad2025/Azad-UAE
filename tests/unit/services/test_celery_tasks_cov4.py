@@ -11,7 +11,9 @@ external providers. They are not testable in isolation.
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from services.celery_tasks import (
     _parse_backup_schedule,
@@ -19,6 +21,21 @@ from services.celery_tasks import (
     generate_monthly_report,
     send_abandoned_cart_reminders,
 )
+
+
+@pytest.fixture(autouse=True)
+def _task_app_is_stubbed():
+    """Worker tasks call ``create_app()``; keep them inside the test context.
+
+    A stubbed context manager satisfies ``with app.app_context():`` without
+    pushing a second Flask app context. A real nested context would rebind
+    Flask-SQLAlchemy's scoped session, so writes made by the task would land
+    on a different session than the one the ``db_session`` fixture asserts on.
+    """
+    app = MagicMock()
+    app.app_context.return_value = MagicMock()
+    with patch("app.create_app", return_value=app):
+        yield
 
 
 def test_parse_backup_schedule_branches():

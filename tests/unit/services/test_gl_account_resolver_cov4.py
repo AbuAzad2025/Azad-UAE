@@ -175,48 +175,50 @@ class TestRaiseMissingBranches:
 
 
 class TestValidatedAccountDb:
-    def test_branch_missing_raises(self, db_session, sample_tenant, sample_gl_accounts):
-        acc = GLAccount.query.filter_by(tenant_id=sample_tenant.id).first()
-        fake_mapping = SimpleNamespace(branch_id=424242, branch=None, gl_account=acc)
+    """Validation uses explicit primary-key loads, never lazy relationships."""
+
+    def test_branch_missing_raises(self, mocker):
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[None])
+        fake_mapping = SimpleNamespace(branch_id=424242, gl_account_id=10)
         with pytest.raises(GLMappingError, match="missing branch"):
-            _validated_account(fake_mapping, sample_tenant.id, GL_CONCEPT_CASH, 424242)
+            _validated_account(fake_mapping, 1, GL_CONCEPT_CASH, 424242)
 
-    def test_branch_cross_tenant_raises(self, db_session, sample_tenant, sample_branch, sample_gl_accounts):
-        acc = GLAccount.query.filter_by(tenant_id=sample_tenant.id).first()
-        other_branch = SimpleNamespace(tenant_id=sample_tenant.id + 9999)
-        fake_mapping = SimpleNamespace(branch_id=sample_branch.id, branch=other_branch, gl_account=acc)
+    def test_branch_cross_tenant_raises(self, mocker):
+        other_branch = SimpleNamespace(tenant_id=99)
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[other_branch])
+        fake_mapping = SimpleNamespace(branch_id=2, gl_account_id=10)
         with pytest.raises(GLMappingError, match="different tenant"):
-            _validated_account(fake_mapping, sample_tenant.id, GL_CONCEPT_CASH, sample_branch.id)
+            _validated_account(fake_mapping, 1, GL_CONCEPT_CASH, 2)
 
-    def test_account_none_raises(self):
-        fake_mapping = SimpleNamespace(branch_id=None, branch=None, gl_account=None)
+    def test_account_none_raises(self, mocker):
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[None])
+        fake_mapping = SimpleNamespace(branch_id=None, gl_account_id=404)
         with pytest.raises(GLMappingError, match="does not exist"):
             _validated_account(fake_mapping, 1, GL_CONCEPT_CASH, None)
 
-    def test_account_cross_tenant_raises(self, db_session, sample_tenant, sample_gl_accounts):
-        acc = GLAccount.query.filter_by(tenant_id=sample_tenant.id).first()
-        acc.tenant_id = sample_tenant.id + 7777
-        fake_mapping = SimpleNamespace(branch_id=None, branch=None, gl_account=acc)
+    def test_account_cross_tenant_raises(self, mocker):
+        acc = SimpleNamespace(tenant_id=99, is_active=True, is_header=False)
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[acc])
+        fake_mapping = SimpleNamespace(branch_id=None, gl_account_id=10)
         with pytest.raises(GLMappingError, match="belongs to a different tenant"):
-            _validated_account(fake_mapping, sample_tenant.id, GL_CONCEPT_CASH, None)
-        db_session.rollback()
+            _validated_account(fake_mapping, 1, GL_CONCEPT_CASH, None)
 
-    def test_inactive_account_raises(self, db_session, sample_tenant):
-        acc = _account(db_session, sample_tenant, "RSLV-1", active=False)
-        fake_mapping = SimpleNamespace(branch_id=None, branch=None, gl_account=acc)
+    def test_inactive_account_raises(self, mocker):
+        acc = SimpleNamespace(tenant_id=1, is_active=False, is_header=False)
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[acc])
+        fake_mapping = SimpleNamespace(branch_id=None, gl_account_id=10)
         with pytest.raises(GLMappingError, match="inactive"):
-            _validated_account(fake_mapping, sample_tenant.id, GL_CONCEPT_CASH, None)
-        db_session.rollback()
+            _validated_account(fake_mapping, 1, GL_CONCEPT_CASH, None)
 
-    def test_header_account_raises(self, db_session, sample_tenant):
-        acc = _account(db_session, sample_tenant, "RSLV-2", header=True)
-        fake_mapping = SimpleNamespace(branch_id=None, branch=None, gl_account=acc)
+    def test_header_account_raises(self, mocker):
+        acc = SimpleNamespace(tenant_id=1, is_active=True, is_header=True)
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[acc])
+        fake_mapping = SimpleNamespace(branch_id=None, gl_account_id=10)
         with pytest.raises(GLMappingError, match="header/group"):
-            _validated_account(fake_mapping, sample_tenant.id, GL_CONCEPT_CASH, None)
-        db_session.rollback()
+            _validated_account(fake_mapping, 1, GL_CONCEPT_CASH, None)
 
-    def test_success_returns_account(self, db_session, sample_tenant):
-        acc = _account(db_session, sample_tenant, "RSLV-3")
-        fake_mapping = SimpleNamespace(branch_id=None, branch=None, gl_account=acc)
-        assert _validated_account(fake_mapping, sample_tenant.id, GL_CONCEPT_CASH, None) is acc
-        db_session.rollback()
+    def test_success_returns_account(self, mocker):
+        acc = SimpleNamespace(tenant_id=1, is_active=True, is_header=False)
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[acc])
+        fake_mapping = SimpleNamespace(branch_id=None, gl_account_id=10)
+        assert _validated_account(fake_mapping, 1, GL_CONCEPT_CASH, None) is acc

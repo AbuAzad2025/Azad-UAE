@@ -196,19 +196,24 @@ class TestOrphansAndApply:
         )
         assert isinstance(out, list)
 
-    def test_orphan_post_failure_ignored(self, db_session, sample_tenant, bank_account, mocker):
-        _stmt(db_session, sample_tenant.id, bank_account.id, "123.45")
+    def test_orphan_post_failure_reported(self, db_session, sample_tenant, bank_account, mocker):
+        line = _stmt(db_session, sample_tenant.id, bank_account.id, "123.45")
         mocker.patch("services.gl_posting.post_or_fail", side_effect=ValueError("gl down"))
         out = BankReconciliationService.route_orphans_to_suspense(
             sample_tenant.id, bank_account.id, date(2026, 1, 1), date(2026, 12, 31)
         )
-        assert out == []
+        assert len(out) == 1
+        assert out[0]["statement_line_id"] == line.id
+        assert out[0]["status"] == "post_failed"
+        assert out[0]["suspense_entry_id"] is None
+        assert "gl down" in out[0]["error"]
+        assert "gl down" in line.raw_data
 
     def test_orphan_success_path(self, db_session, sample_tenant, bank_account, mocker):
         from unittest.mock import MagicMock
 
-        _stmt(db_session, sample_tenant.id, bank_account.id, "200")
-        mocker.patch(
+        line = _stmt(db_session, sample_tenant.id, bank_account.id, "200")
+        post = mocker.patch(
             "services.gl_posting.post_or_fail",
             return_value=MagicMock(id=4242),
         )
@@ -216,6 +221,8 @@ class TestOrphansAndApply:
             sample_tenant.id, bank_account.id, date(2026, 1, 1), date(2026, 12, 31)
         )
         assert out and out[0]["suspense_entry_id"] == 4242
+        assert out[0]["status"] == "posted"
+        assert post.call_args.kwargs["idempotency_key"] == f"bank-suspense:{sample_tenant.id}:{line.id}"
 
     def test_apply_non_draft_raises(self, db_session, draft_rec):
         draft_rec.status = "completed"

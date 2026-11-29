@@ -5,7 +5,6 @@ from extensions import db
 from models import GLAccount
 from models.gl_account_registry import BASE_ACCOUNTS, INDUSTRY_EXTENSIONS
 from utils.currency_utils import resolve_default_currency
-from utils.db_safety import atomic_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -47,14 +46,20 @@ class GLTreeBuilder:
     """
 
     @staticmethod
-    def build(tenant_id, cleanup_extra=False, commit=True):
+    def build(tenant_id, cleanup_extra=False, commit: bool | None = None):
         """
         بناء أو تصحيح شجرة الحسابات للمستأجر معين.
+
+        flush-only; the caller's atomic_transaction owns the commit. This
+        service never commits or rolls back: it only flushes created/updated
+        accounts into the caller's transaction, so the outermost boundary
+        (routes/, or an allowlisted entry point) decides when to commit.
 
         Args:
             tenant_id: معرف المستأجر
             cleanup_extra: إذا كان True، سيتم إيقاف الحسابات غير الموجودة في الشجرة الأساسية
-            commit: إذا كان True، يتم حفظ التغييرات في قاعدة البيانات
+            commit: deprecated and ignored — kept so existing call sites keep
+                    working without edits; no commit is performed here
         Returns:
             dict: تقرير بالتغييرات التي تمت
         """
@@ -127,7 +132,10 @@ class GLTreeBuilder:
                     acc.is_active = False
                     audit_report["deactivated"].append({"code": code, "name_ar": acc.name_ar or acc.name})
 
-        # حفظ التغييرات
+        # flush-only; the caller's atomic_transaction owns the commit. Never
+        # commit/rollback here — an unrelated write the caller has pending must
+        # not be ended by chart provisioning. The deprecated ``commit`` argument
+        # is accepted but ignored (it used to open an atomic_transaction).
         has_changes = (
             audit_report["created"]
             or audit_report["updated"]
@@ -136,11 +144,7 @@ class GLTreeBuilder:
         )
 
         if has_changes:
-            if commit:
-                with atomic_transaction("gl_tree_builder_build"):
-                    db.session.flush()
-            else:
-                db.session.flush()
+            db.session.flush()
 
         # Expose the canonical {code: GLAccount} mapping so callers (and test
         # fixtures) can consume the ensured accounts directly without extra queries.

@@ -126,7 +126,7 @@ def _api_key(db_session, *, scope: str = "write", active: bool = True) -> str:
             key=raw,
             secret=uuid.uuid4().hex,
             service="payment_vault",
-            tenant_id=getattr(tenant, "id"),
+            tenant_id=int(tenant.__dict__["id"]),
             scope=scope,
             is_active=active,
         )

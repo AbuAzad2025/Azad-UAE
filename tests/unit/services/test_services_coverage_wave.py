@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import json
 import sys
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -543,13 +544,44 @@ class TestInventoryReconciliationGaps:
 
 
 class TestRealTimeListenersGaps:
-    def test_send_notification_print_failure(self, mocker):
-        mock_print = mocker.patch("builtins.print", side_effect=[RuntimeError("print fail"), None])
-        from services.real_time_listeners import RealTimeAccountingListeners
+    def test_durable_event_failure_warns_with_traceback_without_print(self, mocker):
+        from services import real_time_listeners as rtl
 
-        RealTimeAccountingListeners._send_notification("Title", "hello", level="info")
-        assert mock_print.call_count == 2
-        assert "خطأ" in str(mock_print.call_args_list[1])
+        warning = mocker.patch.object(rtl.logger, "warning")
+        mock_print = mocker.patch.object(builtins, "print")
+        mocker.patch.object(rtl, "_has_pending_durable_events", False)
+
+        entry = MagicMock(
+            id=3,
+            tenant_id=7,
+            created_by=9,
+            entry_number="JE-1",
+            description="post",
+            total_debit=Decimal("10"),
+            entry_type="manual",
+            entry_date=None,
+        )
+        connection = MagicMock()
+        connection.execute.side_effect = RuntimeError("connection lost")
+
+        with pytest.raises(RuntimeError, match="connection lost"):
+            rtl.RealTimeAccountingListeners._on_journal_entry_created(entry, connection)
+
+        # The event is written through the mapper connection as an AuditLog row,
+        # never through db.session and never through a bare print.
+        statement = connection.execute.call_args.args[0]
+        assert "audit_logs" in str(statement)
+        params = dict(statement.compile().params)
+        assert params["action"] == rtl.REALTIME_EVENT_ACTION
+        assert params["tenant_id"] == 7
+        assert params["user_id"] == 9
+        changes = json.loads(params["changes"])
+        assert changes["event_type"] == "journal_entry_created"
+        assert changes["payload"]["entry_number"] == "JE-1"
+        warning.assert_called_once()
+        assert "Failed to persist durable accounting event" in warning.call_args.args[0]
+        assert warning.call_args.kwargs["exc_info"] is True
+        mock_print.assert_not_called()
 
 
 class TestReturnServiceGaps:

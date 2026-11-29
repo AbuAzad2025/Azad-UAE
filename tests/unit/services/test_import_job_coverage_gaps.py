@@ -498,7 +498,7 @@ class TestImportCeleryTask:
             svc_cls.return_value.run_import.side_effect = RuntimeError("import exploded")
             process_product_import_task.run.__func__(fake_self, 7, base64.b64encode(b"x").decode(), "products.csv")
 
-        fail_job.assert_called_once_with(7, "import exploded")
+        fail_job.assert_called_once_with(7, "import exploded", retry_exhausted=True)
 
 
 class TestRollbackCeleryTask:

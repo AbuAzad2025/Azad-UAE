@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 from models.events import (
     _LISTENER_GROUPS_REGISTERED,
-    _log_audit_failure,
+    _audit_outbox_payload,
     _mark,
     _write_audit_delete_row,
     register_advanced_sale_listener,
@@ -83,32 +83,49 @@ class TestAuditDeleteRowWriter:
         ctx = conn.begin_nested.call_args
         assert ctx is not None
 
-    def test_failure_never_breaks_request(self, caplog):
+    def test_failure_requeues_to_durable_outbox(self, mocker, caplog):
         target = MagicMock(tenant_id=7, id=42)
         conn = self._connection(failing=True)
-        with caplog.at_level(logging.ERROR):
+        queued = mocker.patch("services.logging_core.LoggingCore._append_outbox", return_value=True)
+        with caplog.at_level(logging.WARNING):
             _write_audit_delete_row(conn, target, "purchases", None)
-        assert any("audit row insert failed" in r.message for r in caplog.records)
+        queued.assert_called_once()
+        assert queued.call_args.args[0] == "audit"
+        assert any("queued to durable audit outbox" in r.message for r in caplog.records)
+
+    def test_failure_without_outbox_reraises(self, mocker, caplog):
+        import pytest
+
+        target = MagicMock(tenant_id=7, id=42)
+        conn = self._connection(failing=True)
+        mocker.patch("services.logging_core.LoggingCore._append_outbox", return_value=False)
+        with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="savepoint boom"):
+            _write_audit_delete_row(conn, target, "purchases", None)
+        assert any("delete must roll back" in r.message for r in caplog.records)
 
 
-class TestLogAuditFailure:
-    def test_delivered_via_current_app_logger(self, caplog, app):
-        with app.app_context(), caplog.at_level(logging.ERROR):
-            _log_audit_failure("app-context message")
-        assert any("app-context message" in r.message for r in caplog.records)
+class TestAuditOutboxPayload:
+    def test_payload_uses_target_tenant_and_record_id(self):
+        payload = _audit_outbox_payload(MagicMock(tenant_id=7, id=42), "sales", "S-1")
+        assert payload["tenant_id"] == 7
+        assert payload["record_id"] == 42
+        assert payload["action"] == "delete"
+        assert payload["table_name"] == "sales"
+        assert "S-1" in payload["changes"]
 
-    def test_falls_back_to_module_logger_outside_app_context(self, caplog, mocker):
-        mocker.patch("models.events.logger.error")
-        # Force the inner `has_app_context` to report False so delivery via
-        # current_app is skipped and the module logger fallback fires.
-        fake_has_ctx = mocker.patch("flask.has_app_context", return_value=False)
-        _log_audit_failure("fallback message")
-        fake_has_ctx.assert_called()
+    def test_payload_falls_back_to_request_tenant(self, mocker):
+        mocker.patch(
+            "services.logging_core._get_request_context",
+            return_value={"tenant_id": 9, "user_id": 3, "ip": "1.2.3.4", "ua": "ua"},
+        )
+        payload = _audit_outbox_payload(MagicMock(tenant_id=None, id=42), "sales", None)
+        assert payload["tenant_id"] == 9
+        assert payload["user_id"] == 3
+        assert payload["ip_address"] == "1.2.3.4"
+        assert payload["user_agent"] == "ua"
 
-    def test_current_app_logger_exception_still_logs(self, mocker):
-        module_logger = mocker.patch("models.events.logger.error")
-        mocker.patch("flask.has_app_context", return_value=True)
-        broken = mocker.patch("flask.current_app")
-        type(broken).logger = property(lambda s: (_ for _ in ()).throw(RuntimeError("no logger")))
-        _log_audit_failure("boom path")
-        module_logger.assert_called_once()
+    def test_request_context_failure_still_builds_payload(self, mocker):
+        mocker.patch("services.logging_core._get_request_context", side_effect=RuntimeError("no ctx"))
+        payload = _audit_outbox_payload(MagicMock(tenant_id=7, id=42), "sales", None)
+        assert payload["tenant_id"] == 7
+        assert payload["changes"] is None

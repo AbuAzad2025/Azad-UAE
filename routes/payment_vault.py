@@ -2358,20 +2358,29 @@ def nowpayments_webhook():
                 logger.exception("Failed to persist NOWPayments dedup marker for %s", event_id)
 
         if vault:
-            PaymentLog.log_action(
-                vault_id=vault.id,
-                action="nowpayments_webhook_received",
-                description=f"Payment status: {data.get('payment_status') if data else None}",
-                level="info",
-                transaction_id=data.get("payment_id") if data else None,
-                ip_address=request.remote_addr,
-                user_agent=request.headers.get("User-Agent"),
-            )
+            # log_action() is flush-only; without an owning boundary the audit
+            # row is dropped at teardown. The service boundary has already
+            # closed by this point, so the route owns this one.
+            with atomic_transaction("webhook_log_nowpayments"):
+                PaymentLog.log_action(
+                    vault_id=vault.id,
+                    action="nowpayments_webhook_received",
+                    description=f"Payment status: {data.get('payment_status') if data else None}",
+                    level="info",
+                    transaction_id=data.get("payment_id") if data else None,
+                    ip_address=request.remote_addr,
+                    user_agent=request.headers.get("User-Agent"),
+                )
 
         return success_response(data=result, status_code=200 if result.get("success") else 400)
 
-    except Exception:
-        logger.exception("NOWPayments webhook failed")
+    except Exception as exc:
+        # A statement that failed on this session leaves PostgreSQL refusing
+        # every later command until the transaction is cleared. Clear it here
+        # so the next request cannot fail with PendingRollbackError, and keep
+        # the original exception in the log.
+        logger.exception("NOWPayments webhook failed: %s", exc)
+        db.session.rollback()
         return error_response(message="Webhook processing failed", status_code=500)
 
 
@@ -2426,19 +2435,23 @@ def stripe_webhook():
                 logger.exception("Failed to persist Stripe dedup marker for %s", event_id)
 
         if vault:
-            PaymentLog.log_action(
-                vault_id=vault.id,
-                action="stripe_webhook_received",
-                description=f"Event type: {data.get('type') if data else None}",
-                level="info",
-                ip_address=request.remote_addr,
-                user_agent=request.headers.get("User-Agent"),
-            )
+            # log_action() only flushes; the route must own the commit or the
+            # audit row disappears at teardown.
+            with atomic_transaction("webhook_log_stripe"):
+                PaymentLog.log_action(
+                    vault_id=vault.id,
+                    action="stripe_webhook_received",
+                    description=f"Event type: {data.get('type') if data else None}",
+                    level="info",
+                    ip_address=request.remote_addr,
+                    user_agent=request.headers.get("User-Agent"),
+                )
 
         return success_response(data=result, status_code=200 if result.get("success") else 400)
 
-    except Exception:
-        logger.exception("Stripe webhook failed")
+    except Exception as exc:
+        logger.exception("Stripe webhook failed: %s", exc)
+        db.session.rollback()
         return error_response(message="Webhook processing failed", status_code=500)
 
 

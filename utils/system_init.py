@@ -197,12 +197,23 @@ def _ensure_system_integrity_inner(app):
 
 
 def _ensure_tenant_gl_trees():
+    """Provision every active tenant's chart in one atomic boot step.
+
+    GLService.ensure_core_accounts() (and the GLTreeBuilder underneath it) is
+    flush-only. Without a boundary here the boot step seeded rows into the
+    session that were never committed, so a freshly created tenant arrived with
+    no chart. One transaction around the loop makes the whole step idempotent
+    and all-or-nothing: a failed tenant rolls back the entire seeding pass,
+    and the caller's try/except in _ensure_system_integrity_inner() still logs
+    and carries on with the remaining boot steps.
+    """
     from models.tenant import Tenant
     from services.gl_service import GLService
 
     tenants = Tenant.query.filter_by(is_active=True).order_by(Tenant.id.asc()).all()
-    for tenant in tenants:
-        GLService.ensure_core_accounts(tenant_id=tenant.id, cleanup_extra=False)
+    with atomic_transaction("ensure_tenant_gl_trees"):
+        for tenant in tenants:
+            GLService.ensure_core_accounts(tenant_id=tenant.id, cleanup_extra=False)
 
 
 def _ensure_tenant_pos_order_types():

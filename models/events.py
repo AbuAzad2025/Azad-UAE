@@ -2,10 +2,10 @@
 SQLAlchemy Event Listeners - thin registrations delegating to service layer
 """
 
-import contextlib
+import json
 import logging
 import warnings
-from datetime import UTC
+from datetime import UTC, datetime
 
 from sqlalchemy import event
 
@@ -72,8 +72,10 @@ def register_sale_listeners():
     def _h(mapper, connection, target):
         if not target.is_active or target.status == "cancelled":
             return
-        with contextlib.suppress(Exception):
-            logger.debug(f"Sale {target.sale_number} changed for customer {target.customer_id}")
+        try:
+            logger.debug("Sale %s changed for customer %s", target.sale_number, target.customer_id)
+        except Exception:
+            logger.warning("Failed to log sale change", exc_info=True)
 
     @event.listens_for(Sale, "after_delete")
     def _h2(mapper, connection, target):
@@ -115,8 +117,10 @@ def register_purchase_listeners():
     def _h(mapper, connection, target):
         if target.status == "cancelled":
             return
-        with contextlib.suppress(Exception):
-            logger.debug(f"Purchase {target.purchase_number} changed for supplier {target.supplier_id}")
+        try:
+            logger.debug("Purchase %s changed for supplier %s", target.purchase_number, target.supplier_id)
+        except Exception:
+            logger.warning("Failed to log purchase change", exc_info=True)
 
 
 def register_payment_listeners():
@@ -225,43 +229,74 @@ def register_validation_listeners():
     register_validation_event_listeners()
 
 
-def _log_audit_failure(message: str) -> None:
-    """Report an audit-row failure without ever breaking the request."""
-    delivered = False
-    try:
-        from flask import current_app, has_app_context
+def _audit_outbox_payload(target, table_name: str, label=None) -> dict:
+    """Build the same payload shape ``LoggingCore.log_audit`` queues on failure."""
+    from services.logging_core import _get_request_context
 
-        if has_app_context():
-            current_app.logger.error(message)
-            delivered = True
+    try:
+        ctx = _get_request_context()
     except Exception:
-        logger.debug("current_app audit failure log unavailable", exc_info=True)
-    if not delivered:
-        logger.error(message)
+        logger.warning("Failed to resolve request context for the delete audit outbox", exc_info=True)
+        ctx = {}
+    tenant_id = getattr(target, "tenant_id", None)
+    if tenant_id is None:
+        tenant_id = ctx.get("tenant_id")
+    changes = {"label": label} if label is not None else None
+    return {
+        "tenant_id": tenant_id,
+        "user_id": ctx.get("user_id"),
+        "action": "delete",
+        "table_name": table_name,
+        "record_id": getattr(target, "id", None),
+        "changes": json.dumps(changes, ensure_ascii=False, default=str) if changes else None,
+        "ip_address": ctx.get("ip"),
+        "user_agent": ctx.get("ua"),
+        "created_at": datetime.now(UTC).isoformat(),
+    }
 
 
 def _write_audit_delete_row(connection, target, table_name: str, label=None) -> None:
     """Insert an ``audit_logs`` row for a hard delete on the SAME transaction.
 
     Uses the mapper-event connection (session operations are unsafe mid-flush)
-    wrapped in a savepoint so any failure cannot poison the caller's
-    transaction — listener errors never break the request.
+    wrapped in a savepoint. A failure is never swallowed: the row is queued to
+    the durable audit outbox used by ``LoggingCore.log_audit`` and, if that
+    queue is unavailable too, the original error is re-raised so the whole
+    delete rolls back. A hard delete without an audit record cannot commit.
     """
-    try:
-        from models.audit import AuditLog
+    from models.audit import AuditLog
 
-        stmt = AuditLog.__table__.insert().values(
-            tenant_id=getattr(target, "tenant_id", None),
-            action="delete",
-            table_name=table_name,
-            record_id=getattr(target, "id", None),
-            changes={"label": label} if label is not None else None,
-        )
+    stmt = AuditLog.__table__.insert().values(
+        tenant_id=getattr(target, "tenant_id", None),
+        action="delete",
+        table_name=table_name,
+        record_id=getattr(target, "id", None),
+        changes={"label": label} if label is not None else None,
+    )
+    try:
         with connection.begin_nested():
             connection.execute(stmt)
-        logger.debug("audit_logs delete row written for %s#%s", table_name, getattr(target, "id", None))
-    except Exception as exc:
-        _log_audit_failure(f"audit row insert failed for {table_name}: {exc}")
+    except Exception:
+        try:
+            from services.logging_core import _AUDIT_OUTBOX_KIND, LoggingCore
+
+            queued = LoggingCore._append_outbox(_AUDIT_OUTBOX_KIND, _audit_outbox_payload(target, table_name, label))
+        except Exception:
+            queued = False
+        if queued:
+            logger.warning(
+                "audit row insert failed for %s; queued to durable audit outbox",
+                table_name,
+                exc_info=True,
+            )
+            return
+        logger.error(
+            "audit row insert failed for %s and the durable outbox is unavailable; delete must roll back",
+            table_name,
+            exc_info=True,
+        )
+        raise
+    logger.debug("audit_logs delete row written for %s#%s", table_name, getattr(target, "id", None))
 
 
 def register_audit_listeners():

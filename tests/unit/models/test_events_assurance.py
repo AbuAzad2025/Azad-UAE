@@ -93,9 +93,10 @@ class TestSaleListeners:
         for fn in handlers.get("Sale", []):
             fn(None, MagicMock(), target)
 
-    def test_sale_debug_failure_is_swallowed(self, mocker):
+    def test_sale_debug_failure_is_logged_with_traceback(self, mocker):
         handlers = _capture_handlers(mocker)
         mocker.patch("models.events.logger.debug", side_effect=RuntimeError("log"))
+        warning = mocker.patch("models.events.logger.warning")
         from models.events import register_sale_listeners
 
         register_sale_listeners()
@@ -108,6 +109,7 @@ class TestSaleListeners:
         for fn in handlers.get("Sale", []):
             if fn.__name__ == "_h":
                 fn(None, MagicMock(), target)
+        assert warning.call_args.kwargs.get("exc_info") is True
 
     def test_sale_inactive_skips_debug(self, mocker):
         handlers = _capture_handlers(mocker)
@@ -164,9 +166,10 @@ class TestReceiptListeners:
 
 
 class TestPurchaseListeners:
-    def test_purchase_debug_failure_is_swallowed(self, mocker):
+    def test_purchase_debug_failure_is_logged_with_traceback(self, mocker):
         handlers = _capture_handlers(mocker)
         mocker.patch("models.events.logger.debug", side_effect=RuntimeError("log"))
+        warning = mocker.patch("models.events.logger.warning")
         from models.events import register_purchase_listeners
 
         register_purchase_listeners()
@@ -174,6 +177,7 @@ class TestPurchaseListeners:
         for fn in handlers.get("Purchase", []):
             if fn.__name__ == "_h":
                 fn(None, MagicMock(), target)
+        assert warning.call_args.kwargs.get("exc_info") is True
 
     def test_purchase_cancelled_skips_debug(self, mocker):
         handlers = _capture_handlers(mocker)

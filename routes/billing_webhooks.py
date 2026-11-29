@@ -14,6 +14,7 @@ from flask import Blueprint, current_app, request
 from extensions import csrf, limiter
 from routes.payment_vault import WebhookDedupUnavailable
 from utils.api_response import error_response, success_response
+from utils.db_safety import atomic_transaction
 from utils.feature_guards import install_feature_gate
 
 logger = logging.getLogger(__name__)
@@ -127,12 +128,18 @@ def stripe_webhook():
             purchase_kwargs = {"purchase_id": purchase_pk} if purchase_pk else {"require_purchase": True}
 
             try:
-                result = SaaSProvisioningService.activate_purchased_package(
-                    tenant_id=tenant_pk,
-                    package_id=package_pk,
-                    duration_type=duration_type,
-                    **purchase_kwargs,
-                )
+                # The dedup key was already claimed above (before any write),
+                # so the only work left is the provisioning write path. One
+                # boundary commits it all; the flush-only service cannot end
+                # this request's transaction early.
+                with atomic_transaction("billing_webhook_stripe_provision"):
+                    result = SaaSProvisioningService.activate_purchased_package(
+                        tenant_id=tenant_pk,
+                        package_id=package_pk,
+                        duration_type=duration_type,
+                        commit=False,
+                        **purchase_kwargs,
+                    )
                 logger.info(
                     "Stripe webhook provisioned tenant %s with package %s",
                     tenant_id,
@@ -232,12 +239,17 @@ def generic_webhook():
             return error_response(message="Invalid tenant_id or package_id", status_code=400)
 
         purchase_kwargs = {"purchase_id": purchase_pk} if purchase_pk else {"require_purchase": True}
-        result = SaaSProvisioningService.activate_purchased_package(
-            tenant_id=tenant_pk,
-            package_id=package_pk,
-            duration_type=duration_type,
-            **purchase_kwargs,
-        )
+        # Signature and dedup claim are already done above; everything the
+        # flush-only provisioning service writes is committed by this single
+        # boundary, or rolled back with it on failure.
+        with atomic_transaction("billing_webhook_generic_provision"):
+            result = SaaSProvisioningService.activate_purchased_package(
+                tenant_id=tenant_pk,
+                package_id=package_pk,
+                duration_type=duration_type,
+                commit=False,
+                **purchase_kwargs,
+            )
 
         logger.info(
             "Generic webhook provisioned tenant %s with package %s (tx=%s)",

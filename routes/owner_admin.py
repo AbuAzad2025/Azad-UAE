@@ -13,6 +13,7 @@ from flask import (
 from flask_login import current_user
 
 from services.owner_ops_service import OwnerOpsService
+from utils.db_safety import atomic_transaction
 from utils.decorators import owner_required
 from utils.error_messages import safe_error
 from utils.security_helpers import enforce_owner_ip_if_needed
@@ -111,11 +112,16 @@ def activate_subscription():
         return redirect(url_for("owner_admin.dashboard"))
 
     try:
-        SaaSProvisioningService.activate_purchased_package(
-            tenant_id=tenant_id,
-            package_id=package_id,
-            duration_type=duration_type,
-        )
+        # The owner guard above is unchanged. The service stays flush-only;
+        # this route is the single commit boundary for the whole activation.
+        with atomic_transaction("owner_admin_activate_subscription"):
+            SaaSProvisioningService.activate_purchased_package(
+                tenant_id=tenant_id,
+                package_id=package_id,
+                duration_type=duration_type,
+                commit=False,
+            )
+        # Audit and user feedback happen only after the commit succeeded.
         label = _DURATION_LABELS.get(duration_type, duration_type)
         flash(
             f'Tenant "{tenant.name_ar or tenant.name}" successfully upgraded to {package.name_en} for {label}.',

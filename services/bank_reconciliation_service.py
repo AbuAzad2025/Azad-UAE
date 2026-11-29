@@ -445,6 +445,25 @@ class BankReconciliationService:
 
     # Suspense-account routing for orphan bank statement lines
 
+    # BankStatementLine has no error column. A failed routing is recorded in
+    # raw_data next to the imported row so the line itself carries the reason,
+    # while ``status`` keeps its retryable value and is never presented as a
+    # successful suspense post.
+    _SUSPENSE_ERROR_MARKER = "SUSPENSE_POST_ERROR:"
+
+    @staticmethod
+    def _record_suspense_error(stmt, message=None):
+        """Set (or, with ``message=None``, clear) the routing error on a line."""
+        marker = BankReconciliationService._SUSPENSE_ERROR_MARKER
+        raw = str(stmt.raw_data or "")
+        if marker in raw:
+            raw = raw.split(marker, 1)[0].rstrip()
+        if message is None:
+            stmt.raw_data = raw or None
+            return
+        note = f"{marker} {str(message)[:500]}"
+        stmt.raw_data = f"{raw}\n{note}" if raw else note
+
     @staticmethod
     def match_transaction(
         tenant_id,
@@ -520,7 +539,17 @@ class BankReconciliationService:
         suspense GL entry for each, routing the unmapped amount to the
         Suspense account (concept code ``SUSPENSE``).
 
-        Returns a list of dicts ``{statement_line_id, suspense_entry_id}``.
+        Each line is posted inside its own savepoint and carries an
+        idempotency key derived from the statement line id, so a retry returns
+        the original entry instead of posting the money twice. A failure rolls
+        back only that line's partial GL draft, is recorded on the statement
+        line and in the result, and the loop continues with the other orphans.
+
+        Returns a list of dicts
+        ``{statement_line_id, suspense_entry_id, status, idempotency_key}`` for
+        posted lines and
+        ``{statement_line_id, suspense_entry_id: None, status: "post_failed",
+        error, idempotency_key}`` for lines that could not be posted.
         """
         from decimal import Decimal as _D
 
@@ -578,6 +607,11 @@ class BankReconciliationService:
                 },
             ]
 
+            # Deterministic per-line key: post_or_fail records it in the entry
+            # notes and returns the original entry on a retry, so the same
+            # statement line can never post the suspense money twice.
+            idempotency_key = f"bank-suspense:{tenant_id}:{stmt.id}"
+            savepoint = db.session.begin_nested()
             try:
                 entry = post_or_fail(
                     lines=lines,
@@ -586,20 +620,39 @@ class BankReconciliationService:
                     reference_id=stmt.id,
                     branch_id=getattr(stmt.bank_account, "branch_id", None),
                     tenant_id=tenant_id,
+                    idempotency_key=idempotency_key,
                 )
                 stmt.status = "suggested_match"
+                BankReconciliationService._record_suspense_error(stmt)  # clear a stale failure note
+                savepoint.commit()
+            except Exception as exc:
+                # The savepoint owns this line's GL write: undo the partial
+                # draft entry without ending the caller's transaction.
+                savepoint.rollback()
+                logger.error("Suspense routing failed for statement line %s: %s", stmt.id, exc)
+                # Keep the line's retryable status untouched — no money was
+                # posted. Record the failure on the line and in the result so
+                # the UI cannot claim the entry exists, then try the next line.
+                BankReconciliationService._record_suspense_error(stmt, exc)
                 results.append(
                     {
                         "statement_line_id": stmt.id,
-                        "suspense_entry_id": entry.id if hasattr(entry, "id") else None,
+                        "suspense_entry_id": None,
+                        "status": "post_failed",
+                        "error": str(exc),
+                        "idempotency_key": idempotency_key,
                     }
                 )
-            except Exception as exc:
-                # A failed suspense post must stay retryable; marking the line
-                # "ignored" silently dropped money from the books. Log the
-                # reason with the statement id so an operator can retry it.
-                logger.error("Suspense routing failed for statement line %s: %s", stmt.id, exc)
-                stmt.status = "imported"
+                continue
+
+            results.append(
+                {
+                    "statement_line_id": stmt.id,
+                    "suspense_entry_id": entry.id if hasattr(entry, "id") else None,
+                    "status": "posted",
+                    "idempotency_key": idempotency_key,
+                }
+            )
 
         try:
             db.session.flush()

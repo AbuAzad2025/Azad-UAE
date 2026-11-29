@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from utils.balance_tolerance import balance_tolerance
 from utils.constants import (
     PAYMENT_METHOD_CODES,
     PAYMENT_TYPES,
@@ -32,10 +33,11 @@ ALLOWED_STOCK_MOVEMENT_TYPES = frozenset(t[0] for t in STOCK_MOVEMENT_TYPES) | f
     {"transfer", "test_store_setup"}
 )
 
-# GL money is stored to three decimals; the 0.001 window is the same one the
-# posting gateway and the journal-entry balance check use. A wider tolerance
-# accepted lines that the GL would later refuse or silently plug.
-_GL_SIDE_TOLERANCE = Decimal("0.001")
+# GL money is stored to three decimals; the default window is the same one the
+# posting gateway and the journal-entry balance check use. Derived from the
+# canonical util so it cannot drift; callers that know the document currency
+# can pass ``tolerance=balance_tolerance(currency)`` for strict currencies.
+_GL_SIDE_TOLERANCE = balance_tolerance()
 
 
 class FieldValidationError(ValueError):

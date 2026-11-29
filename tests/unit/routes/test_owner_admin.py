@@ -163,6 +163,7 @@ class TestActivateSubscription:
             tenant_id=sample_tenant.id,
             package_id=sample_package.id,
             duration_type="monthly",
+            commit=False,
         )
 
     def test_yearly_duration_normalized_to_annual(self, platform_owner_client, sample_tenant, sample_package, mocker):

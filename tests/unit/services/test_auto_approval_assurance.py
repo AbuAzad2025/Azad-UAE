@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_real_boundary(mocker):
+    """Keep batch boundaries inert in these unit tests and count them."""
+    return mocker.patch(
+        "services.auto_approval_service._approval_boundary",
+        side_effect=lambda *_args, **_kwargs: nullcontext(),
+    )
 
 
 class TestApprovePendingDonations:
@@ -35,7 +45,6 @@ class TestApprovePendingDonations:
         mock_q.filter.return_value.all.return_value = [donation]
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
-        mocker.patch("services.auto_approval_service.db.session")
         complete = self._verified(mocker)
 
         from services.auto_approval_service import AutoApprovalService
@@ -63,7 +72,6 @@ class TestApprovePendingDonations:
         mock_q.filter.return_value.all.return_value = donations
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
-        mocker.patch("services.auto_approval_service.db.session")
         self._verified(mocker)
 
         from services.auto_approval_service import AutoApprovalService
@@ -79,7 +87,6 @@ class TestApprovePendingDonations:
         mock_q.filter.return_value.all.return_value = [self._donation()]
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
-        mocker.patch("services.auto_approval_service.db.session")
         mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
         mocker.patch(
             "services.donation_gl_service.DonationGLService.complete_donation",
@@ -92,8 +99,9 @@ class TestApprovePendingDonations:
             result = AutoApprovalService.approve_pending_donations()
         assert result["success"] is False
         assert "db error" in str(result.get("error", ""))
-        # The completion owns its own atomic boundary; the service must not
-        # report an approval when that boundary raised.
+        # Explicit per-item failure: the id and the reason are both reported,
+        # and the failed row is not counted as an approval.
+        assert result["failed_items"] == [{"kind": "donation", "id": 1, "error": "db error"}]
         assert result.get("approved_count", 0) == 0
 
     def test_unverified_donation_not_approved(self, app, mocker):
@@ -107,7 +115,6 @@ class TestApprovePendingDonations:
         mock_q.filter.return_value.all.return_value = [donation]
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
-        mocker.patch("services.auto_approval_service.db.session")
         mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="")
         complete = mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
 
@@ -119,19 +126,17 @@ class TestApprovePendingDonations:
         assert result["skipped_unverified"] == 1
         complete.assert_not_called()
 
-    def test_query_failure_returns_rejection_fallback(self, app, mocker):
+    def test_query_failure_propagates_instead_of_silent_false(self, app, mocker, no_real_boundary):
+        """A batch-level error is logged and propagated, not swallowed."""
         mock_q = MagicMock()
         mock_q.filter.side_effect = Exception("query failed")
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
-        mock_session = mocker.patch("services.auto_approval_service.db.session")
 
         from services.auto_approval_service import AutoApprovalService
 
-        with app.app_context():
-            result = AutoApprovalService.approve_pending_donations()
-        assert result["success"] is False
-        assert "query failed" in result["error"]
-        mock_session.flush.assert_not_called()
+        with app.app_context(), pytest.raises(Exception, match="query failed"):
+            AutoApprovalService.approve_pending_donations()
+        no_real_boundary.assert_not_called()
 
 
 class TestApprovePendingPurchases:
@@ -165,7 +170,6 @@ class TestApprovePendingPurchases:
         mocker.patch("services.auto_approval_service.PackagePurchase.query", pp_q)
         mocker.patch("services.auto_approval_service.Donation.query", don_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
-        mocker.patch("services.auto_approval_service.db.session")
         mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
         complete = mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
         activate = mocker.patch("services.saas_provisioning_service.SaaSProvisioningService.activate_purchased_package")
@@ -186,7 +190,6 @@ class TestApprovePendingPurchases:
         mock_q = MagicMock()
         mock_q.filter.return_value.all.return_value = []
         mocker.patch("services.auto_approval_service.PackagePurchase.query", mock_q)
-        mocker.patch("services.auto_approval_service.db.session")
 
         from services.auto_approval_service import AutoApprovalService
 
@@ -226,33 +229,63 @@ class TestScheduleAutoApproval:
         assert mock_thread.call_args.kwargs.get("daemon") is True
         mock_thread.return_value.start.assert_called_once()
 
-    def test_purchase_commit_failure(self, app, mocker):
-        purchase = MagicMock()
-        purchase.amount_paid = 100.0
-        purchase.package = MagicMock(slug="gold", name_ar="Gold")
-        purchase.customer_email = "a@test.com"
-        purchase.payment_status = "pending"
-        purchase.created_at = datetime.now(UTC) - timedelta(hours=2)
-        mock_q = MagicMock()
-        mock_q.filter.return_value.all.return_value = [purchase]
-        mocker.patch("services.auto_approval_service.PackagePurchase.query", mock_q)
-        mocker.patch("services.auto_approval_service.Donation.query")
+    def test_purchase_partial_batch_failure_is_reported(self, app, mocker, no_real_boundary):
+        """One bad purchase is reported explicitly; the good one still clears."""
+
+        def make_purchase(pid, email, amount):
+            p = MagicMock()
+            p.id = pid
+            p.amount_paid = amount
+            p.customer_email = email
+            p.package.slug = "gold"
+            p.package.name_ar = "Gold"
+            p.payment_status = "pending"
+            p.created_at = datetime.now(UTC) - timedelta(hours=2)
+            p.transaction_id = f"gw-{pid}"
+            p.activation_date = None
+            p.payment_details = {}
+            p.tenant_id = 1
+            p.package_id = 2
+            return p
+
+        def make_related(pid):
+            d = MagicMock()
+            d.gateway_transaction_id = f"gw-{pid}"
+            d.gateway_status = "finished"
+            return d
+
+        first = make_purchase(10, "a@test.com", 100.0)
+        second = make_purchase(11, "b@test.com", 200.0)
+        pp_q = MagicMock()
+        pp_q.filter.return_value.all.return_value = [first, second]
+        don_q = MagicMock()
+        don_q.filter.return_value.first.side_effect = [make_related(10), make_related(11)]
+        mocker.patch("services.auto_approval_service.PackagePurchase.query", pp_q)
+        mocker.patch("services.auto_approval_service.Donation.query", don_q)
         mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
-        mock_session = mocker.patch("services.auto_approval_service.db.session")
-        mock_session.commit.side_effect = RuntimeError("db error")
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
+        mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
+        mocker.patch(
+            "services.saas_provisioning_service.SaaSProvisioningService.activate_purchased_package",
+            side_effect=[None, RuntimeError("provision down")],
+        )
 
         from services.auto_approval_service import AutoApprovalService
 
         with app.app_context():
             result = AutoApprovalService.approve_pending_purchases()
+
         assert result["success"] is False
-        assert "db error" in result["error"]
+        assert result["approved_count"] == 1
+        assert first.payment_status == "completed"
+        assert result["failed_items"] == [{"kind": "purchase", "id": 11, "error": "provision down"}]
+        assert "purchase 11: provision down" in result["error"]
+        assert no_real_boundary.call_count == 1
 
     def test_empty_donations_success(self, app, mocker):
         mock_q = MagicMock()
         mock_q.filter.return_value.all.return_value = []
         mocker.patch("services.auto_approval_service.Donation.query", mock_q)
-        mocker.patch("services.auto_approval_service.db.session")
         from services.auto_approval_service import AutoApprovalService
 
         with app.app_context():
@@ -296,3 +329,86 @@ class TestScheduleAutoApproval:
         schedule_auto_approval(app)
         with app.app_context(), pytest.raises(InterruptedError):
             captured["target"]()
+
+
+class TestAutoApprovalBatchBoundaries:
+    """One boundary per batch, no per-item commits, explicit failure list."""
+
+    @staticmethod
+    def _donation(pid, amount=100.0):
+        d = MagicMock()
+        d.id = pid
+        d.amount_usd = amount
+        d.status = "pending"
+        d.created_at = datetime.now(UTC) - timedelta(hours=2)
+        d.gateway_transaction_id = f"gw-{pid}"
+        d.gateway_status = "finished"
+        return d
+
+    def test_donation_batch_uses_one_boundary(self, app, mocker, no_real_boundary):
+        donations = [self._donation(1), self._donation(2)]
+        q = MagicMock()
+        q.filter.return_value.all.return_value = donations
+        mocker.patch("services.auto_approval_service.Donation.query", q)
+        mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
+        complete = mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
+
+        from services.auto_approval_service import AutoApprovalService
+
+        with app.app_context():
+            result = AutoApprovalService.approve_pending_donations()
+
+        assert result["approved_count"] == 2
+        assert result["success"] is True
+        assert complete.call_count == 2
+        assert no_real_boundary.call_count == 1
+        # Helpers are flush-only: no explicit commit kwarg is passed.
+        assert all("commit" not in call.kwargs for call in complete.call_args_list)
+
+    def test_donation_partial_batch_failure_is_explicit(self, app, mocker, no_real_boundary):
+        first, second = self._donation(1), self._donation(2, amount=250.0)
+        q = MagicMock()
+        q.filter.return_value.all.return_value = [first, second]
+        mocker.patch("services.auto_approval_service.Donation.query", q)
+        mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
+        mocker.patch(
+            "services.donation_gl_service.DonationGLService.complete_donation",
+            side_effect=[None, RuntimeError("rate missing")],
+        )
+
+        from services.auto_approval_service import AutoApprovalService
+
+        with app.app_context():
+            result = AutoApprovalService.approve_pending_donations()
+
+        assert result["success"] is False
+        assert result["approved_count"] == 1
+        assert result["failed_items"] == [{"kind": "donation", "id": 2, "error": "rate missing"}]
+        assert "donation 2: rate missing" in result["error"]
+        assert no_real_boundary.call_count == 1
+
+    def test_batch_commit_failure_propagates(self, app, mocker):
+        """If the single boundary fails, no partial success result is returned."""
+
+        @contextmanager
+        def failing_commit(*_args, **_kwargs):
+            yield
+            raise RuntimeError("commit boom")
+
+        q = MagicMock()
+        q.filter.return_value.all.return_value = [self._donation(1)]
+        mocker.patch("services.auto_approval_service.Donation.query", q)
+        mocker.patch("services.auto_approval_service.LoggingCore.log_audit")
+        mocker.patch("services.auto_approval_service.requery_gateway_status", return_value="finished")
+        mocker.patch("services.donation_gl_service.DonationGLService.complete_donation")
+        mocker.patch(
+            "services.auto_approval_service._approval_boundary",
+            side_effect=failing_commit,
+        )
+
+        from services.auto_approval_service import AutoApprovalService
+
+        with app.app_context(), pytest.raises(RuntimeError, match="commit boom"):
+            AutoApprovalService.approve_pending_donations()

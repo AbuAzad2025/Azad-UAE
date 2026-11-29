@@ -22,7 +22,7 @@ from utils.branching import branch_scope_id_for
 from utils.gl_reference_types import GLRef
 from utils.helpers import generate_number
 from utils.tax_settings import should_post_vat_gl
-from utils.tenanting import get_active_tenant_id, is_platform_owner
+from utils.tenanting import get_active_tenant_id, is_platform_owner, tenant_query
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +150,74 @@ class ReturnService:
     @staticmethod
     def _sale_line_sold_qty(sale_line) -> Decimal:
         return Decimal(str(sale_line.quantity or 0))
+
+    # Only these two return states reduce the amount a customer still owes.
+    # Rejected / pending returns must never move the sale's balance.
+    APPROVED_RETURN_STATUSES = ("approved", "completed")
+
+    @staticmethod
+    def _scoped_returns_for_sale(sale, tenant_id):
+        """Approved/completed returns for ``sale``, scoped to ``tenant_id``.
+
+        The old code called ``db.session.expire(sale, ["returns"])`` so the
+        unscoped ``Sale.returns`` backref would reload and pick up the newly
+        created return. That discarded pending in-memory state and reloaded the
+        relationship with no tenant-scoped loader option. Query the returns
+        explicitly instead, with both the active tenant scope and an explicit
+        tenant_id/sale_id/status filter.
+        """
+        return (
+            tenant_query(ProductReturn)
+            .filter(
+                ProductReturn.sale_id == sale.id,
+                ProductReturn.tenant_id == tenant_id,
+                ProductReturn.status.in_(ReturnService.APPROVED_RETURN_STATUSES),
+            )
+            .all()
+        )
+
+    @staticmethod
+    def _recalculate_payment_status_from_scoped_returns(sale, tenant_id):
+        """Recalculate a sale's payment status using tenant-scoped returns.
+
+        ``Sale.recalculate_payment_status()`` is the canonical implementation
+        (balance, paid amounts, tolerance write-off, FX unwind). It reads
+        ``sale.returns``, so hand it the filtered snapshot as a *committed*
+        (loaded, not dirty) value and restore the previous loaded state
+        afterwards. No ORM expiry state is touched and no unscoped relationship
+        load is triggered mid-workflow.
+        """
+        scoped = ReturnService._scoped_returns_for_sale(sale, tenant_id)
+        scoped_list = list(scoped)
+        try:
+            from sqlalchemy import inspect as sa_inspect
+            from sqlalchemy.orm.attributes import set_committed_value
+            from sqlalchemy.orm.state import InstanceState
+
+            state = sa_inspect(sale)
+            # A MagicMock test double auto-creates ``_sa_instance_state``, so a
+            # truthy inspect() result alone does not prove a real ORM instance.
+            if not isinstance(state, InstanceState):
+                state = None
+        except Exception:
+            state = None
+        if state is None:
+            # Plain object / test double: a plain attribute swap is harmless.
+            previous = getattr(sale, "returns", None)
+            sale.returns = scoped_list
+            try:
+                sale.recalculate_payment_status()
+            finally:
+                sale.returns = previous
+            return
+        was_loaded = "returns" in state.dict
+        previous = state.dict.get("returns")
+        set_committed_value(sale, "returns", scoped_list)
+        try:
+            sale.recalculate_payment_status()
+        finally:
+            if was_loaded:
+                set_committed_value(sale, "returns", previous)
 
     @staticmethod
     def create_return(
@@ -739,8 +807,7 @@ class ReturnService:
                 sale.customer.update_classification()
 
             if hasattr(sale, "recalculate_payment_status"):
-                db.session.expire(sale, ["returns"])
-                sale.recalculate_payment_status()
+                ReturnService._recalculate_payment_status_from_scoped_returns(sale, tenant_id)
 
             try:
                 db.session.flush()

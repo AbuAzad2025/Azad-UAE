@@ -309,7 +309,10 @@ class TestPatchSessionGet:
         assert result is mock_obj
 
     def test_get_with_tenant_validated_rejected(self, mocker):
+        import pytest
+
         import utils.tenant_orm as torm
+        from utils.tenant_orm import TenantIsolationError
 
         torm._SESSION_GET_PATCHED = False
         mock_obj = mocker.Mock(__name__="Branch")
@@ -318,11 +321,12 @@ class TestPatchSessionGet:
         mocker.patch.object(torm.Session, "get", orig_get)
         mocker.patch("utils.tenant_orm.tenant_scope_enabled", return_value=True)
         mocker.patch("utils.tenant_orm._validate_instance_tenant", return_value=False)
+        mocker.patch("utils.tenant_orm._active_tenant_for_orm", return_value=5)
         torm._patch_session_get()
 
         entity = mocker.Mock(__name__="Branch")
-        result = torm.Session.get(mocker.Mock(), entity, 1)
-        assert result is None
+        with pytest.raises(TenantIsolationError, match="Cross-tenant Session.get blocked"):
+            torm.Session.get(mocker.Mock(), entity, 1)
 
     def test_login_import_failure_in_scope(self, mocker):
         mocker.patch("utils.tenant_orm.has_request_context", return_value=True)

@@ -7,6 +7,7 @@ mapping, result payload shape, and demo-tenant helpers.
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 from datetime import timedelta
 
 import pytest
@@ -328,3 +329,79 @@ class TestSeedPackages:
         assert plan_meets("enterprise", "pro") is True
         assert plan_meets(None, "basic") is True
         assert plan_meets(None, "enterprise") is False
+
+
+class TestProvisioningCommitBoundary:
+    """Activation is flush-only by default; one boundary only on request."""
+
+    @staticmethod
+    def _boundary(mocker):
+        return mocker.patch(
+            "services.saas_provisioning_service.atomic_transaction",
+            side_effect=lambda *_args, **_kwargs: nullcontext(),
+        )
+
+    def test_activate_defaults_to_flush_only(self, db_session, sample_tenant, sample_package, mocker):
+        boundary = self._boundary(mocker)
+        SaaSProvisioningService.activate_purchased_package(tenant_id=sample_tenant.id, package_id=sample_package.id)
+        boundary.assert_not_called()
+        # The write is still visible in the caller's session.
+        assert sample_tenant.subscription_plan == sample_package.slug
+
+    def test_activate_commit_true_opens_exactly_one_boundary(self, db_session, sample_tenant, sample_package, mocker):
+        boundary = self._boundary(mocker)
+        SaaSProvisioningService.activate_purchased_package(
+            tenant_id=sample_tenant.id, package_id=sample_package.id, commit=True
+        )
+        assert boundary.call_count == 1
+        assert boundary.call_args.args == ("saas_provisioning_activate",)
+
+    def test_sync_defaults_to_flush_only(self, db_session, sample_tenant, sample_package, mocker):
+        sample_package.enable_maintenance = True
+        sample_tenant.subscription_plan = sample_package.slug
+        sample_tenant.enable_maintenance = False
+        db_session.commit()
+        boundary = self._boundary(mocker)
+        changed = SaaSProvisioningService.sync_tenant_package_flags(sample_tenant.id)
+        assert "enable_maintenance" in changed
+        boundary.assert_not_called()
+
+    def test_sync_commit_true_opens_exactly_one_boundary(self, db_session, sample_tenant, sample_package, mocker):
+        sample_package.enable_maintenance = True
+        sample_tenant.subscription_plan = sample_package.slug
+        sample_tenant.enable_maintenance = False
+        db_session.commit()
+        boundary = self._boundary(mocker)
+        SaaSProvisioningService.sync_tenant_package_flags(sample_tenant.id, commit=True)
+        assert boundary.call_count == 1
+        assert boundary.call_args.args == ("sync_tenant_package_flags",)
+
+    def test_demo_activation_defaults_to_flush_only(self, db_session, sample_tenant, mocker):
+        from models.package import Package
+
+        demo = Package.query.filter_by(slug="demo", is_active=True).first()
+        if demo is None:
+            demo = Package(
+                name_ar="تجريبي",
+                name_en="Demo",
+                slug="demo",
+                price=0.0,
+                is_active=True,
+                max_users=1,
+                max_branches=1,
+            )
+            db_session.add(demo)
+            db_session.commit()
+        boundary = self._boundary(mocker)
+        SaaSProvisioningService.activate_demo_tenant(sample_tenant.id)
+        boundary.assert_not_called()
+
+    def test_flush_only_activation_rolls_back_with_caller(self, db_session, sample_tenant, sample_package):
+        """A flush-only activation cannot survive the caller's rollback."""
+        original_plan = sample_tenant.subscription_plan
+        savepoint = db_session.begin_nested()
+        SaaSProvisioningService.activate_purchased_package(tenant_id=sample_tenant.id, package_id=sample_package.id)
+        assert sample_tenant.subscription_plan == sample_package.slug
+        savepoint.rollback()
+        db_session.expire(sample_tenant)
+        assert sample_tenant.subscription_plan == original_plan

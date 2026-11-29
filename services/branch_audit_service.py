@@ -2,8 +2,8 @@ import logging
 
 from sqlalchemy import text
 
-from services.gl_account_resolver import GLMappingError
-from services.gl_service import GLService
+from models._constants import GL_CONCEPT_BANK, GL_CONCEPT_CASH
+from services.gl_account_resolver import GLMappingError, resolve_account_code_on_connection
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,21 @@ def ensure_branch_liquidity_account(connection, branch, parent_code, liquidity_k
     )
 
 
+def _tenant_has_gl_chart(connection, tenant_id) -> bool:
+    """Read-only, tenant-scoped probe on the flush connection.
+
+    A tenant that has not been provisioned yet (no chart rows at all) has no
+    configured cash/bank account to derive branch drawers from. There is
+    deliberately no hardcoded account code to fall back to; provisioning the
+    chart later creates the drawers for every active branch.
+    """
+    row = connection.execute(
+        text("SELECT 1 FROM gl_accounts WHERE tenant_id = :tenant_id LIMIT 1"),
+        {"tenant_id": tenant_id},
+    ).fetchone()
+    return row is not None
+
+
 def register_branch_event_listeners():
     from sqlalchemy import event
 
@@ -74,22 +89,31 @@ def register_branch_event_listeners():
     def _handler(mapper, connection, target):
         if not target.id or not target.tenant_id or not target.is_active:
             return
+        if not _tenant_has_gl_chart(connection, target.tenant_id):
+            logger.debug(
+                "Skipped liquidity accounts for branch %s: tenant %s has no GL chart yet",
+                target.id,
+                target.tenant_id,
+            )
+            return
         try:
-            try:
-                cash_account = GLService.get_account_code_for_concept(
-                    "CASH", tenant_id=target.tenant_id, branch_id=target.id
-                )
-            except GLMappingError:
-                # Branch provisioning is not a reason to block branch creation:
-                # fall back to the legacy static codes when the concept has no
-                # active mapping on this branch.
-                cash_account = "1110"
-            try:
-                bank_account = GLService.get_account_code_for_concept(
-                    "BANK", tenant_id=target.tenant_id, branch_id=target.id
-                )
-            except GLMappingError:
-                bank_account = "1120"
+            # Resolve through the mapper-event connection, never through
+            # db.session: ORM queries and lazy relationships cannot see chart
+            # rows written earlier in this flush, which made the old code fall
+            # back to hardcoded account codes. Raw SQL on the connection sees
+            # the whole transaction and a missing configuration is now fatal.
+            cash_account = resolve_account_code_on_connection(
+                connection,
+                target.tenant_id,
+                GL_CONCEPT_CASH,
+                branch_id=target.id,
+            )
+            bank_account = resolve_account_code_on_connection(
+                connection,
+                target.tenant_id,
+                GL_CONCEPT_BANK,
+                branch_id=target.id,
+            )
             ensure_branch_liquidity_account(
                 connection,
                 target,

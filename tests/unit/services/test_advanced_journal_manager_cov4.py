@@ -5,7 +5,7 @@ Targets (production lines):
   posted flags validated_at/updated_at (51-54).
 - validate_entry wrong-status guard (79-80); balance-error capture (84-88);
   explicit_account_allowed bypass arc (92); error vs validated branches
-  (98-104); commit True/False flush arc (114-115).
+  (98-104); deprecated commit kwarg remains flush-only (114-115).
 - create_entry_with_validation unbalanced fast-fail (126-129) + header
   rejection arc (141-142) + draft-status assignment (154-156).
 - update_entry wrong-status (182-183) + unbalanced-after-update (187-190)
@@ -94,8 +94,11 @@ class TestValidateEntryGuards:
         entry.to_dict.return_value = {"id": 1}
         mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
         mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
+        mock_db = mocker.patch("services.advanced_journal_manager.db")
         mocker.patch("services.gl_posting.assert_balanced_lines", side_effect=ValueError("nope"))
         out = AdvancedJournalEntryManager.validate_entry(1, validated_by=2, commit=True)
+        mock_db.session.flush.assert_called_once()
+        mock_db.session.commit.assert_not_called()
         assert out.status == "error"
         assert out.validation_errors is not None
 
@@ -111,8 +114,11 @@ class TestValidateEntryGuards:
         entry.to_dict.return_value = {"id": 2}
         mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
         mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
+        mock_db = mocker.patch("services.advanced_journal_manager.db")
         mocker.patch("services.gl_posting.assert_balanced_lines")
         out = AdvancedJournalEntryManager.validate_entry(2, validated_by=2, commit=False)
+        mock_db.session.flush.assert_called_once()
+        mock_db.session.commit.assert_not_called()
         assert out.status == "validated"
         assert out.validation_errors is None
 
@@ -129,6 +135,7 @@ class TestValidateEntryGuards:
         entry.to_dict.return_value = {"id": 3}
         mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
         mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
+        mocker.patch("services.advanced_journal_manager.db")
         mocker.patch("services.gl_posting.assert_balanced_lines")
         out = AdvancedJournalEntryManager.validate_entry(3, validated_by=2, commit=False)
         assert out.status == "error"
@@ -205,8 +212,11 @@ class TestCreateUpdatePostGuards:
             entry.to_dict.side_effect = [{"id": 1}, {"id": 1, "description": "n"}]
             mocker.patch.object(AdvancedJournalEntryManager, "_entry_or_404", return_value=entry)
             mocker.patch.object(AdvancedJournalEntryManager, "_log_audit")
+            mock_db = mocker.patch("services.advanced_journal_manager.db")
             out = AdvancedJournalEntryManager.update_entry(1, {"description": "n"}, updated_by=1, commit=commit)
             assert out.description == "n"
+            mock_db.session.flush.assert_called_once()
+            mock_db.session.commit.assert_not_called()
 
     def test_post_wrong_status_raises(self, mocker):
         mocker.patch.object(

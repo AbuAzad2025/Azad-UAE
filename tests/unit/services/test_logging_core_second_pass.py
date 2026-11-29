@@ -411,14 +411,18 @@ class TestTraceAndErrorSecondPass:
         LoggingCore._alert_callbacks = []
         LoggingCore._rate_monitor = __import__("services.logging_core", fromlist=["_RateMonitor"])._RateMonitor()
 
-    def test_persist_error_db_retry_exhausted(self, mocker):
+    def test_persist_error_db_failure_queues_without_sleep(self, mocker, tmp_path):
         mocker.patch.object(LoggingCore, "_find_duplicate", return_value=None)
         mocker.patch("extensions.db.engine.connect", side_effect=RuntimeError("db"))
-        mocker.patch("services.logging_core.time.sleep")
-        mocker.patch("services.logging_core._DB_RETRY_MAX_SECONDS", 0.05)
+        sleep = mocker.patch("services.logging_core.time.sleep")
+        mocker.patch("services.logging_core._LOGS_DIR", str(tmp_path))
         fb = mocker.patch.object(LoggingCore, "_fallback_write")
-        assert LoggingCore._persist_error("x", category="BACKEND", level="ERROR", source="s") is None
+        assert LoggingCore._persist_error("x", category="BACKEND", level="ERROR", source="s") == "queued"
+        sleep.assert_not_called()
         fb.assert_called_once()
+        queued = tmp_path / "error_outbox.jsonl"
+        assert queued.is_file()
+        assert "x" in queued.read_text(encoding="utf-8")
 
     def test_find_duplicate_success(self, mocker):
         conn = MagicMock()
@@ -588,14 +592,17 @@ class TestMiscSecondPass:
         mocker.patch("builtins.open", side_effect=OSError("disk full"))
         LoggingCore.log_performance_metric("x", 1.0)
 
-    def test_track_login_attempt_commit_failure(self, mocker):
+    def test_track_login_attempt_flush_failure_reraises_without_rollback(self, mocker):
         user = MagicMock(login_attempts=0)
         mocker.patch("models.User").query.filter_by.return_value.first.return_value = user
-        mock_session = mocker.patch("utils.db_safety.db.session")
-        mock_session.flush.side_effect = RuntimeError("commit fail")
-        with pytest.raises(RuntimeError):
+        mock_session = mocker.patch("extensions.db.session")
+        mock_session.flush.side_effect = RuntimeError("flush fail")
+        err = mocker.patch("services.logging_core.logger.error")
+        with pytest.raises(RuntimeError, match="flush fail"):
             LoggingCore.track_login_attempt("bob", success=True, ip_address="1.1.1.1")
-        mock_session.rollback.assert_called_once()
+        mock_session.commit.assert_not_called()
+        mock_session.rollback.assert_not_called()
+        assert err.call_args.kwargs.get("exc_info") is True
 
 
 class TestAutoCleanupSecondPass:

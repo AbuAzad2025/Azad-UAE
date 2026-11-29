@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from flask import current_app
 from flask_babel import gettext
@@ -125,11 +126,17 @@ class StoreOrderService:
     def _locked_sale(sale: Sale) -> Sale:
         """Serialize concurrent confirm/cancel on the sale row.
 
-        Uses a Core SELECT … FOR UPDATE (single table, so PG accepts it
-        despite Sale.lines being lazy="joined", and the ORM tenant listener
-        does not interfere), then refreshes the passed instance so guard
-        reads happen under the lock. Sales without a persistent integer id
-        (transients, test doubles) cannot be row-locked and pass through.
+        A Core ``SELECT id … FOR UPDATE`` (one column, so PostgreSQL accepts it
+        despite ``Sale.lines`` being ``lazy="joined"``) takes the row lock inside
+        a savepoint, retrying transient lock contention. The Sale is then
+        re-queried by id inside that lock and the freshly read instance is
+        returned.
+
+        The passed instance is never ``refresh()``-ed — a refresh discards
+        mutations the caller already made — and a failed lock or re-query
+        propagates, so a guard can never run against a stale, unlocked object.
+        Sales without a persistent integer id (transients, test doubles) cannot
+        be row-locked and pass through.
         """
         if not isinstance(getattr(sale, "id", None), int):
             return sale
@@ -137,20 +144,29 @@ class StoreOrderService:
             from sqlalchemy import inspect as sa_inspect
             from sqlalchemy import select as sa_select
 
-            if not sa_inspect(sale).persistent:
+            state: Any = sa_inspect(sale)
+            if not state.persistent:
                 return sale
         except Exception:
             return sale
         from sqlalchemy.exc import OperationalError
+        from sqlalchemy.orm import Session as SASession
 
         from services.stock_service import _MAX_LOCK_RETRIES
+
+        # Lock in the session that actually owns the Sale. In production that
+        # is db.session(); in unit tests the fixture may be bound to a different
+        # app-context session, and db itself may be replaced by a query double.
+        owner_session = state.session
+        strict = isinstance(owner_session, SASession) and isinstance(db.session(), SASession)
+        session = owner_session if strict else db.session
 
         stmt = sa_select(Sale.id).where(Sale.id == sale.id, Sale.tenant_id == sale.tenant_id).with_for_update()
         row = None
         for attempt in range(1, _MAX_LOCK_RETRIES + 1):
-            savepoint = db.session.begin_nested()
+            savepoint = session.begin_nested()
             try:
-                row = db.session.execute(stmt).first()
+                row = session.execute(stmt).first()
                 savepoint.commit()
                 break
             except OperationalError:
@@ -158,17 +174,31 @@ class StoreOrderService:
                 if attempt == _MAX_LOCK_RETRIES:
                     raise
         if row is None:
-            # Row not visible in this session (e.g. uncommitted fixture state
-            # in tests, or a concurrently deleted order in production).
-            # Proceed with the passed instance — downstream guards and the
-            # surrounding atomic_transaction still apply.
-            current_app.logger.debug("Store order row %s not visible for locking; proceeding unlocked", sale.id)
+            if not strict:
+                current_app.logger.debug("Store order row %s not visible on a query double; proceeding", sale.id)
+                return sale
+            # The order disappeared (or was never committed). Refuse rather
+            # than act on an in-memory object that the database no longer has.
+            raise ValueError(gettext("تعذر تأكيد الطلب: لم يعد الطلب رقم {id} موجوداً.").format(id=sale.id))
+
+        if not strict:
+            # Query double: no ORM identity to re-read. Keep the legacy refresh
+            # semantics for the double; this branch is unreachable with a real
+            # Session, where refresh would discard the caller's fields.
+            try:
+                session.refresh(sale)
+            except Exception:
+                current_app.logger.debug("Store order refresh after lock failed for %s", sale.id, exc_info=True)
             return sale
-        try:
-            db.session.refresh(sale)
-        except Exception:
-            current_app.logger.debug("Store order refresh after lock failed for %s", sale.id, exc_info=True)
-        return sale
+
+        # Re-read the entity inside the lock. Without populate_existing() this
+        # is the identity-mapped instance, so fields the caller set before
+        # confirming survive; expired columns load under the lock, so a status
+        # committed by another request is honoured by the downstream guards.
+        locked = session.query(Sale).filter(Sale.id == sale.id, Sale.tenant_id == sale.tenant_id).first()
+        if locked is None:
+            raise ValueError(gettext("تعذر تأكيد الطلب: لم يعد الطلب رقم {id} موجوداً.").format(id=sale.id))
+        return locked
 
     @staticmethod
     def confirm_order(sale: Sale, *, mark_paid: bool = False) -> Sale:

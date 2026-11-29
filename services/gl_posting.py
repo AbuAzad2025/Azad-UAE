@@ -4,16 +4,19 @@ Mandatory GL posting — no financial document commits without a balanced journa
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from flask_babel import gettext
+from sqlalchemy.exc import IntegrityError
 
 from extensions import db
 from services.gl_account_resolver import GLMappingError
 from services.gl_helpers import assert_period_open
 from services.gl_service import GLService
+from utils.balance_tolerance import balance_tolerance
 from utils.currency_utils import (
     convert_and_quantize_aed,
     get_system_default_currency,
@@ -29,6 +32,100 @@ _BASE_QUANTUM = Decimal("0.001")
 # The ledger stores money to 3 decimals (0.001 = one fil/agora), so the
 # deterministic rounding plug must not silently absorb a 0.01 discrepancy.
 _ROUNDING_PLUG_MAX = Decimal("0.001")
+
+# Idempotency claims live in the existing ``idempotency_keys`` table. Its
+# (tenant_id, endpoint, key) UNIQUE constraint is the concurrency guard: the
+# old notes-prefix read-then-insert could let two identical postings through
+# because a balanced duplicate does not break the trial balance.
+_IDEMPOTENCY_ENDPOINT = "gl_posting"
+
+
+def _idempotency_scope_key(reference_type, reference_id, idempotency_key):
+    """Stable, bounded key for the unique index (key is VARCHAR(128))."""
+    material = f"{reference_type}|{reference_id}|{idempotency_key}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _idempotency_marker(idempotency_key):
+    """The historical notes prefix, kept for display and legacy replay."""
+    return f"IDEMPOTENT|{idempotency_key}|"
+
+
+def _escape_like(value):
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _find_idempotent_entry(*, tenant_id, reference_type, reference_id, idempotency_key):
+    """Legacy/sequential replay lookup, locked against a concurrent reader."""
+    from models import GLJournalEntry
+
+    marker = _escape_like(_idempotency_marker(idempotency_key))
+    return (
+        GLJournalEntry.query.filter(
+            GLJournalEntry.tenant_id == tenant_id,
+            GLJournalEntry.reference_type == reference_type,
+            GLJournalEntry.reference_id == reference_id,
+            GLJournalEntry.status == "posted",
+            GLJournalEntry.notes.like(f"{marker}%", escape="\\"),
+        )
+        .with_for_update(of=GLJournalEntry)
+        .first()
+    )
+
+
+def _entry_from_claim(claim):
+    """Resolve the journal entry a completed claim points at."""
+    from models import GLJournalEntry
+
+    try:
+        entry_id = int(claim.response_body)
+    except (TypeError, ValueError):
+        return None
+    return db.session.get(GLJournalEntry, entry_id)
+
+
+def _claim_idempotency(*, tenant_id, reference_type, reference_id, idempotency_key, user_id):
+    """Claim the key under a savepoint; return ``(claim, replayed_entry)``.
+
+    The unique index is the real guard. A losing concurrent INSERT waits for
+    the winner's transaction, then fails; the re-check below runs inside the
+    caller's transaction and can see the winner's committed row and its entry.
+    The savepoint contains the INSERT, so a loss never leaves a stale claim in
+    the caller's session and never commits anything of its own.
+    """
+    from models import IdempotencyKey
+
+    key = _idempotency_scope_key(reference_type, reference_id, idempotency_key)
+    try:
+        with db.session.begin_nested():
+            claim = IdempotencyKey(
+                tenant_id=int(tenant_id),
+                endpoint=_IDEMPOTENCY_ENDPOINT,
+                key=key,
+                user_id=user_id,
+                request_hash=key,
+                status=IdempotencyKey.STATUS_IN_PROGRESS,
+            )
+            db.session.add(claim)
+            db.session.flush()
+        return claim, None
+    except IntegrityError:
+        winner = (
+            IdempotencyKey.query.filter_by(
+                tenant_id=int(tenant_id),
+                endpoint=_IDEMPOTENCY_ENDPOINT,
+                key=key,
+            )
+            .with_for_update(of=IdempotencyKey)
+            .first()
+        )
+        if winner is not None:
+            entry = _entry_from_claim(winner)
+            if entry is not None:
+                return None, entry
+        # Either the winner has not stored its entry yet or this is a legacy
+        # marker row. The caller handles both without posting a duplicate.
+        return None, None
 
 
 class GlPostingError(Exception):
@@ -142,19 +239,16 @@ def post_or_fail(
     # Two legitimate postings can share (reference_type, reference_id) — e.g.
     # a payment's main leg and its realised-FX leg. Callers that can be retried
     # pass an explicit key so a second attempt returns the first entry instead
-    # of posting the money twice. The marker lives in notes so it needs no new
-    # column, and is namespaced to avoid colliding with FX revaluation tags.
+    # of posting the money twice. The text marker stays in notes for display
+    # and for entries written before the claim ledger existed; the durable
+    # claim below is what makes concurrent retries safe.
     if idempotency_key:
-        from models import GLJournalEntry
-
-        marker = f"IDEMPOTENT|{idempotency_key}|"
-        existing = GLJournalEntry.query.filter(
-            GLJournalEntry.tenant_id == tenant_id,
-            GLJournalEntry.reference_type == reference_type,
-            GLJournalEntry.reference_id == reference_id,
-            GLJournalEntry.status == "posted",
-            GLJournalEntry.notes.like(f"{marker}%"),
-        ).first()
+        existing = _find_idempotent_entry(
+            tenant_id=tenant_id,
+            reference_type=reference_type,
+            reference_id=reference_id,
+            idempotency_key=idempotency_key,
+        )
         if existing is not None:
             return existing
 
@@ -179,6 +273,40 @@ def post_or_fail(
         tenant_id=tenant_id,
     )
 
+    claim = None
+    if idempotency_key:
+        claim_tenant_id = tenant_id
+        if claim_tenant_id is None:
+            # Background callers may omit the tenant; the claim table needs
+            # one, so use the active context when there is one.
+            try:
+                from utils.tenanting import get_active_tenant_id
+
+                claim_tenant_id = get_active_tenant_id()
+            except Exception:
+                claim_tenant_id = None
+        if claim_tenant_id is not None:
+            try:
+                claim, replayed_entry = _claim_idempotency(
+                    tenant_id=claim_tenant_id,
+                    reference_type=reference_type,
+                    reference_id=reference_id,
+                    idempotency_key=idempotency_key,
+                    user_id=user_id,
+                )
+            except GlPostingError:
+                raise
+            except Exception as exc:
+                raise GlPostingError(str(exc)) from exc
+            if replayed_entry is not None:
+                return replayed_entry
+            if claim is None:
+                # A competing writer owns the key but has no posted entry to
+                # replay. Refuse instead of risking a second posting.
+                raise GlPostingError(
+                    gettext(f'تعذر ترحيل "{description}": مفتاح التكرار محجوز من قبل عملية أخرى دون قيد مرحل.')
+                )
+
     try:
         # Create entry as draft first
         entry = GLService.create_journal_entry(
@@ -194,8 +322,18 @@ def post_or_fail(
             exchange_rate=exchange_rate,
             entry_type="auto",
             allow_closed_period=allow_closed_period,
-            notes=(f"IDEMPOTENT|{idempotency_key}|" if idempotency_key else None),
+            notes=(_idempotency_marker(idempotency_key) if idempotency_key else None),
         )
+
+        if claim is not None:
+            # Store the entry id on the claim inside the caller's transaction,
+            # so a concurrent loser can replay it after the caller commits.
+            from models import IdempotencyKey
+
+            claim.status = IdempotencyKey.STATUS_COMPLETED
+            claim.response_body = str(entry.id)
+            claim.completed_at = datetime.now(UTC)
+            db.session.flush()
 
         # Validate the entry (sets status to 'validated' or 'error')
         from services.advanced_journal_manager import AdvancedJournalEntryManager
@@ -230,23 +368,11 @@ def post_or_fail(
         raise GlPostingError(str(exc)) from exc
 
 
-_CURRENCY_TOLERANCE = {
-    "JOD": Decimal("0.00001"),
-    "BHD": Decimal("0.00001"),
-    "KWD": Decimal("0.00001"),
-    "OMR": Decimal("0.00001"),
-    "QAR": Decimal("0.00001"),
-    "ILS": Decimal("0.001"),
-    "AED": Decimal("0.001"),
-    "USD": Decimal("0.001"),
-    "EUR": Decimal("0.001"),
-}
-_DEFAULT_TOLERANCE = Decimal("0.001")
-
-
 def assert_balanced_lines(lines, *, currency=None, tolerance=None):
     if tolerance is None:
-        tolerance = _CURRENCY_TOLERANCE.get((currency or "").upper(), _DEFAULT_TOLERANCE)
+        # Canonical per-currency value from utils.balance_tolerance; no local
+        # copy or fallback remains in this gateway.
+        tolerance = balance_tolerance(currency)
     total_debit = sum(Decimal(str(line.get("debit", 0) or 0)) for line in lines)
     total_credit = sum(Decimal(str(line.get("credit", 0) or 0)) for line in lines)
     if abs(total_debit - total_credit) > tolerance:

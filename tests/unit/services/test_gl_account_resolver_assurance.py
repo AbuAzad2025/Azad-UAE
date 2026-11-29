@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from config import Config
-from models._constants import GL_CONCEPT_CASH
+from models._constants import GL_CONCEPT_BANK, GL_CONCEPT_CASH
 from services.gl_account_resolver import (
     GLMappingError,
     _find_active_mapping,
@@ -15,6 +15,7 @@ from services.gl_account_resolver import (
     _raise_missing_or_inactive_mapping,
     _validated_account,
     is_dynamic_gl_mapping_enabled,
+    resolve_account_code_on_connection,
     resolve_gl_account,
 )
 
@@ -155,64 +156,193 @@ class TestRaiseMissingOrInactive:
 
 
 class TestValidatedAccount:
+    """``_validated_account`` must load branch/account explicitly, never lazily.
+
+    The mapping object now carries only foreign keys; the related rows are
+    fetched with primary-key lookups so no relationship attribute is ever
+    touched (a lazy load during a flush is unsafe).
+    """
+
     @staticmethod
     def _mapping(**kwargs):
-        defaults = {
-            "branch_id": None,
-            "branch": None,
-            "gl_account": SimpleNamespace(
-                tenant_id=1,
-                is_active=True,
-                is_header=False,
-            ),
-        }
+        defaults = {"branch_id": None, "gl_account_id": 10}
         defaults.update(kwargs)
         return SimpleNamespace(**defaults)
 
-    def test_missing_branch_raises(self):
-        mapping = self._mapping(branch_id=2, branch=None)
+    @staticmethod
+    def _account(**kwargs):
+        defaults = {"tenant_id": 1, "is_active": True, "is_header": False}
+        defaults.update(kwargs)
+        return SimpleNamespace(**defaults)
+
+    def test_missing_branch_raises(self, mocker):
+        load = mocker.patch("services.gl_account_resolver._get_related", side_effect=[None])
+        mapping = self._mapping(branch_id=2)
         with pytest.raises(GLMappingError, match="missing branch"):
             _validated_account(mapping, 1, "CASH", 2)
+        assert load.call_count == 1
 
-    def test_branch_wrong_tenant_raises(self):
-        branch = SimpleNamespace(tenant_id=99)
-        mapping = self._mapping(branch_id=2, branch=branch)
+    def test_branch_wrong_tenant_raises(self, mocker):
+        mocker.patch(
+            "services.gl_account_resolver._get_related",
+            side_effect=[SimpleNamespace(tenant_id=99)],
+        )
+        mapping = self._mapping(branch_id=2)
         with pytest.raises(GLMappingError, match="different tenant"):
             _validated_account(mapping, 1, "CASH", 2)
 
-    def test_missing_account_raises(self):
-        mapping = self._mapping(gl_account=None)
+    def test_missing_account_raises(self, mocker):
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[None])
+        mapping = self._mapping(gl_account_id=404)
         with pytest.raises(GLMappingError, match="does not exist"):
             _validated_account(mapping, 1, "CASH", None)
 
-    def test_account_wrong_tenant_raises(self):
-        account = SimpleNamespace(tenant_id=99, is_active=True, is_header=False)
-        mapping = self._mapping(gl_account=account)
+    def test_account_wrong_tenant_raises(self, mocker):
+        mocker.patch(
+            "services.gl_account_resolver._get_related",
+            side_effect=[self._account(tenant_id=99)],
+        )
+        mapping = self._mapping()
         with pytest.raises(GLMappingError, match="belongs to a different tenant"):
             _validated_account(mapping, 1, "CASH", None)
 
-    def test_inactive_account_raises(self):
-        account = SimpleNamespace(tenant_id=1, is_active=False, is_header=False)
-        mapping = self._mapping(gl_account=account)
+    def test_inactive_account_raises(self, mocker):
+        mocker.patch(
+            "services.gl_account_resolver._get_related",
+            side_effect=[self._account(is_active=False)],
+        )
+        mapping = self._mapping()
         with pytest.raises(GLMappingError, match="inactive"):
             _validated_account(mapping, 1, "CASH", None)
 
-    def test_header_account_raises(self):
-        account = SimpleNamespace(tenant_id=1, is_active=True, is_header=True)
-        mapping = self._mapping(gl_account=account)
+    def test_header_account_raises(self, mocker):
+        mocker.patch(
+            "services.gl_account_resolver._get_related",
+            side_effect=[self._account(is_header=True)],
+        )
+        mapping = self._mapping()
         with pytest.raises(GLMappingError, match="header"):
             _validated_account(mapping, 1, "CASH", None)
 
-    def test_valid_account_returns(self):
-        account = SimpleNamespace(tenant_id=1, is_active=True, is_header=False)
-        mapping = self._mapping(gl_account=account)
+    def test_valid_account_returns(self, mocker):
+        account = self._account()
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[account])
+        mapping = self._mapping()
         assert _validated_account(mapping, 1, "CASH", None) is account
+
+    def test_no_lazy_relationship_attribute_is_read(self, mocker):
+        # A mapping that raises on any relationship access proves validation
+        # only follows the foreign keys and explicit loads.
+        class _StrictMapping:
+            branch_id = None
+            gl_account_id = 10
+
+            @property
+            def branch(self):
+                raise AssertionError("lazy branch relationship accessed")
+
+            @property
+            def gl_account(self):
+                raise AssertionError("lazy gl_account relationship accessed")
+
+        mocker.patch(
+            "services.gl_account_resolver._get_related",
+            side_effect=[self._account()],
+        )
+        assert _validated_account(_StrictMapping(), 1, "CASH", None).tenant_id == 1
+
+
+class _FakeConnection:
+    """Minimal connection stub for the liquidity chart resolution path."""
+
+    def __init__(self, parent_codes=(), root_code=None):
+        self.parent_codes = list(parent_codes)
+        self.root_code = root_code
+        self.executed = []
+
+    def execute(self, stmt, params=None):
+        sql = str(stmt)
+        self.executed.append((sql, params or {}))
+        result = MagicMock()
+        if "JOIN gl_accounts p" in sql:
+            result.fetchall.return_value = [(code,) for code in self.parent_codes]
+        elif "name = :name" in sql:
+            result.fetchone.return_value = (self.root_code,) if self.root_code else None
+        else:
+            result.fetchall.return_value = []
+            result.fetchone.return_value = None
+        return result
+
+
+class TestResolveAccountCodeOnConnection:
+    """Raw-SQL resolution sees pending rows and never touches the ORM session."""
+
+    def test_resolves_configured_root(self, app, mocker):
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
+        conn = _FakeConnection(root_code="CASH-ROOT")
+        with app.app_context():
+            assert resolve_account_code_on_connection(conn, 1, GL_CONCEPT_CASH) == "CASH-ROOT"
+
+    def test_existing_liquidity_parent_wins(self, app, mocker):
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
+        conn = _FakeConnection(parent_codes=["CUSTOM-CASH"], root_code="1110")
+        with app.app_context():
+            assert resolve_account_code_on_connection(conn, 1, GL_CONCEPT_CASH, branch_id=7) == "CUSTOM-CASH"
+
+    def test_bank_root(self, app, mocker):
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
+        conn = _FakeConnection(root_code="BANK-ROOT")
+        with app.app_context():
+            assert resolve_account_code_on_connection(conn, 1, GL_CONCEPT_BANK) == "BANK-ROOT"
+
+    def test_no_orm_query_touches_session(self, app, mocker):
+        from models.gl import GLAccountMapping
+
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
+        query = mocker.patch.object(
+            GLAccountMapping,
+            "query",
+            new_callable=mocker.PropertyMock,
+            side_effect=AssertionError("ORM query used in connection resolver"),
+        )
+        conn = _FakeConnection(root_code="CASH-ROOT")
+        with app.app_context():
+            assert resolve_account_code_on_connection(conn, 1, GL_CONCEPT_CASH) == "CASH-ROOT"
+        query.assert_not_called()
+
+    def test_missing_configuration_fails_loudly(self, app, mocker):
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
+        conn = _FakeConnection()
+        with app.app_context(), pytest.raises(GLMappingError, match="No configured cash liquidity"):
+            resolve_account_code_on_connection(conn, 1, GL_CONCEPT_CASH, branch_id=7)
+
+    def test_non_liquidity_concept_fails_loudly(self, app, mocker):
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
+        conn = _FakeConnection(root_code="1110")
+        with app.app_context(), pytest.raises(GLMappingError, match="not liquidity-owned"):
+            resolve_account_code_on_connection(conn, 1, "AR", branch_id=7)
+
+    def test_disabled_flag_never_falls_back(self, app, mocker):
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=False)
+        conn = _FakeConnection()
+        with app.app_context(), pytest.raises(GLMappingError, match="refusing to guess"):
+            resolve_account_code_on_connection(conn, 1, GL_CONCEPT_CASH)
+
+    def test_pending_chart_row_in_transaction_is_visible(self, app, mocker):
+        # The point of the raw-SQL path: a chart row written earlier in the
+        # transaction (modelled here as already on the connection) is resolved
+        # even though the ORM session has not flushed it.
+        mocker.patch("services.gl_account_resolver.is_dynamic_gl_mapping_enabled", return_value=True)
+        conn = _FakeConnection(parent_codes=["PENDING-ROOT"])
+        with app.app_context():
+            assert resolve_account_code_on_connection(conn, 1, GL_CONCEPT_CASH) == "PENDING-ROOT"
+        assert any("JOIN gl_accounts p" in sql for sql, _ in conn.executed)
 
 
 class TestResolveDynamic:
     def test_resolve_success(self, app, mocker):
         account = SimpleNamespace(tenant_id=1, is_active=True, is_header=False)
-        mapping = SimpleNamespace(branch_id=None, branch=None, gl_account=account)
+        mapping = SimpleNamespace(branch_id=None, gl_account_id=10)
         mocker.patch(
             "services.gl_account_resolver.is_dynamic_gl_mapping_enabled",
             return_value=True,
@@ -221,6 +351,7 @@ class TestResolveDynamic:
             "services.gl_account_resolver._find_active_mapping",
             return_value=mapping,
         )
+        mocker.patch("services.gl_account_resolver._get_related", side_effect=[account])
         with app.app_context():
             assert resolve_gl_account(1, GL_CONCEPT_CASH) is account
 

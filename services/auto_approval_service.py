@@ -6,11 +6,11 @@ Auto Approval Service
 import logging
 import time
 import weakref
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from flask_babel import gettext
 
-from extensions import db
 from models import Donation, PackagePurchase
 from services.logging_core import LoggingCore
 from utils.db_safety import atomic_transaction
@@ -90,6 +90,27 @@ def apply_gateway_status(record, status) -> str:
     return normalized
 
 
+@contextmanager
+def _approval_boundary(description: str):
+    """The single commit boundary for one auto-approval batch.
+
+    Gateway re-queries happen per item inside this boundary, but no row is
+    written until the item's evidence has been verified. The helpers called
+    from here (``complete_donation``, ``activate_purchased_package``) are
+    flush-only by default, so a batch can no longer be committed one item at
+    a time by an inner boundary.
+    """
+    with atomic_transaction(description):
+        yield
+
+
+def _failure_entries(items: list[dict]) -> dict:
+    """Backward-compatible error field plus explicit per-item failures."""
+    return {
+        "error": "; ".join(f"{item['kind']} {item['id']}: {item['error']}" for item in items),
+    }
+
+
 class AutoApprovalService:
     """خدمة القبول التلقائي"""
 
@@ -102,68 +123,76 @@ class AutoApprovalService:
             hours_threshold (int): عدد الساعات قبل القبول التلقائي (افتراضي: 1)
 
         Returns:
-            dict: نتائج العملية
+            dict: نتائج العملية. A failed row is logged and reported in
+            ``failed_items`` (and in the backward-compatible ``error`` field);
+            it never aborts the rest of the batch. A batch-level failure
+            propagates to the caller (the scheduler owns the top-level catch).
         """
-        try:
-            threshold_time = datetime.now(UTC) - timedelta(hours=hours_threshold)
+        threshold_time = datetime.now(UTC) - timedelta(hours=hours_threshold)
 
-            # جلب التبرعات المعلقة الأقدم من ساعة
-            pending_donations = Donation.query.filter(
-                Donation.status == "pending",
-                Donation.transaction_type == "donation",
-                Donation.created_at <= threshold_time,
-            ).all()
+        # جلب التبرعات المعلقة الأقدم من ساعة
+        pending_donations = Donation.query.filter(
+            Donation.status == "pending",
+            Donation.transaction_type == "donation",
+            Donation.created_at <= threshold_time,
+        ).all()
 
-            approved_count = 0
-            approved_amount: float = 0
-            skipped_unverified = 0
+        approved_count = 0
+        approved_amount: float = 0
+        skipped_unverified = 0
+        failed_items: list[dict] = []
 
-            from services.donation_gl_service import DonationGLService
+        from services.donation_gl_service import DonationGLService
 
+        # One boundary for the whole batch. The gateway is re-queried per item
+        # before any write for that item, and complete_donation is flush-only.
+        with _approval_boundary("auto_approve_donations"):
             for donation in pending_donations:
-                # Re-query first: this call happens outside any transaction,
-                # so a slow/unreachable gateway never holds a write lock.
-                live_status = requery_gateway_status(donation)
-                if live_status:
-                    apply_gateway_status(donation, live_status)
-                if not has_verified_gateway_payment(donation):
-                    skipped_unverified += 1
-                    logger.info("Auto-approval skipped donation %s: no verified gateway payment", donation.id)
-                    continue
+                try:
+                    live_status = requery_gateway_status(donation)
+                    if live_status:
+                        apply_gateway_status(donation, live_status)
+                    if not has_verified_gateway_payment(donation):
+                        skipped_unverified += 1
+                        logger.info("Auto-approval skipped donation %s: no verified gateway payment", donation.id)
+                        continue
 
-                # Status + GL + platform receipt in one transaction; the
-                # gateway evidence was verified before entering it.
-                DonationGLService.complete_donation(donation, source="auto_approval")
+                    # Status + GL + platform receipt flush into this batch; the
+                    # gateway evidence was verified before any write.
+                    DonationGLService.complete_donation(donation, source="auto_approval")
 
-                # تسجيل في Audit Log
-                LoggingCore.log_audit(
-                    action=f"auto_approved_donation: ${donation.amount_usd}",
-                    table_name="donations",
-                    record_id=donation.id,
-                    changes={
-                        "old_status": "pending",
-                        "new_status": "completed",
-                        "auto": True,
-                    },
-                )
+                    # تسجيل في Audit Log
+                    LoggingCore.log_audit(
+                        action=f"auto_approved_donation: ${donation.amount_usd}",
+                        table_name="donations",
+                        record_id=donation.id,
+                        changes={
+                            "old_status": "pending",
+                            "new_status": "completed",
+                            "auto": True,
+                        },
+                    )
 
-                approved_count += 1
-                approved_amount += float(donation.amount_usd or 0)
+                    approved_count += 1
+                    approved_amount += float(donation.amount_usd or 0)
+                except Exception as exc:
+                    logger.exception("Auto-approval failed for donation %s", getattr(donation, "id", None))
+                    failed_items.append({"kind": "donation", "id": getattr(donation, "id", None), "error": str(exc)})
 
-            if approved_count > 0:
-                logger.info(f"✅ Auto-approved {approved_count} donations, total: ${approved_amount}")
+        if approved_count > 0:
+            logger.info(f"✅ Auto-approved {approved_count} donations, total: ${approved_amount}")
 
-            return {
-                "success": True,
-                "approved_count": approved_count,
-                "approved_amount": approved_amount,
-                "skipped_unverified": skipped_unverified,
-                "message": gettext(f"تم قبول {approved_count} تبرع تلقائياً"),
-            }
-
-        except Exception as e:
-            logger.error(f"❌ Error in auto-approval: {str(e)}")
-            return {"success": False, "error": str(e)}
+        result = {
+            "success": not failed_items,
+            "approved_count": approved_count,
+            "approved_amount": approved_amount,
+            "skipped_unverified": skipped_unverified,
+            "failed_items": failed_items,
+            "message": gettext(f"تم قبول {approved_count} تبرع تلقائياً"),
+        }
+        if failed_items:
+            result.update(_failure_entries(failed_items))
+        return result
 
     @staticmethod
     def approve_pending_purchases(hours_threshold=1):
@@ -174,116 +203,124 @@ class AutoApprovalService:
             hours_threshold (int): عدد الساعات قبل القبول التلقائي
 
         Returns:
-            dict: نتائج العملية
+            dict: نتائج العملية. Per-item failures are logged and reported in
+            ``failed_items`` without committing half the batch; a batch-level
+            error propagates to the caller.
         """
-        try:
-            threshold_time = datetime.now(UTC) - timedelta(hours=hours_threshold)
+        threshold_time = datetime.now(UTC) - timedelta(hours=hours_threshold)
 
-            # جلب المشتريات المعلقة الأقدم من ساعة
-            pending_purchases = PackagePurchase.query.filter(
-                PackagePurchase.payment_status == "pending",
-                PackagePurchase.created_at <= threshold_time,
-            ).all()
+        # جلب المشتريات المعلقة الأقدم من ساعة
+        pending_purchases = PackagePurchase.query.filter(
+            PackagePurchase.payment_status == "pending",
+            PackagePurchase.created_at <= threshold_time,
+        ).all()
 
-            approved_count = 0
-            approved_amount: float = 0
-            skipped_unverified = 0
+        approved_count = 0
+        approved_amount: float = 0
+        skipped_unverified = 0
+        failed_items: list[dict] = []
 
+        from services.donation_gl_service import DonationGLService
+        from services.saas_provisioning_service import SaaSProvisioningService
+
+        # One boundary for the whole batch. Both helpers below default to
+        # flush-only, so no item commits independently of its neighbours.
+        with _approval_boundary("auto_approve_purchases"):
             for purchase in pending_purchases:
-                # تحديث التبرع المرتبط
-                related_donation = Donation.query.filter(
-                    Donation.transaction_type == "purchase",
-                    Donation.customer_email == purchase.customer_email,
-                    Donation.package == purchase.package.slug,
-                ).first()
+                try:
+                    # تحديث التبرع المرتبط
+                    related_donation = Donation.query.filter(
+                        Donation.transaction_type == "purchase",
+                        Donation.customer_email == purchase.customer_email,
+                        Donation.package == purchase.package.slug,
+                    ).first()
 
-                # A purchase is only auto-activated when its gateway reference
-                # can be matched to a settled donation. An email/package match
-                # alone is not proof: any caller can create a pending purchase
-                # with someone else's email address.
-                purchase_reference = _clean_text(getattr(purchase, "transaction_id", None))
-                donation_reference = ""
-                if related_donation is not None:
-                    donation_reference = _clean_text(
-                        getattr(related_donation, "gateway_transaction_id", None)
-                    ) or _clean_text(getattr(related_donation, "transaction_hash", None))
-
-                # Re-query before any status change. This is an external call,
-                # so it must stay outside the transaction that completes the
-                # purchase and the donation.
-                live_status = requery_gateway_status(related_donation or purchase)
-                if live_status:
+                    # A purchase is only auto-activated when its gateway
+                    # reference can be matched to a settled donation. An
+                    # email/package match alone is not proof: any caller can
+                    # create a pending purchase with someone else's email.
+                    purchase_reference = _clean_text(getattr(purchase, "transaction_id", None))
+                    donation_reference = ""
                     if related_donation is not None:
-                        apply_gateway_status(related_donation, live_status)
-                    details = dict(getattr(purchase, "payment_details", None) or {})
-                    details["gateway_status"] = live_status
-                    purchase.payment_details = details
+                        donation_reference = _clean_text(
+                            getattr(related_donation, "gateway_transaction_id", None)
+                        ) or _clean_text(getattr(related_donation, "transaction_hash", None))
 
-                verified = (
-                    bool(purchase_reference)
-                    and related_donation is not None
-                    and purchase_reference == donation_reference
-                    and has_verified_gateway_payment(related_donation)
-                )
-                if not verified:
-                    skipped_unverified += 1
-                    logger.info("Auto-approval skipped purchase %s: no verified gateway payment", purchase.id)
-                    continue
+                    # Re-query before any status change: an external call must
+                    # never decide an approval on elapsed time alone.
+                    live_status = requery_gateway_status(related_donation or purchase)
+                    if live_status:
+                        if related_donation is not None:
+                            apply_gateway_status(related_donation, live_status)
+                        details = dict(getattr(purchase, "payment_details", None) or {})
+                        details["gateway_status"] = live_status
+                        purchase.payment_details = details
 
-                purchase.payment_status = "completed"
-                purchase.activation_status = "activated"
-                if purchase.activation_date is None:
-                    purchase.activation_date = datetime.now(UTC)
+                    verified = (
+                        bool(purchase_reference)
+                        and related_donation is not None
+                        and purchase_reference == donation_reference
+                        and has_verified_gateway_payment(related_donation)
+                    )
+                    if not verified:
+                        skipped_unverified += 1
+                        logger.info("Auto-approval skipped purchase %s: no verified gateway payment", purchase.id)
+                        continue
 
-                # Provision the tenant: status changes alone never set the
-                # subscription dates or the package's limits.
-                from services.donation_gl_service import DonationGLService
-                from services.saas_provisioning_service import SaaSProvisioningService
+                    purchase.payment_status = "completed"
+                    purchase.activation_status = "activated"
+                    if purchase.activation_date is None:
+                        purchase.activation_date = datetime.now(UTC)
 
-                details = getattr(purchase, "payment_details", None) or {}
-                duration_type = details.get("duration_type") or getattr(purchase, "duration_type", None) or "monthly"
-                if getattr(purchase, "tenant_id", None) and getattr(purchase, "package_id", None):
-                    SaaSProvisioningService.activate_purchased_package(
-                        tenant_id=int(purchase.tenant_id),
-                        package_id=int(purchase.package_id),
-                        duration_type=str(duration_type),
-                        purchase_id=int(purchase.id),
+                    # Provision the tenant: status changes alone never set the
+                    # subscription dates or the package's limits. The service
+                    # defaults to flush-only so it joins this batch boundary.
+                    details = getattr(purchase, "payment_details", None) or {}
+                    duration_type = (
+                        details.get("duration_type") or getattr(purchase, "duration_type", None) or "monthly"
+                    )
+                    if getattr(purchase, "tenant_id", None) and getattr(purchase, "package_id", None):
+                        SaaSProvisioningService.activate_purchased_package(
+                            tenant_id=int(purchase.tenant_id),
+                            package_id=int(purchase.package_id),
+                            duration_type=str(duration_type),
+                            purchase_id=int(purchase.id),
+                        )
+
+                    DonationGLService.complete_donation(related_donation, source="auto_approval_purchase")
+
+                    # تسجيل
+                    LoggingCore.log_audit(
+                        action=f"auto_approved_purchase: {purchase.package.name_ar if purchase.package else 'N/A'}",
+                        table_name="package_purchases",
+                        record_id=purchase.id,
+                        changes={
+                            "old_status": "pending",
+                            "new_status": "completed",
+                            "auto": True,
+                        },
                     )
 
-                DonationGLService.complete_donation(related_donation, source="auto_approval_purchase")
+                    approved_count += 1
+                    approved_amount += float(purchase.amount_paid or 0)
+                except Exception as exc:
+                    logger.exception("Auto-approval failed for purchase %s", getattr(purchase, "id", None))
+                    failed_items.append({"kind": "purchase", "id": getattr(purchase, "id", None), "error": str(exc)})
 
-                # تسجيل
-                LoggingCore.log_audit(
-                    action=f"auto_approved_purchase: {purchase.package.name_ar if purchase.package else 'N/A'}",
-                    table_name="package_purchases",
-                    record_id=purchase.id,
-                    changes={
-                        "old_status": "pending",
-                        "new_status": "completed",
-                        "auto": True,
-                    },
-                )
+        if approved_count > 0:
+            logger.info(f"✅ Auto-approved {approved_count} purchases, total: ${approved_amount}")
 
-                approved_count += 1
-                approved_amount += float(purchase.amount_paid or 0)
-
-            with atomic_transaction("auto_approve_purchases"):
-                db.session.flush()
-
-            if approved_count > 0:
-                logger.info(f"✅ Auto-approved {approved_count} purchases, total: ${approved_amount}")
-
-            return {
-                "success": True,
-                "approved_count": approved_count,
-                "approved_amount": approved_amount,
-                "skipped_unverified": skipped_unverified,
-                "message": gettext(f"تم قبول {approved_count} مشترية تلقائياً"),
-            }
-
-        except Exception as e:
-            logger.error(f"❌ Error in auto-approval purchases: {str(e)}")
-            return {"success": False, "error": str(e)}
+        result = {
+            "success": not failed_items,
+            "approved_count": approved_count,
+            "approved_amount": approved_amount,
+            "skipped_unverified": skipped_unverified,
+            "failed_items": failed_items,
+            "message": gettext(f"تم قبول {approved_count} مشترية تلقائياً"),
+        }
+        if failed_items:
+            result.update(_failure_entries(failed_items))
+        return result
 
     @staticmethod
     def run_auto_approval():

@@ -147,3 +147,20 @@ class TestStockAndGl:
 
     def test_validate_gl_line_sides_custom_tolerance(self):
         validate_gl_line_sides(Decimal("0.005"), Decimal("0.005"), tolerance=Decimal("0.01"))
+
+    def test_side_tolerance_is_derived_from_canonical_util(self):
+        from utils.balance_tolerance import balance_tolerance
+        from utils.field_validators import _GL_SIDE_TOLERANCE
+
+        assert balance_tolerance() == _GL_SIDE_TOLERANCE
+        assert balance_tolerance("AED") == _GL_SIDE_TOLERANCE
+
+    def test_strict_currency_tolerance_is_enforced_via_explicit_argument(self):
+        from utils.balance_tolerance import balance_tolerance
+
+        # 0.0001 is immaterial at the normal 0.001 quantum but material for a
+        # three-decimal-subunit currency.
+        amount = Decimal("0.0001")
+        validate_gl_line_sides(amount, amount, tolerance=balance_tolerance("USD"))
+        with pytest.raises(FieldValidationError, match="لا يجوز"):
+            validate_gl_line_sides(amount, amount, tolerance=balance_tolerance("KWD"))

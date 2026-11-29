@@ -14,7 +14,13 @@ REMINDER_WINDOW_DAYS = 3
 def run_subscription_check() -> dict:
     """Scan all tenants for subscription expiry and act accordingly.
 
-    Returns a summary dict with counts of reminded, suspended, and active tenants.
+    The whole per-tenant loop is one ``atomic_transaction("subscription_check")``
+    boundary: a failure to suspend one tenant must not leave earlier
+    suspensions committed while later ones are skipped. Per-tenant failures
+    are logged and returned in the explicit ``failures`` list.
+
+    Returns a summary dict with counts of reminded, suspended, and active
+    tenants plus ``failures`` (a list of ``{"tenant_id", "error"}`` entries).
     """
     from models.tenant import Tenant
 
@@ -33,46 +39,59 @@ def run_subscription_check() -> dict:
     reminded = 0
     suspended = 0
     ok = 0
+    failures: list[dict] = []
 
-    for tenant in tenants:
-        end = tenant.subscription_end
-        if end.tzinfo is None:
-            end = end.replace(tzinfo=UTC)
+    with atomic_transaction("subscription_check"):
+        for tenant in tenants:
+            end = tenant.subscription_end
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=UTC)
 
-        if end <= now:
-            if _suspend_tenant(tenant):
-                suspended += 1
-        elif end <= reminder_cutoff:
-            _send_expiry_reminder(tenant)
-            reminded += 1
-        else:
-            ok += 1
+            if end <= now:
+                try:
+                    if _suspend_tenant(tenant):
+                        suspended += 1
+                except Exception as exc:
+                    logger.error("Failed to suspend tenant %s: %s", tenant.id, exc)
+                    failures.append({"tenant_id": tenant.id, "error": str(exc)})
+            elif end <= reminder_cutoff:
+                _send_expiry_reminder(tenant)
+                reminded += 1
+            else:
+                ok += 1
 
     logger.info(
-        "Subscription check complete: %d reminded, %d suspended, %d active",
+        "Subscription check complete: %d reminded, %d suspended, %d active, %d failed",
         reminded,
         suspended,
         ok,
+        len(failures),
     )
     return {
         "reminded": reminded,
         "suspended": suspended,
         "active": ok,
         "total": len(tenants),
+        "failures": failures,
     }
 
 
 def _suspend_tenant(tenant) -> bool:
-    """Mark a tenant as suspended due to subscription expiry. True on success."""
+    """Mark a tenant as suspended due to subscription expiry. True on success.
+
+    Flush-only: the caller's ``subscription_check`` boundary owns the commit.
+    Failures are logged and re-raised so the batch can record them explicitly
+    instead of silently counting a tenant as suspended.
+    """
     try:
-        with atomic_transaction("subscription_auto_suspend"):
-            tenant.is_active = False
-            tenant.is_suspended = True
-            tenant.suspension_reason = f"Subscription expired on {tenant.subscription_end.isoformat()}"
+        tenant.is_active = False
+        tenant.is_suspended = True
+        tenant.suspension_reason = f"Subscription expired on {tenant.subscription_end.isoformat()}"
+        db.session.flush()
         return True
     except Exception as exc:
         logger.error("Failed to suspend tenant %s: %s", tenant.id, exc)
-        return False
+        raise
 
 
 def _send_expiry_reminder(tenant):

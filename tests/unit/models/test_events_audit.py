@@ -1,14 +1,16 @@
 """Audit-row persistence for hard-delete ORM events (models/events.py → audit_logs).
 
 The delete listeners are registered globally by the app factory; these tests
-prove real ORM deletes write audit_logs rows (tenant-aware) and that listener
-failures are isolated from the request.
+prove real ORM deletes write audit_logs rows (tenant-aware) and that a delete
+can never commit without one: the durable audit outbox is the fallback and a
+total failure re-raises so the delete rolls back.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +20,18 @@ import pytest
 def _app_ctx(app):
     with app.app_context():
         yield
+
+
+@pytest.fixture(autouse=True)
+def _branch_mapping_stub(mocker):
+    """Unit fixtures have no branch-level GL mapping; keep the branch listener
+    from blocking creation of the sale used by the delete tests."""
+    mocker.patch(
+        "services.branch_audit_service.resolve_account_code_on_connection",
+        side_effect=lambda _connection, _tenant_id, concept_code, branch_id=None: (
+            "1110" if concept_code == "CASH" else "1120"
+        ),
+    )
 
 
 class TestSaleDeleteAuditRow:
@@ -100,31 +114,55 @@ class TestListenerFailureIsolation:
         mocker.patch("sqlalchemy.event.listens_for", side_effect=listens_for)
         return handlers
 
-    def test_savepoint_failure_does_not_propagate(self, _captured_handlers, mocker):
-        from types import SimpleNamespace
+    @staticmethod
+    def _sale_target():
+        return SimpleNamespace(id=9, tenant_id=1, sale_number="S-FAIL", amount_aed=Decimal("1"))
 
+    def test_savepoint_failure_queues_durable_outbox(self, _captured_handlers, mocker):
         from models.events import register_audit_listeners
 
-        failure_hook = mocker.patch("models.events._log_audit_failure")
+        queued = mocker.patch("services.logging_core.LoggingCore._append_outbox", return_value=True)
+        warning = mocker.patch("models.events.logger.warning")
         register_audit_listeners()
 
         connection = MagicMock()
         connection.begin_nested.side_effect = RuntimeError("savepoint exploded")
-        target = SimpleNamespace(id=9, tenant_id=1, sale_number="S-FAIL", amount_aed=Decimal("1"))
 
+        # No exception: the row is durably queued instead of lost.
         for handler in _captured_handlers["Sale"]:
-            handler(None, connection, target)
+            handler(None, connection, self._sale_target())
 
-        failure_hook.assert_called()
+        queued.assert_called_once()
+        kind, payload = queued.call_args.args
+        assert kind == "audit"
+        assert payload["tenant_id"] == 1
+        assert payload["action"] == "delete"
+        assert payload["table_name"] == "sales"
+        assert payload["record_id"] == 9
+        assert "S-FAIL" in payload["changes"]
+        assert warning.call_args.kwargs.get("exc_info") is True
 
-    def test_insert_failure_inside_savepoint_swallowed(self, _captured_handlers, mocker):
+    def test_outbox_failure_reraises_and_blocks_delete(self, _captured_handlers, mocker):
+        from models.events import register_audit_listeners
+
+        mocker.patch("services.logging_core.LoggingCore._append_outbox", return_value=False)
+        mocker.patch("models.events.logger.warning")
+        register_audit_listeners()
+
+        connection = MagicMock()
+        connection.begin_nested.side_effect = RuntimeError("savepoint exploded")
+
+        with pytest.raises(RuntimeError, match="savepoint exploded"):
+            for handler in _captured_handlers["Sale"]:
+                handler(None, connection, self._sale_target())
+
+    def test_insert_failure_fails_closed_for_purchase_and_payment(self, _captured_handlers, mocker):
         import contextlib
-        from types import SimpleNamespace
 
         from models.events import register_audit_listeners
 
+        mocker.patch("services.logging_core.LoggingCore._append_outbox", return_value=False)
         mocker.patch("models.events.logger.warning")
-        failure_hook = mocker.patch("models.events._log_audit_failure")
         register_audit_listeners()
 
         connection = MagicMock()
@@ -133,15 +171,47 @@ class TestListenerFailureIsolation:
 
         targets = {
             "Purchase": SimpleNamespace(
-                id=None,
-                tenant_id=None,
+                id=10,
+                tenant_id=2,
                 purchase_number="P-X",
                 amount_aed=Decimal("1"),
             ),
-            "Payment": SimpleNamespace(id=None, tenant_id=None, amount_aed=Decimal("1")),
+            "Payment": SimpleNamespace(id=11, tenant_id=2, amount_aed=Decimal("1")),
         }
         for name, target in targets.items():
             for handler in _captured_handlers[name]:
-                handler(None, connection, target)
+                with pytest.raises(RuntimeError, match="insert exploded"):
+                    handler(None, connection, target)
 
-        assert failure_hook.call_count == len(_captured_handlers["Purchase"]) + len(_captured_handlers["Payment"])
+
+class TestHardDeleteRequiresAudit:
+    def test_delete_rolls_back_when_audit_and_outbox_both_fail(self, db_session, sample_sale, mocker):
+        """A hard delete cannot commit when neither audit sink accepts the row."""
+        from sqlalchemy import text
+
+        from models import AuditLog, Sale
+        from services.logging_core import LoggingCore
+
+        sale_id, tenant_id = sample_sale.id, sample_sale.tenant_id
+
+        class _BrokenInsert:
+            def values(self, **_kwargs):
+                return text("INSERT INTO audit_logs (definitely_missing_column) VALUES (1)")
+
+        mocker.patch.object(AuditLog.__table__, "insert", side_effect=lambda: _BrokenInsert())
+        mocker.patch.object(LoggingCore, "_append_outbox", return_value=False)
+        mocker.patch("models.events.logger.warning")
+
+        savepoint = db_session.begin_nested()
+        db_session.delete(sample_sale)
+        with pytest.raises(Exception):
+            db_session.flush()
+        savepoint.rollback()
+
+        assert db_session.get(Sale, sale_id) is not None
+        assert (
+            AuditLog.query.filter_by(
+                action="delete", table_name="sales", record_id=sale_id, tenant_id=tenant_id
+            ).count()
+            == 0
+        )

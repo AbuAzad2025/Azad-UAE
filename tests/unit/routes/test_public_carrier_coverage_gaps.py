@@ -8,9 +8,19 @@ import pytest
 
 
 @pytest.fixture
-def carrier_secret(app):
-    app.config["CARRIER_WEBHOOK_SECRET"] = "shared-secret"
+def carrier_secret(app, monkeypatch):
+    monkeypatch.setitem(app.config, "CARRIER_WEBHOOK_SECRET", "shared-secret")
     return "shared-secret"
+
+
+def _delivered_result(tracking_number="T1"):
+    return {
+        "success": True,
+        "carrier": "dhl",
+        "tracking_number": tracking_number,
+        "status": "delivered",
+        "events": [],
+    }
 
 
 def _shipment_query(found):
@@ -20,8 +30,8 @@ def _shipment_query(found):
 
 
 class TestCarrierWebhook:
-    def test_missing_secret_is_401(self, client, app):
-        app.config["CARRIER_WEBHOOK_SECRET"] = ""
+    def test_missing_secret_is_401(self, client, app, monkeypatch):
+        monkeypatch.setitem(app.config, "CARRIER_WEBHOOK_SECRET", "")
         resp = client.post("/webhooks/carrier/dhl", json={"tracking_number": "T1"})
         assert resp.status_code == 401
         assert resp.get_json()["error"] == "unauthorized"
@@ -110,6 +120,91 @@ class TestCarrierWebhook:
             )
         assert resp.status_code == 200
 
+    def test_webhook_is_csrf_exempt(self, app, carrier_secret, monkeypatch):
+        """A machine client has only the shared secret, never a session CSRF token."""
+        monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
+        resp = app.test_client().post(
+            "/webhooks/carrier/dhl",
+            json={"tracking_number": "T-NO-SUCH"},
+            headers={"X-Webhook-Secret": carrier_secret},
+        )
+        # Without @csrf.exempt this POST is rejected as 400 before the view runs.
+        assert resp.status_code == 404
+        assert resp.get_json()["error"] == "shipment not found"
+
+    def test_webhook_persists_shipment_state(self, client, carrier_secret, db_session):
+        from models.shipment import Shipment
+
+        shipment = Shipment(
+            tenant_id=1,
+            source_type="delivery",
+            source_id=0,
+            tracking_number="TRK-WEBHOOK-PERSIST",
+            carrier_name="DHL",
+            carrier_code="dhl",
+            status="in_transit",
+            destination_name="Test Site",
+            recipient_phone="971501234567",
+        )
+        db_session.add(shipment)
+        db_session.flush()
+
+        with patch(
+            "services.carrier_tracking_service.CarrierTrackingService.track",
+            return_value=_delivered_result(shipment.tracking_number),
+        ):
+            resp = client.post(
+                "/webhooks/carrier/dhl",
+                json={"tracking_number": shipment.tracking_number},
+                headers={"X-Webhook-Secret": carrier_secret},
+            )
+
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "delivered"
+        assert resp.get_json()["carrier_result"] is True
+
+        # Force a database read: without atomic_transaction()'s commit the
+        # teardown rollback would discard the flush and the row would still
+        # say "in_transit" here.
+        db_session.expire_all()
+        stored = db_session.query(Shipment).filter_by(tracking_number=shipment.tracking_number).one()
+        assert stored.status == "delivered"
+        assert stored.actual_delivery is not None
+
+    def test_bad_secret_writes_nothing(self, client, carrier_secret, db_session):
+        from models.shipment import Shipment
+
+        shipment = Shipment(
+            tenant_id=1,
+            source_type="delivery",
+            source_id=0,
+            tracking_number="TRK-WEBHOOK-UNAUTH",
+            carrier_name="DHL",
+            carrier_code="dhl",
+            status="in_transit",
+            destination_name="Test Site",
+            recipient_phone="971501234567",
+        )
+        db_session.add(shipment)
+        db_session.flush()
+
+        with patch(
+            "services.carrier_tracking_service.CarrierTrackingService.track",
+            return_value=_delivered_result(shipment.tracking_number),
+        ) as track:
+            resp = client.post(
+                "/webhooks/carrier/dhl",
+                json={"tracking_number": shipment.tracking_number},
+                headers={"X-Webhook-Secret": "wrong"},
+            )
+
+        assert resp.status_code == 401
+        track.assert_not_called()
+        db_session.expire_all()
+        stored = db_session.query(Shipment).filter_by(tracking_number=shipment.tracking_number).one()
+        assert stored.status == "in_transit"
+        assert stored.actual_delivery is None
+
 
 class TestTrackShipmentPage:
     def test_blank_tracking_number_404(self, client):
@@ -121,33 +216,36 @@ class TestTrackShipmentPage:
             resp = client.get("/track/T-404")
         assert resp.status_code == 404
 
-    def test_carrier_error_is_best_effort(self, client):
+    def test_anonymous_get_never_calls_carrier_sync(self, client):
         shipment = MagicMock()
         shipment.tenant_id = 4
         with (
             patch("models.shipment.Shipment.query", _shipment_query(shipment)),
             patch(
                 "services.carrier_tracking_service.CarrierTrackingService.sync_shipment",
-                side_effect=RuntimeError("carrier down"),
-            ),
+                side_effect=AssertionError("anonymous GET must not trigger a carrier sync"),
+            ) as sync,
             patch("routes.public.render_template", return_value="ok") as render,
         ):
             resp = client.get("/track/T-1")
         assert resp.status_code == 200
+        sync.assert_not_called()
         assert render.call_args.kwargs["carrier_result"] is None
+        assert render.call_args.kwargs["events"] == []
 
-    def test_carrier_events_are_passed_to_template(self, client):
+    def test_tracking_page_shows_stored_state_only(self, client):
         shipment = MagicMock()
         shipment.tenant_id = 4
-        events = [{"status": "delivered"}]
         with (
             patch("models.shipment.Shipment.query", _shipment_query(shipment)),
             patch(
-                "services.carrier_tracking_service.CarrierTrackingService.sync_shipment",
-                return_value={"success": True, "events": events},
-            ),
+                "services.carrier_tracking_service.CarrierTrackingService.track",
+                side_effect=AssertionError("anonymous GET must not query the carrier"),
+            ) as track,
             patch("routes.public.render_template", return_value="ok") as render,
         ):
             resp = client.get("/track/T-2")
         assert resp.status_code == 200
-        assert render.call_args.kwargs["events"] == events
+        track.assert_not_called()
+        assert render.call_args.kwargs["shipment"] is shipment
+        assert render.call_args.kwargs["events"] == []

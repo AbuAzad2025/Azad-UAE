@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -84,7 +85,9 @@ def _fake_db_returning(tenants):
     result = MagicMock(name="query_result")
     result.filter.return_value = result  # idempotent filter chaining
     result.all.return_value = list(tenants)
-    return SimpleNamespace(session=SimpleNamespace(query=MagicMock(return_value=result)))
+    return SimpleNamespace(
+        session=SimpleNamespace(query=MagicMock(return_value=result), flush=MagicMock()),
+    )
 
 
 class TestRunSubscriptionCheck:
@@ -187,7 +190,7 @@ class TestRunSubscriptionCheck:
 
         summary = run_subscription_check()
 
-        assert summary == {"reminded": 0, "suspended": 1, "active": 0, "total": 1}
+        assert summary == {"reminded": 0, "suspended": 1, "active": 0, "total": 1, "failures": []}
         assert tenant.is_active is False
         assert tenant.is_suspended is True
 
@@ -200,7 +203,9 @@ class TestSuspendTenant:
         assert tenant.is_suspended is True
         assert "Subscription expired on" in tenant.suspension_reason
 
-    def test_suspend_failure_returns_false_and_logs(self, caplog):
+    def test_suspend_failure_logs_and_propagates(self, caplog):
+        """A failure must reach the batch boundary, not be swallowed as False."""
+
         class ExplodingEnd:
             def isoformat(self):
                 raise RuntimeError("iso boom")
@@ -213,10 +218,12 @@ class TestSuspendTenant:
             suspension_reason=None,
         )
 
-        with caplog.at_level(logging.ERROR, logger="utils.billing_scheduler"):
-            result = _suspend_tenant(tenant)
+        with (
+            caplog.at_level(logging.ERROR, logger="utils.billing_scheduler"),
+            pytest.raises(RuntimeError, match="iso boom"),
+        ):
+            _suspend_tenant(tenant)
 
-        assert result is False
         assert any("Failed to suspend tenant 424242" in r.message for r in caplog.records)
 
     def test_failed_suspension_not_counted_as_suspended(self, app, frozen_now, monkeypatch, caplog):
@@ -242,6 +249,7 @@ class TestSuspendTenant:
 
         assert summary["total"] == 1
         assert summary["suspended"] == 0
+        assert summary["failures"] == [{"tenant_id": 777001, "error": "db down"}]
         assert any("Failed to suspend tenant 777001" in r.message for r in caplog.records)
 
 
@@ -392,3 +400,61 @@ class TestGetTenantAdminEmail:
         suffix = uuid.uuid4().hex[:8]
         tenant = _make_tenant(db_session, f"noadmin-{suffix}")
         assert _get_tenant_admin_email(tenant.id) == ""
+
+
+class TestSubscriptionCheckBoundary:
+    """One boundary for the whole loop; failures are reported explicitly."""
+
+    @staticmethod
+    def _tenant(tid, end, *, suspended=False):
+        return SimpleNamespace(
+            id=tid,
+            subscription_end=end,
+            is_active=not suspended,
+            is_suspended=suspended,
+            suspension_reason=None,
+        )
+
+    def test_whole_loop_runs_in_one_boundary(self, frozen_now, monkeypatch, mocker):
+        moment = frozen_now()
+        tenants = [
+            self._tenant(1, moment - timedelta(hours=1)),
+            self._tenant(2, moment + timedelta(days=1)),
+            self._tenant(3, moment + timedelta(days=30)),
+        ]
+        monkeypatch.setattr(billing_scheduler, "db", _fake_db_returning(tenants))
+        monkeypatch.setattr(billing_scheduler, "_send_expiry_reminder", lambda _tenant: None)
+        boundary = mocker.patch(
+            "utils.billing_scheduler.atomic_transaction",
+            side_effect=lambda *_args, **_kwargs: nullcontext(),
+        )
+
+        summary = run_subscription_check()
+
+        assert boundary.call_count == 1
+        assert boundary.call_args.args == ("subscription_check",)
+        assert summary == {"reminded": 1, "suspended": 1, "active": 1, "total": 3, "failures": []}
+
+    def test_failure_is_reported_without_hiding_other_tenants(self, frozen_now, monkeypatch, mocker, caplog):
+        moment = frozen_now()
+
+        class ExplodingIsoDatetime(datetime):
+            def isoformat(self, *args, **kwargs):
+                raise RuntimeError("iso boom")
+
+        bad = self._tenant(71, ExplodingIsoDatetime(2026, 8, 20, tzinfo=UTC))
+        good = self._tenant(72, moment - timedelta(hours=2))
+        monkeypatch.setattr(billing_scheduler, "db", _fake_db_returning([bad, good]))
+        boundary = mocker.patch(
+            "utils.billing_scheduler.atomic_transaction",
+            side_effect=lambda *_args, **_kwargs: nullcontext(),
+        )
+
+        with caplog.at_level(logging.ERROR, logger="utils.billing_scheduler"):
+            summary = run_subscription_check()
+
+        assert boundary.call_count == 1
+        assert summary["suspended"] == 1
+        assert summary["failures"] == [{"tenant_id": 71, "error": "iso boom"}]
+        assert good.is_suspended is True
+        assert any("Failed to suspend tenant 71" in r.message for r in caplog.records)

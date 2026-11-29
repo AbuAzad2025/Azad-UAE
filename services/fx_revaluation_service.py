@@ -8,6 +8,14 @@ Design:
     compute unrealized diff, post GL entries tagged with a batch marker.
   - reverse_previous_revaluation(): find and reverse the prior period's
     revaluation entries (unwinds them before the new month's revaluation).
+
+Transaction boundary (T-11/F-12):
+  This service is flush-only. ``fx_savepoint`` opens a nested transaction —
+  it is NOT a commit boundary. Callers must own the outer boundary and wrap the
+  call in ``utils.db_safety.atomic_transaction`` (see the route and the
+  ``revaluate_open_fx_items`` Celery task). The whole revaluation — prior-period
+  unwind and the new postings — runs inside one savepoint so a mid-posting
+  failure restores the prior carrying amounts instead of leaving them reversed.
 """
 
 import calendar
@@ -79,11 +87,15 @@ def _period_is_closed(period_month: str, tenant_id: int | None) -> bool:
         return False
 
 
-# Backward-compat re-export for tests that patch atomic_transaction.
-# Delegates to db.session.begin_nested() since services must not manage
-# transaction boundaries (per AGENTS.md: services use flush only).
 @contextmanager
-def atomic_transaction(name: str):
+def fx_savepoint(name: str):
+    """savepoint only — caller owns the commit.
+
+    Opens a nested transaction so a failure can be undone without ending the
+    caller's transaction. Services stay flush-only (AGENTS.md): the outer
+    caller wraps the unit of work in ``utils.db_safety.atomic_transaction``.
+    ``name`` is descriptive only and is not a transaction label.
+    """
     with db.session.begin_nested():
         yield
 
@@ -267,6 +279,10 @@ def revaluate_open_items(tenant_id: int | None = None, period_month: str | None 
 
     Returns a summary dict with keys: ar_count, ap_count, ar_diff, ap_diff,
     entry_ids, reversed_periods and errors.
+
+    Transaction boundary: this service never commits. The caller owns the
+    commit and must wrap the call in ``utils.db_safety.atomic_transaction``;
+    otherwise the savepoint is released but the work is never persisted.
     """
     if tenant_id is None:
         # Require explicit tenant_id for tenant isolation; platform owner may scan all
@@ -309,39 +325,42 @@ def _revaluate_for_period(tenant_id: int | None, period: str) -> dict:
         summary["entry_ids"] = existing
         return summary
 
-    # An unrealized gain/loss is a *balance-sheet snapshot*, not a cumulative
-    # running total. Restore the prior carrying amounts before revaluing to the
-    # new period end, otherwise each month adds the previous month's move again.
-    for prior_period in _live_revaluation_periods(period, tenant_id):
-        reversed_ids = reverse_previous_revaluation(prior_period, tenant_id)
-        if reversed_ids:
-            summary["reversed_periods"].append(prior_period)
+    # ONE savepoint for the whole unit: unwind the prior carrying amounts AND
+    # write the new period's entries. A failure in any posting rolls both back,
+    # so an earlier period is never left reversed without a replacement entry.
+    with fx_savepoint(f"fx-revaluation-{period}"):
+        # An unrealized gain/loss is a *balance-sheet snapshot*, not a cumulative
+        # running total. Restore the prior carrying amounts before revaluing to the
+        # new period end, otherwise each month adds the previous month's move again.
+        for prior_period in _live_revaluation_periods(period, tenant_id):
+            reversed_ids = reverse_previous_revaluation(prior_period, tenant_id)
+            if reversed_ids:
+                summary["reversed_periods"].append(prior_period)
 
-    open_sales = _open_sales(tenant_id, base_currency)
-    open_purchases = _open_purchases(tenant_id, base_currency)
+        open_sales = _open_sales(tenant_id, base_currency)
+        open_purchases = _open_purchases(tenant_id, base_currency)
 
-    if not open_sales and not open_purchases:
-        logger.info("No open foreign-currency items to revaluate for tenant %s", tenant_id)
-        return summary
+        if not open_sales and not open_purchases:
+            logger.info("No open foreign-currency items to revaluate for tenant %s", tenant_id)
+            return summary
 
-    ar_concept = GLService.get_account_code_for_concept(
-        "AR",
-        tenant_id=tenant_id,
-    )
-    ap_concept = GLService.get_account_code_for_concept(
-        "AP",
-        tenant_id=tenant_id,
-    )
-    fx_gain = GLService.get_account_code_for_concept(
-        "FX_GAIN",
-        tenant_id=tenant_id,
-    )
-    fx_loss = GLService.get_account_code_for_concept(
-        "FX_LOSS",
-        tenant_id=tenant_id,
-    )
+        ar_concept = GLService.get_account_code_for_concept(
+            "AR",
+            tenant_id=tenant_id,
+        )
+        ap_concept = GLService.get_account_code_for_concept(
+            "AP",
+            tenant_id=tenant_id,
+        )
+        fx_gain = GLService.get_account_code_for_concept(
+            "FX_GAIN",
+            tenant_id=tenant_id,
+        )
+        fx_loss = GLService.get_account_code_for_concept(
+            "FX_LOSS",
+            tenant_id=tenant_id,
+        )
 
-    with db.session.begin_nested():
         if open_sales:
             _post_ar_revaluation(
                 open_sales,
@@ -555,7 +574,7 @@ def reverse_previous_revaluation(
         )
 
     reversed_ids = []
-    with db.session.begin_nested():
+    with fx_savepoint(f"fx-revaluation-reverse-{period_month}"):
         for entry in q.all():
             reversed_entry = entry.reverse_entry(
                 description=f"Reverse FX Revaluation — {period_month}",
@@ -597,7 +616,7 @@ def reverse_sale_revaluation(sale_id: int, tenant_id: int | None = None) -> list
         )
 
     reversed_ids = []
-    with db.session.begin_nested():
+    with fx_savepoint(f"fx-revaluation-reverse-sale-{sale_id}"):
         for entry in q.all():
             reversed_entry = entry.reverse_entry(
                 description=f"Reverse FX Revaluation — Sale #{sale_id} (settled)",
@@ -660,7 +679,7 @@ def reverse_purchase_revaluation(purchase_id: int, tenant_id: int | None = None)
         )
 
     reversed_ids = []
-    with db.session.begin_nested():
+    with fx_savepoint(f"fx-revaluation-reverse-purchase-{purchase_id}"):
         for entry in q.all():
             reversed_entry = entry.reverse_entry(
                 description=f"Reverse FX Revaluation — Purchase #{purchase_id} (settled)",

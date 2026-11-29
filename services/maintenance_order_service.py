@@ -56,6 +56,52 @@ from utils.tenanting import (
 logger = logging.getLogger(__name__)
 
 _BASE_QUANTUM = Decimal("0.001")
+_NOTIFICATION_OUTBOX_ACTION = "maintenance_notification_outbox"
+
+
+def _record_notification_outbox(title, message, *, notification_type: str, data: dict) -> None:
+    """Write the notification's durable audit record.
+
+    The audit row is the only durable evidence a notification was raised, so
+    it must be written *outside* any best-effort delivery guard and in the
+    same boundary as the business change that caused it. A failure here is a
+    failed business operation: it is re-raised to the caller instead of being
+    downgraded to a log line.
+    """
+    from services.logging_core import LoggingCore
+
+    LoggingCore.log_audit(
+        action=_NOTIFICATION_OUTBOX_ACTION,
+        table_name="notifications",
+        record_id=data.get("order_id"),
+        changes={
+            "title": title,
+            "message": message,
+            "type": notification_type,
+            "data": data,
+        },
+        severity="low",
+    )
+
+
+def _deliver_notification(title, message, *, notification_type: str, data: dict) -> None:
+    """Deliver a notification whose durable record has already been written.
+
+    Only the external delivery is best-effort: a broken channel is visible at
+    WARNING level (with the traceback) but never rolls back a valid status
+    change, because the audit/outbox row survives the delivery failure.
+    """
+    try:
+        from services.notification_service import NotificationService
+
+        NotificationService.send_notification(
+            title,
+            message,
+            notification_type=notification_type,
+            data=data,
+        )
+    except Exception:
+        logger.warning("Maintenance notification delivery failed", exc_info=True)
 
 
 def _customer_base_amount(order, amount, tenant_id: int) -> Decimal:
@@ -771,19 +817,16 @@ class MaintenanceService:
         db.session.flush()
 
         if from_status == MaintenanceOrderStatus.WAITING_APPROVAL and to_status == MaintenanceOrderStatus.IN_PROGRESS:
-            # The workshop is told that the job was released; the notification
-            # is best-effort and never rolls a valid transition back.
-            try:
-                from services.notification_service import NotificationService
-
-                NotificationService.send_notification(
-                    gettext("تمت موافقة العميل"),
-                    gettext("بدأ العمل في أمر الصيانة {number}").format(number=order.order_number),
-                    notification_type="success",
-                    data={"tenant_id": tid, "order_id": order.id, "status": to_status},
-                )
-            except Exception:
-                logger.debug("Maintenance approval notification failed", exc_info=True)
+            title = gettext("تمت موافقة العميل")
+            message = gettext("بدأ العمل في أمر الصيانة {number}").format(number=order.order_number)
+            payload = {"tenant_id": tid, "order_id": order.id, "status": to_status}
+            # Durable record first, in the status transition's boundary: a
+            # failed write must abort the transition, never report a false
+            # success with no evidence that the workshop was told.
+            _record_notification_outbox(title, message, notification_type="success", data=payload)
+            # Only the external delivery is best-effort; the audit row above
+            # survives a broken notification channel.
+            _deliver_notification(title, message, notification_type="success", data=payload)
 
         log_financial(
             message=f"Maintenance order status changed: {order.order_number} {from_status} -> {to_status}",
@@ -897,17 +940,14 @@ class MaintenanceService:
             recorded_by,
             gettext("موافقة العميل مسجّلة{note}").format(note=f" — {note}" if note else ""),
         )
-        try:
-            from services.notification_service import NotificationService
-
-            NotificationService.send_notification(
-                gettext("موافقة العميل"),
-                gettext("سُجّلت موافقة العميل على الأمر {number}").format(number=order.order_number),
-                notification_type="success",
-                data={"tenant_id": tid, "order_id": order.id, "status": order.status},
-            )
-        except Exception:
-            logger.debug("Maintenance approval notification failed", exc_info=True)
+        title = gettext("موافقة العميل")
+        message = gettext("سُجّلت موافقة العميل على الأمر {number}").format(number=order.order_number)
+        payload = {"tenant_id": tid, "order_id": order.id, "status": order.status}
+        # Durable approval record first; a failed audit write fails the whole
+        # operation instead of leaving a signature with no evidence.
+        _record_notification_outbox(title, message, notification_type="success", data=payload)
+        # Delivery is the only best-effort part: the record above is durable.
+        _deliver_notification(title, message, notification_type="success", data=payload)
         return order
 
     # ── أرشفة / إبطال مستند أو سطر ──

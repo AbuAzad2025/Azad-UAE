@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -41,103 +42,51 @@ class TestGenerateDeviceFingerprint:
         assert all(c in "0123456789abcdef" for c in fp)
 
 
-class TestLogSensitiveAction:
-    def test_persists_audit_for_authenticated_user(self, flask_app):
-        audit_entry = MagicMock()
-        session = MagicMock()
-        user = MagicMock()
-        user.is_authenticated = True
-        user.id = 9
-        noop_cm = MagicMock()
-        noop_cm.__enter__ = MagicMock(return_value=None)
-        noop_cm.__exit__ = MagicMock(return_value=False)
+class TestRemovedSensitiveAuditHelpers:
+    """W6B: the deleted helpers must stay gone; LoggingCore.log_audit is the path."""
 
+    _REMOVED = ("log_sensitive_action", "notify_admin_of_sensitive_action")
+
+    @pytest.mark.parametrize("helper", _REMOVED)
+    def test_removed_helper_is_not_exposed(self, helper):
+        import utils.advanced_audit as advanced_audit
+
+        assert not hasattr(advanced_audit, helper)
+
+    def test_removed_helpers_are_absent_from_module_source(self):
+        import inspect
+
+        import utils.advanced_audit as advanced_audit
+
+        source = inspect.getsource(advanced_audit)
+        for helper in self._REMOVED:
+            assert helper not in source
+
+    def test_log_audit_is_the_supported_audit_path(self):
+        from services.logging_core import LoggingCore
+
+        ctx = {"tenant_id": 1, "user_id": 9, "ip": "10.0.0.1", "ua": "pytest"}
         with (
-            patch("models.AuditLog") as audit_ctor,
-            patch("utils.advanced_audit.db.session", session),
-            patch("utils.advanced_audit.notify_admin_of_sensitive_action") as notify,
-            patch("utils.advanced_audit.current_user", user),
-            patch("utils.advanced_audit.atomic_transaction", return_value=noop_cm),
+            patch.object(LoggingCore, "_flush_audit_outbox"),
+            patch.object(LoggingCore, "_session_has_pending_work", return_value=True),
+            patch("services.logging_core._get_request_context", return_value=ctx),
+            patch("extensions.db.session") as session,
+            patch("models.audit.AuditLog") as audit_ctor,
         ):
-            audit_ctor.return_value = audit_entry
-            with flask_app.test_request_context(
-                "/",
-                headers={"User-Agent": "pytest"},
-                environ_base={"REMOTE_ADDR": "10.0.0.1"},
-            ):
-                from utils.advanced_audit import log_sensitive_action
+            LoggingCore.log_audit(
+                "update", table_name="users", record_id=3, changes={"role": "admin"}, severity="medium"
+            )
 
-                log_sensitive_action(
-                    "update",
-                    table_name="users",
-                    record_id=3,
-                    changes={"role": "admin"},
-                    severity="medium",
-                )
-
-        audit_ctor.assert_called_once_with(
-            user_id=9,
-            tenant_id=1,
-            action="update",
-            table_name="users",
-            record_id=3,
-            changes={"role": "admin"},
-            ip_address="10.0.0.1",
-            user_agent="pytest",
-        )
-        session.add.assert_called_once_with(audit_entry)
+        audit_ctor.assert_called_once()
+        values = audit_ctor.call_args.kwargs
+        assert values["action"] == "update"
+        assert values["table_name"] == "users"
+        assert values["record_id"] == 3
+        assert values["tenant_id"] == 1
+        assert values["user_id"] == 9
+        assert json.loads(values["changes"])["_meta"]["severity"] == "medium"
+        session.add.assert_called_once_with(audit_ctor.return_value)
         session.flush.assert_called_once()
-        notify.assert_not_called()
-
-    def test_high_severity_notifies_admin(self, flask_app):
-        audit_entry = MagicMock()
-        user = MagicMock()
-        user.is_authenticated = False
-        noop_cm = MagicMock()
-        noop_cm.__enter__ = MagicMock(return_value=None)
-        noop_cm.__exit__ = MagicMock(return_value=False)
-
-        with (
-            patch("models.AuditLog") as audit_ctor,
-            patch("utils.advanced_audit.db.session"),
-            patch("utils.advanced_audit.notify_admin_of_sensitive_action") as notify,
-            patch("utils.advanced_audit.current_user", user),
-            patch("utils.advanced_audit.atomic_transaction", return_value=noop_cm),
-        ):
-            audit_ctor.return_value = audit_entry
-            with flask_app.test_request_context("/"):
-                from utils.advanced_audit import log_sensitive_action
-
-                log_sensitive_action("delete", severity="high")
-
-        notify.assert_called_once_with("delete", audit_entry)
-
-    def test_failure_rolls_back_and_logs(self, flask_app):
-        session = MagicMock()
-        user = MagicMock()
-        user.is_authenticated = False
-        atomic_cm = MagicMock()
-        atomic_cm.__enter__ = MagicMock(return_value=None)
-        atomic_cm.__exit__ = MagicMock(side_effect=RuntimeError("db down"))
-
-        with (
-            patch("utils.advanced_audit.db.session", session),
-            patch("logging.getLogger") as get_logger,
-            patch("utils.advanced_audit.current_user", user),
-            patch("utils.advanced_audit.atomic_transaction", return_value=atomic_cm) as atomic_patch,
-        ):
-            with flask_app.test_request_context("/"):
-                from utils.advanced_audit import log_sensitive_action
-
-                log_sensitive_action("login")
-
-        # Rollback is delegated to the atomic_transaction context manager
-        # (GRIMOIRE Rule 1) — it guards the write and re-raises on failure.
-        atomic_patch.assert_called_once()
-        session.add.assert_called_once()
-        atomic_cm.__exit__.assert_called_once()
-        # Best-effort audit: the failure is logged, not propagated to callers.
-        get_logger.return_value.exception.assert_called_once()
 
 
 class TestTrackLoginAttempt:
@@ -266,10 +215,3 @@ class TestGetSecurityEvents:
             get_security_events(user_id=15, days=30)
 
         query.filter_by.assert_called_once_with(user_id=15)
-
-
-class TestNotifyAdminStub:
-    def test_notify_admin_is_noop(self):
-        from utils.advanced_audit import notify_admin_of_sensitive_action
-
-        notify_admin_of_sensitive_action("delete", MagicMock())

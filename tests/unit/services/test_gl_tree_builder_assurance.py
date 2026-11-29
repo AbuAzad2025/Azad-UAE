@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 from extensions import db
 from models import GLAccount, Tenant
 from models.gl_account_registry import BASE_ACCOUNTS, INDUSTRY_EXTENSIONS
@@ -96,14 +94,14 @@ class TestGLTreeBuilderBuild:
             assert extra.is_active is False
             assert any(d["code"] == "99999" for d in report["deactivated"])
 
-    def test_build_commit_rollback_on_failure(self, app, db_session, sample_tenant, mocker):
+    def test_build_commit_true_never_commits(self, app, db_session, sample_tenant, mocker):
+        """T-02: commit=True is deprecated/ignored — build() is flush-only."""
         with app.app_context():
-            GLTreeBuilder.build(sample_tenant.id, commit=True)
             acc = GLAccount.query.filter_by(tenant_id=sample_tenant.id, code="1110").first()
             acc.name = "Stale Name"
-            mocker.patch.object(db.session, "commit", side_effect=RuntimeError("commit fail"))
-            with pytest.raises(RuntimeError, match="commit fail"):
-                GLTreeBuilder.build(sample_tenant.id, commit=True)
+            commit_spy = mocker.patch.object(db.session, "commit")
+            GLTreeBuilder.build(sample_tenant.id, commit=True)
+            commit_spy.assert_not_called()
 
     def test_build_no_changes_skips_commit(self, app, db_session, sample_tenant):
         with app.app_context():

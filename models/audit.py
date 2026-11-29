@@ -1,3 +1,15 @@
+"""Audit log model and its explicit invariants.
+
+A NULL ``tenant_id`` is legal only for platform-level actions — an action in
+:data:`AuditLog.PLATFORM_LEVEL_ACTIONS`.  A tenant action with no tenant is a
+P0 isolation defect.  The rule is checked in Python
+(:meth:`AuditLog.validate_invariants`) rather than with a database CHECK
+constraint, because adding one would need a migration.
+
+``changes`` is operator-facing JSON and ``action`` is rendered in the UI;
+neither may carry raw exception text into a user-facing message.
+"""
+
 from datetime import UTC, datetime
 
 from extensions import db
@@ -5,6 +17,9 @@ from extensions import db
 
 class AuditLog(db.Model):
     __tablename__ = "audit_logs"
+
+    # Only these actions are platform-level; every other action names a tenant.
+    PLATFORM_LEVEL_ACTIONS = frozenset({"system_init", "platform_maintenance"})
 
     __table_args__ = (db.Index("idx_audit_logs_tenant_created", "tenant_id", "created_at"),)
 
@@ -41,6 +56,34 @@ class AuditLog(db.Model):
 
     def __repr__(self):
         return f"<AuditLog {self.action} on {self.table_name}>"
+
+    @classmethod
+    def tenant_is_optional(cls, action: str | None) -> bool:
+        """Whether a NULL tenant_id is legal for this action."""
+        return (action or "") in cls.PLATFORM_LEVEL_ACTIONS
+
+    @property
+    def user_facing_action(self) -> str:
+        """Never let a raw exception string become a displayed action."""
+        action = self.action or ""
+        if "Traceback (most recent call last)" in action or "\n  File " in action:
+            return "error"
+        return action[:50]
+
+    def validate_invariants(self) -> list[str]:
+        """Return every violated invariant; an empty list means valid."""
+        problems: list[str] = []
+        if self.tenant_id is None and not self.tenant_is_optional(self.action):
+            problems.append(f"action {self.action!r} is tenant-level and cannot have a NULL tenant_id")
+        if self.user_facing_action != (self.action or ""):
+            problems.append("action contains raw exception text")
+        return problems
+
+    def assert_invariants(self) -> None:
+        """Raise ValueError when a model invariant is broken."""
+        problems = self.validate_invariants()
+        if problems:
+            raise ValueError("; ".join(problems))
 
     def get_action_display(self, lang="ar"):
         actions = {

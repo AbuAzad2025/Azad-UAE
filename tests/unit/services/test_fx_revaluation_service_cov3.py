@@ -113,7 +113,7 @@ def _revaluate(open_sales=None, open_purchases=None, rates=None):
         patch(f"{MODULE}._current_rate", side_effect=_rate),
         patch(f"{MODULE}.GLService") as gl,
         patch(f"{MODULE}.post_or_fail", return_value=entry) as post,
-        patch(f"{MODULE}.atomic_transaction"),
+        patch(f"{MODULE}.fx_savepoint"),
         patch(f"{MODULE}.db"),
     ):
         gl.get_account_code_for_concept.side_effect = lambda code, **kw: {
@@ -238,7 +238,7 @@ class TestReversePrevious:
         q = _chain(all_result=[e1])
         with (
             patch("models.gl.GLJournalEntry.query", new=q),
-            patch(f"{MODULE}.atomic_transaction"),
+            patch(f"{MODULE}.fx_savepoint"),
         ):
             out = fx.reverse_previous_revaluation("2026-08", tenant_id=4)
         assert out == [31]
@@ -251,7 +251,7 @@ class TestReversePrevious:
         q = _chain(all_result=[])
         with (
             patch("models.gl.GLJournalEntry.query", new=q),
-            patch(f"{MODULE}.atomic_transaction"),
+            patch(f"{MODULE}.fx_savepoint"),
         ):
             assert fx.reverse_previous_revaluation("2026-08") == []
         assert q.filter.call_count == 1

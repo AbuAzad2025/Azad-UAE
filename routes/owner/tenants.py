@@ -389,6 +389,12 @@ def tenant_create():
             if package_pk and duration is None:
                 flash(gettext("مدة الاشتراك غير صالحة."), "danger")
                 return redirect(url_for("owner.tenant_create"))
+            # The whole onboarding is ONE boundary: tenant row, POS order
+            # types, chart of accounts, GL mappings, default users and the
+            # optional package activation. A failure in any step rolls all of
+            # them back, so a half-onboarded tenant can never survive. The
+            # provisioning services are flush-only here and never close this
+            # boundary themselves (``commit=False`` where the flag exists).
             with atomic_transaction("tenant_create"):
                 db.session.add(tenant)
                 db.session.flush()
@@ -407,9 +413,8 @@ def tenant_create():
 
                 with without_tenant_scope():
                     ensure_default_pos_order_types(tenant.id)
-            from services.gl_service import GLService
+                from services.gl_service import GLService
 
-            with atomic_transaction("tenant_gl_setup"):
                 # Same cross-tenant condition as the order types above: the
                 # chart of accounts and the concept mappings are being written
                 # for the new tenant while the session still belongs to the
@@ -427,93 +432,97 @@ def tenant_create():
                 with without_tenant_scope():
                     GLService.ensure_gl_mappings(tenant_id=tenant.id)
 
-            # Default users for the new tenant. The usernames are prefixed
-            # with the tenant slug so they never collide with another
-            # tenant's users, and the set that is created follows the
-            # features the tenant actually owns: a tenant without POS gets
-            # no cashier, a tenant without GL gets no accountant. The
-            # password is the one the owner set on the form; it is shown
-            # once and the tenant is expected to change it.
-            from models import Role, User
+                # Default users for the new tenant. The usernames are prefixed
+                # with the tenant slug so they never collide with another
+                # tenant's users, and the set that is created follows the
+                # features the tenant actually owns: a tenant without POS gets
+                # no cashier, a tenant without GL gets no accountant. The
+                # password is the one the owner set on the form; it is shown
+                # once and the tenant is expected to change it.
+                from models import Role, User
 
-            admin_password = (request.form.get("admin_password") or "").strip()
+                admin_password = (request.form.get("admin_password") or "").strip()
 
-            default_users = []
-            if admin_password:
-                default_users.append(("super_admin", f"{slug}-admin", "مدير الشركة", "Company Admin"))  # i18n-ignore
-                if request.form.get("enable_pos") == "on":
-                    default_users.append(("cashier", f"{slug}-cashier", "أمين الصندوق", "Cashier"))  # i18n-ignore
-                if request.form.get("enable_gl") == "on" or request.form.get("enable_reports") == "on":
-                    default_users.append(("accountant", f"{slug}-accountant", "محاسب", "Accountant"))  # i18n-ignore
-                if getattr(tenant, "enable_maintenance", True):
-                    default_users.extend(
-                        [
-                            (
-                                "maintenance_reception",
-                                f"{slug}-maintenance-reception",
-                                "استقبال الصيانة",  # i18n-ignore
-                                "Maintenance Reception",
-                            ),
-                            (
-                                "maintenance_engineer",
-                                f"{slug}-maintenance-engineer",
-                                "مهندس الصيانة",  # i18n-ignore
-                                "Maintenance Engineer",
-                            ),
-                            (
-                                "maintenance_cashier",
-                                f"{slug}-maintenance-cashier",
-                                "صندوق الصيانة",  # i18n-ignore
-                                "Maintenance Cashier",
-                            ),
-                            (
-                                "maintenance_closer",
-                                f"{slug}-maintenance-closer",
-                                "إغلاق الصيانة",  # i18n-ignore
-                                "Maintenance Closer",
-                            ),  # i18n-ignore
-                            (
-                                "maintenance_discount",
-                                f"{slug}-maintenance-discount",
-                                "خصم الصيانة",  # i18n-ignore
-                                "Maintenance Discount",
-                            ),
-                            (
-                                "maintenance_settings",
-                                f"{slug}-maintenance-settings",
-                                "إعدادات الصيانة",  # i18n-ignore
-                                "Maintenance Settings",
-                            ),
-                        ]
-                    )
+                default_users = []
+                if admin_password:
+                    default_users.append(
+                        ("super_admin", f"{slug}-admin", "مدير الشركة", "Company Admin")
+                    )  # i18n-ignore
+                    if request.form.get("enable_pos") == "on":
+                        default_users.append(("cashier", f"{slug}-cashier", "أمين الصندوق", "Cashier"))  # i18n-ignore
+                    if request.form.get("enable_gl") == "on" or request.form.get("enable_reports") == "on":
+                        default_users.append(("accountant", f"{slug}-accountant", "محاسب", "Accountant"))  # i18n-ignore
+                    if getattr(tenant, "enable_maintenance", True):
+                        default_users.extend(
+                            [
+                                (
+                                    "maintenance_reception",
+                                    f"{slug}-maintenance-reception",
+                                    "استقبال الصيانة",  # i18n-ignore
+                                    "Maintenance Reception",
+                                ),
+                                (
+                                    "maintenance_engineer",
+                                    f"{slug}-maintenance-engineer",
+                                    "مهندس الصيانة",  # i18n-ignore
+                                    "Maintenance Engineer",
+                                ),
+                                (
+                                    "maintenance_cashier",
+                                    f"{slug}-maintenance-cashier",
+                                    "صندوق الصيانة",  # i18n-ignore
+                                    "Maintenance Cashier",
+                                ),
+                                (
+                                    "maintenance_closer",
+                                    f"{slug}-maintenance-closer",
+                                    "إغلاق الصيانة",  # i18n-ignore
+                                    "Maintenance Closer",
+                                ),  # i18n-ignore
+                                (
+                                    "maintenance_discount",
+                                    f"{slug}-maintenance-discount",
+                                    "خصم الصيانة",  # i18n-ignore
+                                    "Maintenance Discount",
+                                ),
+                                (
+                                    "maintenance_settings",
+                                    f"{slug}-maintenance-settings",
+                                    "إعدادات الصيانة",  # i18n-ignore
+                                    "Maintenance Settings",
+                                ),
+                            ]
+                        )
 
-            with without_tenant_scope():
-                for role_slug, username, name_ar, name_en in default_users:
-                    role = Role.query.filter_by(slug=role_slug).first()
-                    if role is None:
-                        current_app.logger.warning("Default user %s skipped: role %s not seeded.", username, role_slug)
-                        continue
-                    if User.query.filter_by(username=username).first():
-                        continue
-                    user = User(
-                        username=username,
-                        email=f"{username}@{slug}.local",
-                        full_name=name_en,
-                        full_name_ar=name_ar,
-                        tenant_id=tenant.id,
-                        role_id=role.id,
-                        is_active=True,
-                    )
-                    user.set_password(admin_password)
-                    db.session.add(user)
-                    db.session.flush()
+                with without_tenant_scope():
+                    for role_slug, username, name_ar, name_en in default_users:
+                        role = Role.query.filter_by(slug=role_slug).first()
+                        if role is None:
+                            current_app.logger.warning(
+                                "Default user %s skipped: role %s not seeded.", username, role_slug
+                            )
+                            continue
+                        if User.query.filter_by(username=username).first():
+                            continue
+                        user = User(
+                            username=username,
+                            email=f"{username}@{slug}.local",
+                            full_name=name_en,
+                            full_name_ar=name_ar,
+                            tenant_id=tenant.id,
+                            role_id=role.id,
+                            is_active=True,
+                        )
+                        user.set_password(admin_password)
+                        db.session.add(user)
+                        db.session.flush()
 
-            # Optional subscription scenario: activation is part of the same
-            # creation boundary, so a failure here rolls back the tenant row
-            # and every provisioning step instead of leaving a half-onboarded
-            # tenant behind. The service flushes only when asked to (commit=False).
-            if package_pk:
-                with atomic_transaction("tenant_create_activation"):
+                # Optional subscription scenario: activation happens inside
+                # this same boundary and the service only flushes
+                # (``commit=False``), so a failure here rolls back the tenant
+                # row and every provisioning step instead of leaving a
+                # half-onboarded tenant behind.
+                if package_pk:
                     SaaSProvisioningService.activate_purchased_package(
                         tenant_id=tenant.id,
                         package_id=package_pk,
@@ -524,7 +533,15 @@ def tenant_create():
                     if explicit_end:
                         tenant.set_subscription_end(explicit_end)
                     db.session.flush()
-
+        except Exception as e:
+            # atomic_transaction rolled the whole boundary back and re-raised
+            # before we got here, so no tenant/chart/users row survives. Report
+            # the error explicitly and fall through to the form instead of
+            # silently dropping the request.
+            flash(gettext(f"خطأ في إنشاء التينانت: {safe_error(e, context=__name__)}"), "danger")
+        else:
+            # Audit is emitted AFTER the boundary committed; it writes on its
+            # own connection and must never join the rolled-back work.
             _invalidate_owner_changes()
             _audit_owner_db_action("tenant_create", {"tenant_id": tenant.id, "slug": slug})
             LoggingCore.log_audit(
@@ -535,8 +552,6 @@ def tenant_create():
             )
             flash(gettext(f'تم إنشاء التينانت "{tenant.name_ar}" بنجاح.'), "success")
             return redirect(url_for("owner.tenants_list"))
-        except Exception as e:
-            flash(gettext(f"خطأ في إنشاء التينانت: {safe_error(e, context=__name__)}"), "danger")
     from utils.tax_settings import VAT_COUNTRY_LABELS
 
     return render_template("owner/tenant_create.html", packages=packages, vat_countries=VAT_COUNTRY_LABELS)

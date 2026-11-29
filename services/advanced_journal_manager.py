@@ -8,8 +8,18 @@ from flask_babel import gettext
 from extensions import db
 from models.gl import GLJournalEntry
 from models.journal_entry_audit import JournalEntryAudit
+from services.gl_posting import GlPostingError
 
 logger = logging.getLogger(__name__)
+
+
+class JournalValidationError(ValueError, GlPostingError):
+    """A journal entry failed validation and may not be approved or posted.
+
+    It is both a ``ValueError`` (bad input state) and a ``GlPostingError``
+    (typed domain refusal from the posting layer), so callers that guard either
+    boundary see the failure instead of an unposted entry reported as success.
+    """
 
 
 def _as_datetime(value):
@@ -102,22 +112,25 @@ class AdvancedJournalEntryManager:
     # ── Validate ─────────────────────────────────────────────────────────
 
     @staticmethod
-    def validate_entry(entry_id, validated_by, tenant_id=None, commit=True):
+    def validate_entry(entry_id, validated_by, tenant_id=None, commit: bool | None = None):
         """Mandatory validation step before posting.
 
         Checks:
         1. SUM(debit) == SUM(credit) (currency-aware tolerance)
         2. No header accounts used directly
 
-        Sets status='validated' on success, 'error' on failure.
+        Sets status='validated' on success, 'error' on failure. The result is
+        always ``flush()``-ed, never committed: the caller owns the transaction
+        boundary (``atomic_transaction``), so validate+post can be grouped
+        atomically without an intermediate commit.
 
         Args:
             entry_id: ID of the journal entry to validate.
             validated_by: User ID performing the validation.
             tenant_id: Optional tenant ID for multi-tenant scoping.
-            commit: If False, changes stay in the session without committing.
-                    Caller is responsible for committing. Used by
-                    reverse_entry_advanced to group validate+post atomically.
+            commit: Deprecated and ignored. Accepted so legacy callers passing
+                    ``commit=False`` keep working; it never commits or skips
+                    the flush.
         """
         from services.gl_posting import assert_balanced_lines
 
@@ -157,8 +170,7 @@ class AdvancedJournalEntryManager:
             (f"Validation {'failed' if errors else 'passed'}: {json.dumps(errors)}" if errors else "Validation passed"),
             validated_by,
         )
-        if commit:
-            db.session.flush()
+        db.session.flush()
         return entry
 
     # ── Create ───────────────────────────────────────────────────────────
@@ -226,15 +238,20 @@ class AdvancedJournalEntryManager:
     # ── Update (draft only) ──────────────────────────────────────────────
 
     @staticmethod
-    def update_entry(entry_id, updates, updated_by, reason=None, commit=True, tenant_id=None):
+    def update_entry(entry_id, updates, updated_by, reason=None, commit: bool | None = None, tenant_id=None):
         """تحديث قيد محاسبي — only draft entries.
+
+        Changes are always flushed, never committed; the caller owns the
+        transaction boundary.
 
         Args:
             entry_id: ID of the journal entry to update.
             updates: Dictionary of fields to update (e.g., lines, description).
             updated_by: User ID performing the update.
             reason: Optional reason for the update (audit log).
-            commit: If False, changes stay in the session without committing.
+            commit: Deprecated and ignored. Accepted so legacy callers passing
+                    ``commit=False`` keep working; it never commits or skips
+                    the flush.
             tenant_id: Active tenant supplied by the caller (routes always pass it).
         """
         entry = AdvancedJournalEntryManager._entry_or_404(entry_id, tenant_id)
@@ -262,31 +279,26 @@ class AdvancedJournalEntryManager:
             reason or gettext("تحديث القيد"),
             updated_by,
         )
-        try:
-            if commit:
-                db.session.flush()
-            else:
-                db.session.flush()
-        except Exception:
-            raise
+        db.session.flush()
         return entry
 
     # ── Post (requires validated status) ─────────────────────────────────
 
     @staticmethod
-    def post_entry(entry_id, posted_by, post_notes=None, commit=True, tenant_id=None):
+    def post_entry(entry_id, posted_by, post_notes=None, commit: bool | None = None, tenant_id=None):
         """Post a validated entry to the GL.
+
+        Only an entry already in ``validated`` status may be posted. Changes
+        are always flushed, never committed; the caller owns the transaction
+        boundary so validate+post can be grouped atomically.
 
         Args:
             entry_id: ID of the journal entry to post.
             posted_by: User ID performing the posting.
             post_notes: Optional notes for the posting audit log.
-            commit: If True (default), performs db.session.flush().
-                    If False, performs db.session.flush() instead, letting
-                    the caller own the transaction boundary. Used by
-                    reverse_entry_advanced and post_or_fail(commit=False)
-                    to group validate+post atomically in an outer
-                    atomic_transaction.
+            commit: Deprecated and ignored. Accepted so legacy callers passing
+                    ``commit=False`` keep working; it never commits or skips
+                    the flush.
         """
         entry = AdvancedJournalEntryManager._entry_or_404(entry_id, tenant_id)
         if entry.status != "validated":
@@ -306,8 +318,7 @@ class AdvancedJournalEntryManager:
             f"Posting: {post_notes or ''}",
             posted_by,
         )
-        if commit:
-            db.session.flush()
+        db.session.flush()
         return entry
 
     # ── Reverse (posted only) ────────────────────────────────────────────
@@ -366,18 +377,17 @@ class AdvancedJournalEntryManager:
             # and no reversing entry was ever created. Setting the column on the
             # returned object is equivalent and cannot reach that signature.
             reversal_entry.entry_type = "reversing"
-            # Auto-validate and post the reversal atomically (no intermediate commits)
+            # Auto-validate and post the reversal atomically. Both methods
+            # flush only; the outer atomic_transaction owns the commit.
             AdvancedJournalEntryManager.validate_entry(
                 reversal_entry.id,
                 validated_by=reversed_by,
                 tenant_id=entry.tenant_id,
-                commit=False,
             )
             AdvancedJournalEntryManager.post_entry(
                 reversal_entry.id,
                 posted_by=reversed_by,
                 tenant_id=entry.tenant_id,
-                commit=False,
             )
 
             # The original entry keeps status="posted" and is flagged via
@@ -468,29 +478,42 @@ class AdvancedJournalEntryManager:
 
     @staticmethod
     def approve_entry(entry_id, approved_by, approval_notes=None, tenant_id=None):
-        """Approve a journal entry — routes through validate_entry for state-machine compliance.
+        """Approve a journal entry — validate first, then post, in one transaction.
+
+        A failed validation must never be reported as a successful approval:
+        the entry stays in ``error`` status with its ``validation_errors`` and a
+        typed ``JournalValidationError`` (a ``ValueError`` and a
+        ``GlPostingError``) is raised before any posting happens. The caller's
+        ``atomic_transaction`` then rolls the whole approval back.
 
         Args:
             entry_id: ID of the journal entry to approve.
             approved_by: User ID performing the approval.
-            approval_notes: Optional notes for the approval (currently unused, kept for compatibility).
+            approval_notes: Optional notes for the posting audit log.
+            tenant_id: Active tenant supplied by the caller.
+
+        Raises:
+            JournalValidationError: validation left the entry in a status
+                other than ``validated`` (normally ``error``).
         """
         validated = AdvancedJournalEntryManager.validate_entry(
             entry_id,
             validated_by=approved_by,
             tenant_id=tenant_id,
         )
+        errors = getattr(validated, "validation_errors", None)
+        if getattr(validated, "status", None) != "validated":
+            raise JournalValidationError(
+                f"Validation failed for journal entry {entry_id} (validation_errors): {errors}"
+            )
         # The UI says "approved and posted". Make that true: validation alone
         # leaves the entry invisible to every GL balance and statement.
-        if getattr(validated, "status", None) == "validated":
-            return AdvancedJournalEntryManager.post_entry(
-                entry_id,
-                posted_by=approved_by,
-                post_notes=approval_notes,
-                tenant_id=tenant_id,
-                commit=False,
-            )
-        return validated
+        return AdvancedJournalEntryManager.post_entry(
+            entry_id,
+            posted_by=approved_by,
+            post_notes=approval_notes,
+            tenant_id=tenant_id,
+        )
 
     @staticmethod
     def get_entry_history(entry_id, tenant_id=None):

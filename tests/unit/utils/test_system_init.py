@@ -474,9 +474,136 @@ class TestTenantGlTrees:
             flask_app.app_context(),
             patch.object(Tenant, "query", tenant_query),
             patch("services.gl_service.GLService.ensure_core_accounts") as ensure,
+            patch("utils.system_init.atomic_transaction") as boundary,
         ):
             system_init_module._ensure_tenant_gl_trees()
         ensure.assert_called_once_with(tenant_id=3, cleanup_extra=False)
+        boundary.assert_called_once_with("ensure_tenant_gl_trees")
+
+    def test_ensure_tenant_gl_trees_persists_chart_rows(self, db_session):
+        """Boot step 7.2 commits the rows the flush-only builder leaves pending."""
+        import uuid
+
+        from sqlalchemy import text
+
+        from extensions import db
+        from models import GLAccount, Tenant
+        from utils.tenanting import without_tenant_scope
+
+        unique = uuid.uuid4().hex[:8]
+        code = f"W3G{unique}"
+        tenant = Tenant(
+            name=f"W3G Tenant {unique}",
+            name_ar="شركة اختبار",
+            slug=f"w3g-{unique}",
+            email=f"w3g-{unique}@example.com",
+            phone_1="0500000000",
+            country="AE",
+            subscription_plan="basic",
+            default_currency="AED",
+            base_currency="AED",
+            vat_country="AE",
+        )
+        with without_tenant_scope():
+            db_session.add(tenant)
+            db_session.flush()
+            tenant_id = tenant.id
+
+        def ensure_core_accounts(tenant_id, cleanup_extra=False):
+            with without_tenant_scope():
+                db_session.add(
+                    GLAccount(
+                        tenant_id=tenant_id,
+                        code=code,
+                        name="W3G boot probe",
+                        name_ar="تحقق",
+                        type="asset",
+                        currency="AED",
+                    )
+                )
+                db_session.flush()
+
+        tenant_query = MagicMock()
+        tenant_query.filter_by.return_value.order_by.return_value.all.return_value = [tenant]
+        # No extra app context: the autouse fixture's context owns db.session,
+        # which is the session the boot step's boundary commits.
+        with (
+            patch.object(Tenant, "query", tenant_query),
+            patch("services.gl_service.GLService.ensure_core_accounts", side_effect=ensure_core_accounts),
+        ):
+            system_init_module._ensure_tenant_gl_trees()
+
+        # A fresh connection proves the boot step committed, not just flushed.
+        with db.engine.connect() as conn:
+            persisted = conn.execute(
+                text("SELECT COUNT(*) FROM gl_accounts WHERE tenant_id = :tid AND code = :code"),
+                {"tid": tenant_id, "code": code},
+            ).scalar()
+        assert persisted == 1
+
+        with without_tenant_scope():
+            db_session.query(GLAccount).filter_by(tenant_id=tenant_id, code=code).delete(synchronize_session=False)
+            db_session.query(Tenant).filter_by(id=tenant_id).delete(synchronize_session=False)
+            db_session.commit()
+
+    def test_ensure_tenant_gl_trees_rolls_back_on_failure(self, db_session):
+        """A failed tenant rolls the whole seeding pass back — no half chart."""
+        import uuid
+
+        from sqlalchemy import text
+
+        from extensions import db
+        from models import GLAccount, Tenant
+        from utils.tenanting import without_tenant_scope
+
+        unique = uuid.uuid4().hex[:8]
+        code = f"W3G{unique}"
+        tenant = Tenant(
+            name=f"W3G Tenant {unique}",
+            name_ar="شركة اختبار",
+            slug=f"w3g-{unique}",
+            email=f"w3g-{unique}@example.com",
+            phone_1="0500000000",
+            country="AE",
+            subscription_plan="basic",
+            default_currency="AED",
+            base_currency="AED",
+            vat_country="AE",
+        )
+        with without_tenant_scope():
+            db_session.add(tenant)
+            db_session.flush()
+            tenant_id = tenant.id
+
+        def ensure_core_accounts(tenant_id, cleanup_extra=False):
+            with without_tenant_scope():
+                db_session.add(
+                    GLAccount(
+                        tenant_id=tenant_id,
+                        code=code,
+                        name="W3G boot rollback probe",
+                        type="asset",
+                        currency="AED",
+                    )
+                )
+                db_session.flush()
+            raise RuntimeError("seed boom")
+
+        tenant_query = MagicMock()
+        tenant_query.filter_by.return_value.order_by.return_value.all.return_value = [tenant]
+        with (
+            pytest.raises(RuntimeError, match="seed boom"),
+            patch.object(Tenant, "query", tenant_query),
+            patch("services.gl_service.GLService.ensure_core_accounts", side_effect=ensure_core_accounts),
+        ):
+            system_init_module._ensure_tenant_gl_trees()
+
+        with db.engine.connect() as conn:
+            persisted = conn.execute(
+                text("SELECT COUNT(*) FROM gl_accounts WHERE tenant_id = :tid AND code = :code"),
+                {"tid": tenant_id, "code": code},
+            ).scalar()
+        assert persisted == 0
 
 
 class TestRecordServerActivation:

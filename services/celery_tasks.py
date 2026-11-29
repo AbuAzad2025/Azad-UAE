@@ -303,79 +303,83 @@ def send_payment_reminders():
 @celery.task
 def send_abandoned_cart_reminders():
     """Send reminders for abandoned carts (1h and 24h after creation)."""
-    from datetime import datetime, timedelta
+    from app import create_app
 
-    from extensions import db
-    from models.shop_abandoned_cart import ShopAbandonedCart
-    from services.store_service import StoreService
+    app = create_app()
+    with app.app_context():
+        from datetime import datetime, timedelta
 
-    now = datetime.now(UTC)
+        from extensions import db
+        from models.shop_abandoned_cart import ShopAbandonedCart
+        from services.store_service import StoreService
 
-    # The reminder marks rows of the tenant that owns them. Without a
-    # request context the ORM tenant guard is off, so the carts are read
-    # ONE TENANT AT A TIME and every read carries its own tenant predicate.
-    tenant_ids = [
-        row[0]
-        for row in db.session.query(ShopAbandonedCart.tenant_id)
-        .filter(ShopAbandonedCart.reminder_sent_at.is_(None))
-        .distinct()
-        .all()
-    ]
+        now = datetime.now(UTC)
 
-    first_reminder = []
-    for tid in tenant_ids:
-        first_reminder.extend(
-            ShopAbandonedCart.query.filter(
-                ShopAbandonedCart.tenant_id == tid,
-                ShopAbandonedCart.reminder_sent_at.is_(None),
-                ShopAbandonedCart.created_at <= now - timedelta(hours=1),
-                ShopAbandonedCart.recovered.is_(False),
-            ).all()
-        )
+        # The reminder marks rows of the tenant that owns them. Without a
+        # request context the ORM tenant guard is off, so the carts are read
+        # ONE TENANT AT A TIME and every read carries its own tenant predicate.
+        tenant_ids = [
+            row[0]
+            for row in db.session.query(ShopAbandonedCart.tenant_id)
+            .filter(ShopAbandonedCart.reminder_sent_at.is_(None))
+            .distinct()
+            .all()
+        ]
 
-    for ac in first_reminder:
-        try:
-            with atomic_transaction("abandoned_cart_first_reminder"):
-                store = StoreService.get_tenant_store(ac.tenant_id)
-                if not store or not store.email:
-                    continue
-                ac.reminder_sent_at = now
-                ac.reminder_count = (ac.reminder_count or 0) + 1
-                db.session.flush()
-        except Exception:
-            current_app.logger.exception("Abandoned cart first reminder failed")
+        first_reminder = []
+        for tid in tenant_ids:
+            first_reminder.extend(
+                ShopAbandonedCart.query.filter(
+                    ShopAbandonedCart.tenant_id == tid,
+                    ShopAbandonedCart.reminder_sent_at.is_(None),
+                    ShopAbandonedCart.created_at <= now - timedelta(hours=1),
+                    ShopAbandonedCart.recovered.is_(False),
+                ).all()
+            )
 
-    second_tenant_ids = [
-        row[0]
-        for row in db.session.query(ShopAbandonedCart.tenant_id)
-        .filter(ShopAbandonedCart.reminder_sent_at.isnot(None))
-        .distinct()
-        .all()
-    ]
+        for ac in first_reminder:
+            try:
+                with atomic_transaction("abandoned_cart_first_reminder"):
+                    store = StoreService.get_tenant_store(ac.tenant_id)
+                    if not store or not store.email:
+                        continue
+                    ac.reminder_sent_at = now
+                    ac.reminder_count = (ac.reminder_count or 0) + 1
+                    db.session.flush()
+            except Exception:
+                current_app.logger.exception("Abandoned cart first reminder failed")
 
-    second_reminder = []
-    for tid in second_tenant_ids:
-        second_reminder.extend(
-            ShopAbandonedCart.query.filter(
-                ShopAbandonedCart.tenant_id == tid,
-                ShopAbandonedCart.reminder_sent_at.isnot(None),
-                ShopAbandonedCart.created_at <= now - timedelta(hours=24),
-                ShopAbandonedCart.recovered.is_(False),
-                ShopAbandonedCart.reminder_count == 1,
-            ).all()
-        )
+        second_tenant_ids = [
+            row[0]
+            for row in db.session.query(ShopAbandonedCart.tenant_id)
+            .filter(ShopAbandonedCart.reminder_sent_at.isnot(None))
+            .distinct()
+            .all()
+        ]
 
-    for ac in second_reminder:
-        try:
-            with atomic_transaction("abandoned_cart_second_reminder"):
-                store = StoreService.get_tenant_store(ac.tenant_id)
-                if not store or not store.email:
-                    continue
-                ac.reminder_sent_at = now
-                ac.reminder_count = (ac.reminder_count or 0) + 1
-                db.session.flush()
-        except Exception:
-            current_app.logger.exception("Abandoned cart second reminder failed")
+        second_reminder = []
+        for tid in second_tenant_ids:
+            second_reminder.extend(
+                ShopAbandonedCart.query.filter(
+                    ShopAbandonedCart.tenant_id == tid,
+                    ShopAbandonedCart.reminder_sent_at.isnot(None),
+                    ShopAbandonedCart.created_at <= now - timedelta(hours=24),
+                    ShopAbandonedCart.recovered.is_(False),
+                    ShopAbandonedCart.reminder_count == 1,
+                ).all()
+            )
+
+        for ac in second_reminder:
+            try:
+                with atomic_transaction("abandoned_cart_second_reminder"):
+                    store = StoreService.get_tenant_store(ac.tenant_id)
+                    if not store or not store.email:
+                        continue
+                    ac.reminder_sent_at = now
+                    ac.reminder_count = (ac.reminder_count or 0) + 1
+                    db.session.flush()
+            except Exception:
+                current_app.logger.exception("Abandoned cart second reminder failed")
 
 
 @celery.task
@@ -389,7 +393,10 @@ def revaluate_open_fx_items(tenant_id: int | None = None):
 
     app = create_app()
     with app.app_context():
-        result = revaluate_open_items(tenant_id=tenant_id)
+        # The FX service is flush-only (it opens a savepoint, never a commit).
+        # The worker owns the outer boundary: one commit for the whole run.
+        with atomic_transaction("revaluate_open_fx_items"):
+            result = revaluate_open_items(tenant_id=tenant_id)
         return result
 
 
@@ -406,27 +413,43 @@ def cleanup_old_cache():
 
 @celery.task(name="services.celery_tasks.sync_carrier_tracking")
 def sync_carrier_tracking():
-    from models.shipment import Shipment
-    from services.carrier_tracking_service import CarrierTrackingService
+    from app import create_app
 
-    try:
-        shipments = Shipment.query.filter(
-            Shipment.status.in_(["pending", "in_transit", "arrived"]),
-            Shipment.tracking_number.isnot(None),
-        ).all()
-    except Exception:
-        return {"synced": 0, "error": "query failed"}
+    app = create_app()
+    with app.app_context():
+        from extensions import db
+        from models.shipment import Shipment
+        from models.tenant import Tenant
+        from services.carrier_tracking_service import CarrierTrackingService
 
-    synced = 0
-    for sh in shipments:
+        # A Celery worker has no request context, so g.active_tenant_id is
+        # never populated and the ORM tenant guard is off. Read the tenant
+        # list explicitly, then read each tenant's shipments behind a tenant
+        # predicate so a shipment of another tenant can never enter the loop.
         try:
-            result = CarrierTrackingService.sync_shipment(sh, tenant_id=getattr(sh, "tenant_id", None))
-            if result.get("success"):
-                synced += 1
+            tenant_ids = [
+                row[0] for row in db.session.query(Tenant.id).filter(Tenant.is_active.is_(True)).distinct().all()
+            ]
+            shipments = []
+            for tid in tenant_ids:
+                shipments.extend(
+                    Shipment.query.filter(
+                        Shipment.tenant_id == tid,
+                        Shipment.status.in_(["pending", "in_transit", "arrived"]),
+                        Shipment.tracking_number.isnot(None),
+                    ).all()
+                )
         except Exception:
-            import logging
+            return {"synced": 0, "error": "query failed"}
 
-            logging.getLogger(__name__).debug("carrier sync failed", exc_info=True)
-    with atomic_transaction("sync_carrier_tracking"):
-        pass
-    return {"synced": synced, "total": len(shipments)}
+        synced = 0
+        for sh in shipments:
+            try:
+                result = CarrierTrackingService.sync_shipment(sh, tenant_id=getattr(sh, "tenant_id", None))
+                if result.get("success"):
+                    synced += 1
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).debug("carrier sync failed", exc_info=True)
+        return {"synced": synced, "total": len(shipments)}

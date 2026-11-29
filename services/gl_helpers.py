@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import UTC, datetime
 
 from flask_babel import gettext
 
 from extensions import db
-from models import GLAccount, GLJournalEntry
+from models import GLAccount
+from utils.balance_tolerance import balance_tolerance as balance_tolerance
 
 logger = logging.getLogger(__name__)
 
-_ENTRY_NUMBER_RE = re.compile(r"^JE-(\d{4})-(\d+)$")
+# ``balance_tolerance`` is re-exported from the canonical util so W2B callers
+# (services.gl_service among them) keep their public name; the map itself now
+# lives in utils/balance_tolerance.py only.
 
 
 def resolve_tenant_id(branch_id=None, user_id=None, *, strict=False):
@@ -140,40 +142,34 @@ def get_account(code, tenant_id=None):
 
 
 def next_entry_number(tenant_id, entry_date=None):
+    """Allocate the next journal-entry number from a row-locked counter.
+
+    The number format is unchanged: ``JE-{YYYY}-{NNNN}``. Allocation now goes
+    through ``DocumentSequenceService.next_number`` — a per-tenant
+    ``DocumentSequence`` counter row locked with ``SELECT ... FOR UPDATE``
+    (``populate_existing`` plus a savepoint retry when two first-time writers
+    race to create the row). This replaces the old ``MAX(entry_number) + 1``
+    scan: on an empty table, or under concurrent inserts, both writers used to
+    compute the same number and collide on the unique index with a 500 and a
+    full rollback.
+
+    The counter row is created and incremented with ``flush()`` only, inside
+    the caller's transaction — this function never commits, so a failed
+    posting rolls the counter back together with the rest of the entry.
+    """
+    from services.document_sequence_service import DocumentSequenceService
+
+    if tenant_id is None:
+        # Preserve the legacy convenience for callers that still omit a tenant;
+        # posting paths always pass one explicitly.
+        tenant_id = resolve_tenant_id()
     entry_date = entry_date or datetime.now(UTC)
-    y = entry_date.strftime("%Y")
-    query = GLJournalEntry.query.filter(GLJournalEntry.entry_number.like(f"JE-{y}-%"))
-    if tenant_id is not None:
-        query = query.filter(GLJournalEntry.tenant_id == int(tenant_id))
-    latest = query.order_by(GLJournalEntry.entry_number.desc()).with_for_update(of=GLJournalEntry).first()
-    last_num = 0
-    if latest:
-        match = _ENTRY_NUMBER_RE.match(latest.entry_number or "")
-        if match:
-            last_num = int(match.group(2))
-        else:
-            err = ValueError(f"Unparseable entry_number: {latest.entry_number}")
-            import sys
-            import traceback
-
-            sys.stderr.write(f"[GL_HELPERS_WARNING] Failed to parse entry_number '{latest.entry_number}': {err}\n")
-            traceback.print_exc()
-            try:
-                from services.logging_core import LoggingCore
-
-                LoggingCore.log_error(
-                    message=str(err),
-                    category="GL",
-                    source="services.gl_helpers.next_entry_number.parse_entry_number",
-                    level="WARNING",
-                    exception=err,
-                )
-            except Exception:
-                logger.warning(
-                    "Failed to log journal entry number parse error via LoggingCore",
-                    exc_info=True,
-                )
-    return f"JE-{y}-{last_num + 1:04d}"
+    return DocumentSequenceService.next_number(
+        tenant_id=int(tenant_id),
+        code="gl_entry",
+        prefix="JE",
+        date=entry_date,
+    )
 
 
 def assert_period_open(entry_date, tenant_id, *, allow_closed_period: bool = False):

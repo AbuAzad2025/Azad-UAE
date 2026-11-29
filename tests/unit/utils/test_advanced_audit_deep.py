@@ -31,38 +31,33 @@ class TestGenerateDeviceFingerprint:
         assert a != b
 
 
-class TestLogSensitiveAction:
-    def test_persists_audit_row_with_defaults(self, app, db_session, sample_tenant):
-        from models import AuditLog
-        from utils.advanced_audit import log_sensitive_action
+class TestSensitiveActionHelperRemoved:
+    def test_dead_helpers_are_gone(self):
+        import utils.advanced_audit as advanced_audit
 
-        log_sensitive_action("delete_customer", table_name="customers", record_id=42)
-        row = AuditLog.query.filter_by(action="delete_customer").order_by(AuditLog.id.desc()).first()
-        assert row is not None
-        assert row.table_name == "customers"
-        assert row.record_id == 42
-        # medium severity: no admin notification path
+        assert not hasattr(advanced_audit, "log_sensitive_action")
+        assert not hasattr(advanced_audit, "notify_admin_of_sensitive_action")
 
-    def test_high_severity_calls_notify(self, app, mocker, db_session):
-        from models import AuditLog
-        from utils.advanced_audit import log_sensitive_action
+    def test_module_owns_no_transaction_boundary(self):
+        import ast
+        import inspect
 
-        notify = mocker.patch("utils.advanced_audit.notify_admin_of_sensitive_action")
-        log_sensitive_action("vault_reset", severity="high")
-        assert notify.called
-        row = AuditLog.query.filter_by(action="vault_reset").order_by(AuditLog.id.desc()).first()
-        assert row is not None
+        import utils.advanced_audit as advanced_audit
 
-    def test_failure_is_swallowed_and_logged(self, app, mocker, caplog):
-        # Force the ORM insert to explode; the helper must swallow the error.
-        mocker.patch(
-            "extensions.db.session.add",
-            side_effect=RuntimeError("session closed"),
-        )
-        from utils.advanced_audit import log_sensitive_action
+        tree = ast.parse(inspect.getsource(advanced_audit))
+        called = {
+            node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+        }
+        assert "atomic_transaction" not in called
+        assert "commit" not in called
+        assert "rollback" not in called
 
-        with caplog.at_level("ERROR"):
-            log_sensitive_action("boom_action")  # must not raise
+    def test_audit_logging_is_owned_by_logging_core(self):
+        from services.logging_core import LoggingCore
+
+        assert callable(LoggingCore.log_audit)
 
 
 class TestTrackLoginAttempt:

@@ -11,19 +11,40 @@ Features:
 - Fingerprint: SHA-256 of category + exception_type + source + endpoint.
 - Request ID: carried across app logs, error logs, and response headers.
 - Sanitization: passwords, tokens, API keys redacted.
+
+Concurrency contract (wave 4B)
+------------------------------
+The find/bump/insert sequence runs under one PostgreSQL transaction-scoped
+advisory lock keyed by the fingerprint (plus ``SELECT … FOR UPDATE`` on the
+candidate row), so concurrent reporters for the same fingerprint can never
+both insert a row.  The lock is held on a single ``db.engine.connect()``
+connection that is acquired inside ``_find_duplicate`` and reused by
+``_bump_duplicate`` / the fresh insert; no sleep/backoff is performed on a
+request path.  A durable ``UNIQUE (fingerprint, bucket_start)`` constraint
+would be a stronger second line of defence, but adding a column or a
+constraint needs a migration and is deliberately not part of this change.
+
+The original reporter's ``user_id`` / ``tenant_id`` / ``username`` are never
+overwritten by a later reporter.  Per-occurrence history lives in the
+existing ``request_data`` JSON column: the last ``_MAX_OCCURRENCE_HISTORY``
+entries are kept and every dropped entry is counted in the explicit
+``occurrence_overflow`` counter, so truncation is never silent.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import re
 import traceback
 import uuid
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import StringIO
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 from flask import current_app, g, has_request_context
@@ -41,6 +62,47 @@ _MAX_TRACE_LEN = 4000  # smaller for client-side
 _MAX_URL_LEN = 500
 _MAX_UA_LEN = 255
 _DEDUP_WINDOW_MINUTES = 10
+
+# Occurrence history is kept in the existing ``request_data`` JSON column.
+# A child table would be the ideal, but adding one needs a migration; the cap
+# below is explicit and every discarded entry increments a counter, so a
+# saturating history can never be mistaken for a complete one.
+_MAX_OCCURRENCE_HISTORY = 20
+_HISTORY_OVERFLOW_KEY = "occurrence_overflow"
+
+# Dedup lock namespace.  A transaction-scoped advisory lock lets a
+# fingerprint be serialised without adding a column or a unique constraint.
+_ADVISORY_LOCK_NAMESPACE = "error_audit_dedup"
+
+
+class ErrorAuditDelivery(NamedTuple):
+    """Delivery status for one error-audit write.
+
+    ``status`` is one of ``persisted``, ``deduplicated``,
+    ``recovered_after_bump_failure`` or ``failed``.  Callers that only need
+    the row id keep using :meth:`ErrorAuditService.log`; callers that must not
+    lose a write silently use :meth:`ErrorAuditService.log_with_status`.
+    """
+
+    log_id: int | None
+    status: str
+    detail: str = ""
+
+
+_DELIVERY: ContextVar[ErrorAuditDelivery | None] = ContextVar("error_audit_delivery", default=None)
+
+
+@dataclass
+class _DedupLease:
+    """One connection holding the advisory lock for a fingerprint."""
+
+    conn: Any
+    ctx: Any
+    fingerprint: str
+    dup_id: int | None
+
+
+_LEASE: ContextVar[_DedupLease | None] = ContextVar("error_audit_dedup_lease", default=None)
 
 # Sensitive field patterns (case-insensitive)
 _SECRET_KEYS = frozenset(
@@ -72,6 +134,70 @@ _SECRET_KEYS = frozenset(
 
 class ErrorAuditService:
     """Unified error logger with deduplication and fingerprinting."""
+
+    @staticmethod
+    def _release_lease() -> None:
+        """Close a connection still holding a dedup advisory lock."""
+        lease = _LEASE.get()
+        if lease is None:
+            return
+        _LEASE.set(None)
+        # A held lease was never committed by its caller; rolling back is
+        # what releases the transaction-scoped advisory lock.
+        with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
+            lease.conn.rollback()
+        with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
+            lease.ctx.__exit__(None, None, None)
+        with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
+            lease.conn.close()
+
+    @staticmethod
+    def _advisory_lock_key(fingerprint: str) -> int:
+        """Map a fingerprint to a signed 64-bit advisory-lock key."""
+        digest = hashlib.sha256(f"{_ADVISORY_LOCK_NAMESPACE}:{fingerprint}".encode()).digest()[:8]
+        return int.from_bytes(digest, "big", signed=True)
+
+    @staticmethod
+    def _set_delivery(delivery: ErrorAuditDelivery) -> None:
+        try:
+            _DELIVERY.set(delivery)
+        except Exception:  # pragma: no cover - contextvars cannot fail in practice
+            logger.warning("Failed to record error-audit delivery status", exc_info=True)
+
+    @staticmethod
+    def _safe_message(message: str, exc_type: str | None = None, source: str = "unknown") -> str:
+        """Keep raw exception text out of user-facing rows.
+
+        The exception's own text and traceback remain available to operators
+        in ``stack_trace``; ``message`` is rendered in owner panels and
+        exports, so it must stay generic when an exception is involved.
+        """
+        raw = (message or "").strip()
+        if exc_type:
+            return f"{exc_type[:100]} in {(source or 'unknown')[:100]} (details in stack trace)"
+        if "Traceback (most recent call last)" in raw or "\n  File " in raw:
+            return f"Error in {(source or 'unknown')[:100]} (details in stack trace)"
+        return raw[:_MAX_MESSAGE_LEN]
+
+    @staticmethod
+    def _append_occurrence(data: dict[str, Any], occurrence: dict[str, Any]) -> dict[str, Any]:
+        """Append to the bounded history, counting every silently dropped entry."""
+        clean = ErrorAuditService._sanitize_dict(occurrence)
+        occurrences = data.get("occurrences")
+        occurrences = occurrences if isinstance(occurrences, list) else []
+        occurrences.append(clean)
+        overflow = data.get(_HISTORY_OVERFLOW_KEY) or 0
+        try:
+            overflow = int(overflow)
+        except (TypeError, ValueError):
+            overflow = 0
+        if len(occurrences) > _MAX_OCCURRENCE_HISTORY:
+            dropped = len(occurrences) - _MAX_OCCURRENCE_HISTORY
+            overflow += dropped
+            occurrences = occurrences[-_MAX_OCCURRENCE_HISTORY:]
+        data["occurrences"] = occurrences
+        data[_HISTORY_OVERFLOW_KEY] = overflow
+        return data
 
     @staticmethod
     def get_logs_query(category: str, level: str, is_resolved: str):
@@ -166,16 +292,50 @@ class ErrorAuditService:
             extra=extra,
         )
         try:
-            logger.error(
-                "[ErrorAuditLog %s] %s | source=%s | id=%s",
-                category,
-                message[:200],
-                source,
-                row_id,
-            )
+            if row_id is None:
+                # _persist already logged the underlying exception with
+                # exc_info via logger.exception; this marks the failed
+                # delivery in the request log as well.
+                logger.error("[ErrorAuditLog %s] delivery failed | source=%s", category, source)
+            else:
+                logger.error(
+                    "[ErrorAuditLog %s] %s | source=%s | id=%s",
+                    category,
+                    message[:200],
+                    source,
+                    row_id,
+                )
         except Exception:
             logger.warning("Failed to log error audit entry to logger", exc_info=True)
         return row_id
+
+    @staticmethod
+    def log_with_status(
+        message: str,
+        *,
+        category: str = "BACKEND",
+        level: str = "ERROR",
+        source: str = "unknown",
+        exception: BaseException | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> ErrorAuditDelivery:
+        """Like :meth:`log`, but never reports a failed write as a success."""
+        token = _DELIVERY.set(None)
+        try:
+            row_id = ErrorAuditService.log(
+                message=message,
+                category=category,
+                level=level,
+                source=source,
+                exception=exception,
+                extra=extra,
+            )
+            delivery = _DELIVERY.get()
+            if delivery is None or delivery.log_id != row_id:
+                delivery = ErrorAuditDelivery(row_id, "persisted" if row_id is not None else "failed")
+            return delivery
+        finally:
+            _DELIVERY.reset(token)
 
     @staticmethod
     def log_exception(
@@ -252,8 +412,21 @@ class ErrorAuditService:
                 conn.commit()
             return True
         except Exception:
-            logger.exception("Error-audit write failed")
+            with contextlib.suppress(Exception):  # pragma: no cover - broken handler
+                logger.exception("Error-audit write failed")
             return False
+
+    @staticmethod
+    def mark_resolved_with_status(log_id: int, user_id: int, note: str = "", tenant_id: int | None = None):
+        """Resolution write with an explicit delivery status."""
+        token = _DELIVERY.set(None)
+        try:
+            ok = ErrorAuditService.mark_resolved(log_id, user_id, note=note, tenant_id=tenant_id)
+            delivery = ErrorAuditDelivery(log_id if ok else None, "resolved" if ok else "failed")
+            ErrorAuditService._set_delivery(delivery)
+            return delivery
+        finally:
+            _DELIVERY.reset(token)
 
     # ── Request ID ──────────────────────────────────────────────
 
@@ -305,13 +478,16 @@ class ErrorAuditService:
             _ua = _ua or (request.headers.get("User-Agent", "")[:_MAX_UA_LEN])
             _ip = _ip or (request.headers.get("X-Forwarded-For", request.remote_addr) or "")
 
-        # User / tenant
+        # User / tenant — captured once, on the reporter's first occurrence.
+        # A later reporter never overwrites this attribution on a dedup hit.
         user_id = None
         tenant_id = None
+        username = None
         try:
             if has_request_context() and getattr(current_user, "is_authenticated", False):
                 user_id = int(current_user.get_id())
                 tenant_id = getattr(current_user, "tenant_id", None)
+                username = getattr(current_user, "username", None)
         except Exception:
             logger.warning(
                 "Failed to resolve user/tenant from request context for error audit",
@@ -361,26 +537,52 @@ class ErrorAuditService:
             category, exc_type or "", source, endpoint_path, fingerprint_message
         )
 
+        stored_message = ErrorAuditService._safe_message(message, exc_type, source)
+        occurrence = {
+            "at": datetime.now(UTC).isoformat(),
+            "message": stored_message,
+            "stack_trace": (trace or "")[:_MAX_TRACE_LEN] if trace else None,
+            "request_id": request_id,
+            "url": (_url or "")[:_MAX_URL_LEN],
+            "method": (_method or "")[:10],
+            "ip_address": (_ip or "")[:50],
+            "user_id": user_id,
+            "username": username,
+            "tenant_id": tenant_id,
+            "level": (level or "ERROR")[:20],
+        }
+        request_data = {**request_data} if isinstance(request_data, dict) else {}
+        request_data = ErrorAuditService._append_occurrence(request_data, occurrence)
+
         # ── Deduplication check ────────────────────────────────
+        # _find_duplicate holds one transaction and the fingerprint's
+        # advisory lock for the whole find/bump-or-insert sequence.
+        bump_failed = False
         dup_id = ErrorAuditService._find_duplicate(fingerprint)
         if dup_id:
-            updated = ErrorAuditService._bump_duplicate(dup_id, message, trace)
+            updated = ErrorAuditService._bump_duplicate(dup_id, stored_message, trace, occurrence=occurrence)
             if updated:
+                ErrorAuditService._set_delivery(ErrorAuditDelivery(dup_id, "deduplicated"))
                 return dup_id
+            # A failed bump must never be reported as a success id.  Discard
+            # the broken transaction and insert a fresh row on a new
+            # connection; the id returned below is then a real persisted id.
+            bump_failed = True
+            ErrorAuditService._release_lease()
 
-        # ── Fresh INSERT ───────────────────────────────────────
+        # ── Fresh INSERT (same locked connection when available) ─
         sql = text("""
             INSERT INTO error_audit_logs (
                 fingerprint, occurrence_count, first_seen_at, last_seen_at,
                 level, category, source, message, exception_type,
                 stack_trace, request_id, url, method, ip_address, user_agent,
-                environment, app_version, user_id, tenant_id, request_data,
+                environment, app_version, user_id, username, tenant_id, request_data,
                 is_resolved, created_at
             ) VALUES (
                 :fingerprint, 1, :now, :now,
                 :level, :category, :source, :message, :exception_type,
                 :stack_trace, :request_id, :url, :method, :ip_address, :user_agent,
-                :environment, :app_version, :user_id, :tenant_id, :request_data,
+                :environment, :app_version, :user_id, :username, :tenant_id, :request_data,
                 false, :now
             ) RETURNING id
             """)
@@ -390,7 +592,7 @@ class ErrorAuditService:
             "level": (level or "ERROR")[:20],
             "category": (category or "BACKEND")[:30],
             "source": (source or "unknown")[:100],
-            "message": (message or "")[:_MAX_MESSAGE_LEN],
+            "message": stored_message,
             "exception_type": (exc_type or "")[:200],
             "stack_trace": (trace or "")[:_MAX_TRACE_LEN],
             "request_id": request_id,
@@ -401,25 +603,60 @@ class ErrorAuditService:
             "environment": environment[:20],
             "app_version": (app_version or "")[:30],
             "user_id": user_id,
+            "username": (username or "")[:100] if username else None,
             "tenant_id": tenant_id,
-            "request_data": (json.dumps(request_data, ensure_ascii=False, default=str) if request_data else None),
+            "request_data": json.dumps(request_data, ensure_ascii=False, default=str),
             "now": datetime.now(UTC),
         }
 
+        lease = _LEASE.get()
+        use_lease = lease is not None and lease.fingerprint == fingerprint and lease.dup_id is None
+        ctx = lease.ctx if use_lease and lease is not None else None
+        conn = lease.conn if use_lease and lease is not None else None
+        if use_lease:
+            # The advisory lock is already held by this connection; reusing
+            # it is what makes find/bump/insert one atomic decision.
+            _LEASE.set(None)
         try:
-            with db.engine.connect() as conn:
-                result = conn.execute(sql, params)
-                conn.commit()
-                row = result.fetchone()
-                return row[0] if row else None
+            if conn is None:
+                ErrorAuditService._release_lease()
+                ctx = db.engine.connect()
+                conn = ctx.__enter__()
+            result = conn.execute(sql, params)
+            conn.commit()
+            row = result.fetchone()
+            row_id = row[0] if row else None
+            ErrorAuditService._set_delivery(
+                ErrorAuditDelivery(
+                    row_id,
+                    "recovered_after_bump_failure" if bump_failed else "persisted",
+                )
+            )
+            return row_id
         except Exception as engine_exc:
+            with contextlib.suppress(Exception):  # an aborted transaction must not be committed
+                if conn is not None:
+                    conn.rollback()
+            # exc_info is mandatory: a swallowed error write must never be
+            # indistinguishable from a successful one in the request logs.
+            with contextlib.suppress(Exception):  # a broken log handler must not mask the DB failure
+                logger.exception("Error-audit insert failed")
             try:
                 import sys
 
                 sys.stderr.write(f"[ERROR_AUDIT_FALLBACK] {category} | {message[:200]} | engine_error={engine_exc}\n")
             except Exception:
                 logger.warning("Failed to write error audit fallback to stderr", exc_info=True)
+            ErrorAuditService._set_delivery(ErrorAuditDelivery(None, "failed", str(engine_exc)[:500]))
             return None
+        finally:
+            ErrorAuditService._release_lease()
+            if ctx is not None:
+                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
+                    ctx.__exit__(None, None, None)
+            if conn is not None:
+                with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
+                    conn.close()
 
     # ── Deduplication helpers ─────────────────────────────────────
 
@@ -437,9 +674,27 @@ class ErrorAuditService:
 
     @staticmethod
     def _find_duplicate(fingerprint: str) -> int | None:
-        """Look for an existing unresolved record with same fingerprint within dedup window."""
+        """Lock the fingerprint and look for a row inside the dedup window.
+
+        A transaction-scoped advisory lock is used because the schema has no
+        ``bucket_start`` column and no unique constraint, and adding either
+        would need a migration.  Every reporter of the same fingerprint
+        therefore serialises on this lock from here through the bump or the
+        fresh insert.
+        """
+        ErrorAuditService._release_lease()
+        ctx = None
+        conn = None
         try:
             cutoff = datetime.now(UTC) - timedelta(minutes=_DEDUP_WINDOW_MINUTES)
+            ctx = db.engine.connect()
+            conn = ctx.__enter__()
+            _LEASE.set(_DedupLease(conn=conn, ctx=ctx, fingerprint=fingerprint, dup_id=None))
+            if db.engine.dialect.name == "postgresql":
+                conn.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)"),
+                    {"key": ErrorAuditService._advisory_lock_key(fingerprint)},
+                )
             sql = text("""
                 SELECT id FROM error_audit_logs
                 WHERE fingerprint = :fp
@@ -447,42 +702,105 @@ class ErrorAuditService:
                   AND last_seen_at > :cutoff
                 ORDER BY last_seen_at DESC
                 LIMIT 1
+                FOR UPDATE
                 """)
-            with db.engine.connect() as conn:
-                result = conn.execute(sql, {"fp": fingerprint, "cutoff": cutoff})
-                row = result.fetchone()
-                return row[0] if row else None
+            row = conn.execute(sql, {"fp": fingerprint, "cutoff": cutoff}).fetchone()
+            dup_id = row[0] if row else None
+            _LEASE.set(_DedupLease(conn=conn, ctx=ctx, fingerprint=fingerprint, dup_id=dup_id))
+            return dup_id
         except Exception:
-            logger.exception("Error-audit occurrence query failed")
+            with contextlib.suppress(Exception):  # pragma: no cover - broken handler
+                logger.exception("Error-audit occurrence query failed")
+            ErrorAuditService._release_lease()
+            if conn is not None and _LEASE.get() is None:
+                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
+                    conn.close()
             return None
 
     @staticmethod
-    def _bump_duplicate(log_id: int, new_message: str, new_trace: str | None) -> bool:
-        """Increment occurrence_count and update last_seen_at / message."""
+    def _bump_duplicate(
+        log_id: int,
+        new_message: str,
+        new_trace: str | None,
+        *,
+        occurrence: dict[str, Any] | None = None,
+    ) -> bool:
+        """Increment a dedup row without changing its original attribution.
+
+        ``user_id``, ``tenant_id`` and ``username`` are deliberately absent
+        from the UPDATE: the first reporter owns them forever.  The bounded
+        per-occurrence history and its overflow counter live in the existing
+        ``request_data`` JSON column.
+        """
+        lease = _LEASE.get()
+        if lease is not None and lease.dup_id != log_id:
+            ErrorAuditService._release_lease()
+            lease = None
+        ctx = lease.ctx if lease is not None else None
+        conn = lease.conn if lease is not None else None
+        active_conn: Any = conn
         try:
+            if lease is None:
+                ctx = db.engine.connect()
+                active_conn = ctx.__enter__()
+                # Standalone callers have no fingerprint lock, so lock the row.
+                active_conn.execute(
+                    text("SELECT id FROM error_audit_logs WHERE id = :log_id FOR UPDATE"),
+                    {"log_id": log_id},
+                )
+            _LEASE.set(None)
+            current = active_conn.execute(
+                text("SELECT request_data FROM error_audit_logs WHERE id = :log_id"),
+                {"log_id": log_id},
+            ).fetchone()
+            raw_data = current[0] if current else None
+            # psycopg2 already decodes a JSON column into a dict; a plain
+            # string/bytes happens with other drivers or mocked results.
+            if isinstance(raw_data, dict):
+                data = dict(raw_data)
+            else:
+                try:
+                    data = json.loads(raw_data) if raw_data else {}
+                except (TypeError, ValueError):
+                    data = {}
+            if not isinstance(data, dict):
+                data = {}
+            if occurrence is not None:
+                data = ErrorAuditService._append_occurrence(data, occurrence)
             sql = text("""
                 UPDATE error_audit_logs
                 SET occurrence_count = occurrence_count + 1,
                     last_seen_at = :now,
                     message = :message,
-                    stack_trace = COALESCE(:stack_trace, stack_trace)
+                    stack_trace = COALESCE(:stack_trace, stack_trace),
+                    request_data = :request_data
                 WHERE id = :log_id
                 """)
-            with db.engine.connect() as conn:
-                conn.execute(
-                    sql,
-                    {
-                        "now": datetime.now(UTC),
-                        "message": (new_message or "")[:_MAX_MESSAGE_LEN],
-                        "stack_trace": ((new_trace or "")[:_MAX_TRACE_LEN] if new_trace else None),
-                        "log_id": log_id,
-                    },
-                )
-                conn.commit()
+            active_conn.execute(
+                sql,
+                {
+                    "now": datetime.now(UTC),
+                    "message": (new_message or "")[:_MAX_MESSAGE_LEN],
+                    "stack_trace": ((new_trace or "")[:_MAX_TRACE_LEN] if new_trace else None),
+                    "request_data": json.dumps(data, ensure_ascii=False, default=str),
+                    "log_id": log_id,
+                },
+            )
+            active_conn.commit()
             return True
         except Exception:
-            logger.exception("Error-audit write failed")
+            with contextlib.suppress(Exception):  # an aborted transaction must not be committed
+                active_conn.rollback()
+            with contextlib.suppress(Exception):  # pragma: no cover - broken handler
+                logger.exception("Error-audit write failed")
             return False
+        finally:
+            if ctx is not None:
+                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
+                    ctx.__exit__(None, None, None)
+            if conn is not None:
+                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
+                    conn.close()
 
     # ── Sanitization helpers ──────────────────────────────────────
 

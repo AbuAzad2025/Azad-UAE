@@ -99,7 +99,7 @@ logger = logging.getLogger(__name__)
 
 
 class TenantIsolationError(Exception):
-    """Raised when a write operation violates tenant isolation."""
+    """Raised when a tenant-scoped read or write cannot be isolated safely."""
 
 
 _SKIP_BLUEPRINTS = frozenset(
@@ -302,6 +302,26 @@ def _stamped_active_tenant():
     return None
 
 
+def _assert_scoped_tenant_resolved(tid: int | None) -> None:
+    """Fail closed when a tenant-scoped request has no resolvable tenant.
+
+    A platform owner with no company selected is the one legitimate case: the
+    owner's "all companies" scope intentionally reads across tenants. Every
+    other scoped request must have a tenant; substituting ``tenant_id < 0``
+    (a match-nothing predicate) or returning ``None`` from ``Session.get``
+    made an isolation failure indistinguishable from "no such row" (F-07).
+    """
+    if tid is not None:
+        return
+    from utils.tenanting import is_platform_owner
+
+    if is_platform_owner():
+        return
+    raise TenantIsolationError(
+        "No active tenant could be resolved for a tenant-scoped request; refusing to return or fetch cross-tenant rows"
+    )
+
+
 def _criteria_for_model(tid: int | None):
     # When no active tenant is resolved for a scoped request, platform owners
     # legitimately operate across all tenants ("all companies" scope) and must
@@ -389,18 +409,45 @@ def _patch_session_get():
 
     _orig_get = Session.get
 
+    def _entity_name(entity):
+        return getattr(entity, "__name__", str(entity))
+
+    def _cross_tenant_error(entity, ident, obj, tid) -> TenantIsolationError:
+        return TenantIsolationError(
+            "Cross-tenant Session.get blocked: "
+            f"{_entity_name(entity)}#{ident} belongs to tenant "
+            f"{getattr(obj, 'tenant_id', None)!r}, active tenant is {tid!r}"
+        )
+
     def _get_with_tenant(self, entity, ident, *args, **kwargs):
+        skip_scope = kwargs.get("execution_options", {}).get("skip_tenant_scope")
+        exempt = _entity_name(entity) in _ORM_EXEMPT_MODELS
         obj = _orig_get(self, entity, ident, *args, **kwargs)
         if obj is None:
-            return obj
-        if hasattr(entity, "__name__") and entity.__name__ in _ORM_EXEMPT_MODELS:
-            return obj
-        if kwargs.get("execution_options", {}).get("skip_tenant_scope"):
-            return obj
-        if not tenant_scope_enabled():
+            if skip_scope or exempt or not tenant_scope_enabled():
+                return None
+            # The scoped SELECT returns no row for an existing row of another
+            # tenant. Probe once without loader criteria so "not found" stays
+            # distinguishable from a cross-tenant hit (F-07). The probe calls
+            # the original method, never this wrapper, and the loader listener
+            # honours skip_tenant_scope, so no recursion or criteria is added.
+            probe_kwargs = {
+                **kwargs,
+                "execution_options": {**kwargs.get("execution_options", {}), "skip_tenant_scope": True},
+            }
+            foreign = _orig_get(self, entity, ident, *args, **probe_kwargs)
+            if foreign is None:
+                return None
+            tid = _active_tenant_for_orm()
+            _assert_scoped_tenant_resolved(tid)
+            self.expunge(foreign)
+            raise _cross_tenant_error(entity, ident, foreign, tid)
+        if skip_scope or exempt or not tenant_scope_enabled():
             return obj
         if not _validate_instance_tenant(obj):
-            return None
+            tid = _active_tenant_for_orm()
+            _assert_scoped_tenant_resolved(tid)
+            raise _cross_tenant_error(entity, ident, obj, tid)
         return obj
 
     cast(Any, Session).get = _get_with_tenant
@@ -428,9 +475,14 @@ def _inject_tenant_criteria(execute_state):
     if getattr(_RESOLVING_ACTIVE_TENANT, "value", False):
         return
 
+    # Fail closed before injecting any loader criteria. The old fallback was a
+    # ``tenant_id < 0`` predicate (match nothing) with a debug-only log, so an
+    # unresolvable tenant silently emptied every tenant-scoped query.
+    tid = _active_tenant_for_orm()
+    _assert_scoped_tenant_resolved(tid)
+
     _RESOLVING_ACTIVE_TENANT.value = True
     try:
-        tid = _active_tenant_for_orm()
         criteria = _get_criteria(tid)
         statement = execute_state.statement
 

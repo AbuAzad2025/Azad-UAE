@@ -156,6 +156,43 @@ class TestCreateJournalEntry:
                 tenant_id=sample_tenant.id,
             )
 
+    def test_imbalance_within_currency_tolerance_is_accepted(
+        self, db_session, sample_tenant, sample_gl_accounts, mocker
+    ):
+        # 0.0005 is inside AED's 0.001 window but would be refused for JOD.
+        mocker.patch("services.gl_helpers.assert_period_open")
+        lines = [
+            {"account": "1111", "debit": Decimal("100.0005"), "credit": Decimal("0")},
+            {"account": "4101", "debit": Decimal("0"), "credit": Decimal("100")},
+        ]
+        entry = GLService.create_journal_entry(
+            datetime(2026, 6, 15, tzinfo=UTC),
+            "Within tolerance",
+            lines,
+            tenant_id=sample_tenant.id,
+            currency="AED",
+        )
+        assert entry.total_debit - entry.total_credit == Decimal("0.0005")
+
+    def test_imbalance_exceeding_currency_tolerance_is_refused(
+        self, db_session, sample_tenant, sample_gl_accounts, mocker
+    ):
+        from services.gl_posting import UnbalancedJournalEntryError
+
+        mocker.patch("services.gl_helpers.assert_period_open")
+        lines = [
+            {"account": "1111", "debit": Decimal("100.0005"), "credit": Decimal("0")},
+            {"account": "4101", "debit": Decimal("0"), "credit": Decimal("100")},
+        ]
+        with pytest.raises(UnbalancedJournalEntryError):
+            GLService.create_journal_entry(
+                datetime(2026, 6, 15, tzinfo=UTC),
+                "Outside tolerance",
+                lines,
+                tenant_id=sample_tenant.id,
+                currency="JOD",
+            )
+
     def test_wrong_branch_tenant_raises(self, db_session, sample_tenant, sample_branch, sample_gl_accounts, mocker):
         from models import Branch, Tenant
 

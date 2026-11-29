@@ -82,15 +82,60 @@ class AzadPlatformFeeService:
 
     @staticmethod
     def _locked_all(query):
-        """Read under a row lock when a real SQLAlchemy query is supplied."""
-        try:
-            locked = query.with_for_update()
-        except Exception:
-            return query.all()
-        rows = locked.all()
-        # A mocked query returns a MagicMock rather than a list; fall back so
-        # unit tests can keep stubbing ``query.all()``.
-        return rows if isinstance(rows, list) else query.all()
+        """Return every row of ``query`` selected under a row-level lock.
+
+        Real queries are executed with ``FOR UPDATE NOWAIT`` inside a savepoint;
+        only transient lock contention (PostgreSQL 55P03 / 40P01) is retried,
+        with backoff. Every other failure is re-raised. There is deliberately
+        no unlocked fallback: silently falling back to ``query.all()`` on a
+        lock failure is exactly how two concurrent settle/payout calls both
+        succeed and double-post the same fees.
+
+        Query doubles that stub ``query.all()`` cannot be row-locked and are
+        read directly; they never reach a real session.
+        """
+        from sqlalchemy.orm import Query
+
+        if not isinstance(query, Query):
+            rows = query.all()
+            return rows if isinstance(rows, list) else []
+
+        import random
+        import time
+
+        from sqlalchemy.exc import IntegrityError, OperationalError
+
+        from services.stock_service import _BASE_LOCK_RETRY_DELAY, _MAX_LOCK_RETRIES
+
+        locked = query.with_for_update(nowait=True)
+        for attempt in range(1, _MAX_LOCK_RETRIES + 1):
+            savepoint = db.session.begin_nested()
+            try:
+                rows = locked.all()
+                savepoint.commit()
+                return rows
+            except (OperationalError, IntegrityError) as exc:
+                savepoint.rollback()
+                is_lock_error = (
+                    getattr(exc, "pgcode", None) in ("55P03", "40P01")
+                    or "could not obtain lock" in str(exc).lower()
+                    or "deadlock detected" in str(exc).lower()
+                )
+                if not is_lock_error:
+                    raise
+                if attempt == _MAX_LOCK_RETRIES:
+                    current_app.logger.critical(
+                        "Platform fee row lock failed after %d attempts — refusing to settle/payout unlocked.",
+                        _MAX_LOCK_RETRIES,
+                    )
+                    raise
+                current_app.logger.warning(
+                    "Platform fee lock contention (attempt %d/%d) — retrying.",
+                    attempt,
+                    _MAX_LOCK_RETRIES,
+                )
+                time.sleep(_BASE_LOCK_RETRY_DELAY * (2 ** (attempt - 1)) + random.uniform(0, 0.05))
+        raise RuntimeError("Failed to acquire platform fee row lock")  # pragma: no cover
 
     @staticmethod
     def _conditional_status_update(fee, expected: str, values: dict) -> bool:

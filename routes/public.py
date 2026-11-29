@@ -17,7 +17,7 @@ from flask import (
 )
 from flask_babel import gettext
 
-from extensions import limiter
+from extensions import csrf, db, limiter
 from utils.db_safety import atomic_transaction
 from utils.error_messages import refuse
 
@@ -461,34 +461,25 @@ def track_shipment(tracking_number):
             events=[],
         ), 404
 
-    # Carrier sync (best-effort, no commit)
-    carrier_result = None
-    try:
-        from services.carrier_tracking_service import CarrierTrackingService
-
-        carrier_result = CarrierTrackingService.sync_shipment(shipment, tenant_id=getattr(shipment, "tenant_id", None))
-    except Exception:
-        carrier_result = None
-
-    events = []
-    if carrier_result and carrier_result.get("success"):
-        events = carrier_result.get("events") or []
-
+    # Anonymous GETs are strictly read-only: a public page must never call an
+    # external carrier or mutate delivery state. Live sync belongs to the
+    # authenticated /shipments/<id>/sync-tracking route and to the secret-
+    # authenticated webhook below. The template still receives the safe,
+    # tenant-resolved shipment subset (no contact details are exposed here).
     return render_template(
         "public/track_shipment.html",
         shipment=shipment,
         tracking_number=tn,
-        carrier_result=carrier_result,
-        events=events,
+        carrier_result=None,
+        events=[],
     )
 
 
 @public_bp.route("/webhooks/carrier/<carrier>", methods=["POST"])
+@csrf.exempt  # machine-to-machine POST authenticated by a shared secret, not a browser session
 @limiter.limit("60 per minute")
 def carrier_webhook(carrier):
     import hmac
-
-    from flask import current_app
 
     from models.shipment import Shipment
     from services.carrier_tracking_service import CarrierTrackingService
@@ -518,11 +509,16 @@ def carrier_webhook(carrier):
         return {"success": False, "error": "shipment not found"}, 404
 
     try:
-        result = CarrierTrackingService.sync_shipment(shipment, tenant_id=getattr(shipment, "tenant_id", None))
-        from extensions import db
-
-        db.session.flush()
-        return {"success": True, "status": shipment.status, "carrier_result": result.get("success", False)}, 200
+        # The service only flushes; without an owning boundary Flask-SQLAlchemy's
+        # teardown rolls the update back, so delivered status and the actual
+        # delivery timestamp never survive the request. The transaction owns the
+        # commit and rolls everything back on failure.
+        with atomic_transaction("carrier_webhook_sync"):
+            result = CarrierTrackingService.sync_shipment(shipment, tenant_id=getattr(shipment, "tenant_id", None))
+            db.session.flush()
+            status = shipment.status
+            sync_ok = result.get("success", False)
+        return {"success": True, "status": status, "carrier_result": sync_ok}, 200
     except Exception:
         import logging
 

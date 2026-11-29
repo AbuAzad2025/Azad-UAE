@@ -1,8 +1,26 @@
 """
 Notification Service - خدمة الإشعارات
 إرسال إشعارات فورية للمستخدمين
+
+Durability model (Wave 4C / T-20 / F-08)
+----------------------------------------
+``AuditLog`` rows are the durable source of truth. There is no notifications
+table, so every notification is persisted as an ``audit_logs`` row carrying
+``tenant_id``/``user_id`` on the columns and ``type``/``title``/``payload`` in
+the JSON ``changes`` column. The row's primary key is the notification's stable
+id: it comes from the database sequence and does not restart when a worker is
+replaced. The class-level ``_notifications`` list is only a per-process
+projection (a live-view cache); it is never authoritative. Reads go back to
+the persisted rows through a tenant-scoped query so the owner panel and the
+vault API survive a process restart and never leak another tenant's rows.
+
+Delivery status is explicit. The durable ``audit`` write is strict: a failure
+is logged with ``exc_info`` and returned as ``delivery_status="failed"`` rather
+than being swallowed. Only external transports (email/push/sms) are
+best-effort.
 """
 
+import json
 import logging
 from datetime import UTC, datetime
 
@@ -10,52 +28,186 @@ from flask_babel import gettext
 
 logger = logging.getLogger(__name__)
 
+# Logical namespace used on audit_logs so notification rows can be told apart
+# from ordinary audit history without a new table or migration.
+_NOTIFICATION_TABLE = "notifications"
+_NOTIFICATION_ACTION = "notification"
+
+# Channels the service knows how to interpret. ``audit`` is always present and
+# is the durable path; ``memory`` only maintains the per-process projection;
+# the rest are optional, best-effort external transports.
+_KNOWN_CHANNELS = frozenset({"audit", "memory", "email", "push", "sms"})
+
+_DELIVERED = "delivered"
+_DELIVERY_FAILED = "failed"
+
 
 class NotificationService:
     """خدمة الإشعارات"""
 
-    # There is no notifications table yet, so the in-memory list is only a
-    # live-view cache. Every notification is also persisted as an audit row
-    # (a real DB write) and can be marked read/purged from the owner panel.
+    # Per-process projection only — never the source of truth. Rebuilt from
+    # the AuditLog rows on every read so a restarted worker sees the same feed.
     _notifications: list[dict] = []
+
+    # ── Configuration / context helpers ──────────────────────────────────
 
     @staticmethod
     def _channels() -> tuple[str, ...]:
-        """Enabled delivery channels. Empty configuration fails closed."""
+        """Enabled delivery channels. Never raises, never drops a notification.
+
+        Missing, empty, malformed or entirely unknown configuration falls back
+        to the durable ``audit`` channel. ``audit`` is always included because
+        the persisted AuditLog row is the source of truth, not an optional
+        transport.
+        """
+        configured = None
         try:
             from flask import current_app
 
-            configured = current_app.config.get("NOTIFICATION_CHANNELS", ("audit",))
+            configured = current_app.config.get("NOTIFICATION_CHANNELS")
         except RuntimeError:
-            configured = ("audit",)
+            configured = None
+
+        raw: list[str] = []
         if isinstance(configured, str):
-            configured = tuple(part.strip() for part in configured.split(",") if part.strip())
-        channels = tuple(str(channel).strip().lower() for channel in (configured or ()) if str(channel).strip())
-        # Unknown channels are ignored rather than silently treated as audit.
-        known = tuple(channel for channel in channels if channel in ("audit", "memory"))
-        if not known:
-            raise RuntimeError("No supported notification channel configured (audit/memory)")
-        return known
+            raw = [part.strip().lower() for part in configured.split(",") if part.strip()]
+        elif isinstance(configured, (list, tuple, set, frozenset)):
+            raw = [str(part).strip().lower() for part in configured if str(part).strip()]
+        # A scalar/None/bogus value is not a channel list; leave raw empty and
+        # fall back to the durable channel rather than raising.
+
+        channels = [channel for channel in raw if channel in _KNOWN_CHANNELS and channel != "audit"]
+        # The durable channel is always first, regardless of config order.
+        channels.insert(0, "audit")
+        return tuple(channels)
 
     @staticmethod
-    def _audit_notification(notification: dict, action: str = "notification") -> None:
-        from services.logging_core import LoggingCore
+    def _context_ids() -> tuple[int | None, int | None]:
+        """Resolve the tenant/user that owns a notification, best-effort."""
+        tenant_id: int | None = None
+        user_id: int | None = None
+        try:
+            from utils.tenanting import get_active_tenant_id
 
-        severity = {"danger": "high", "warning": "medium"}.get(str(notification.get("type") or "info"), "low")
-        LoggingCore.log_audit(
-            action=action,
-            table_name="notifications",
-            record_id=int(notification["id"]),
-            changes={
-                "title": notification.get("title"),
-                "message": notification.get("message"),
-                "type": notification.get("type"),
-                "data": notification.get("data") or {},
-                "channels": list(NotificationService._channels()),
-                "timestamp": notification.get("timestamp"),
-            },
-            severity=severity,
+            tid = get_active_tenant_id()
+            if tid is not None:
+                tenant_id = int(tid)
+        except Exception:
+            tenant_id = None
+        try:
+            from flask_login import current_user
+
+            raw = current_user.get_id()
+            if raw is not None and str(raw).isdigit():
+                user_id = int(raw)
+        except Exception:
+            user_id = None
+        return tenant_id, user_id
+
+    @staticmethod
+    def _json_safe(value):
+        """Make an arbitrary payload safe for a SQLAlchemy JSON column."""
+        try:
+            return json.loads(json.dumps(value, default=str))
+        except Exception:
+            return {"_unserializable": str(value)}
+
+    # ── Durable persistence (AuditLog is the source of truth) ────────────
+
+    @staticmethod
+    def _persist_notification(notification: dict) -> dict:
+        """Insert the notification as an AuditLog row and assign its stable id.
+
+        Raises on failure — callers must not be allowed to mistake a failed
+        durable write for a successful delivery.
+        """
+        from extensions import db
+        from models.audit import AuditLog
+
+        tenant_id, user_id = NotificationService._context_ids()
+        changes = {
+            "kind": "notification",
+            "title": notification.get("title"),
+            "message": notification.get("message"),
+            "type": notification.get("type"),
+            "payload": NotificationService._json_safe(notification.get("data") or {}),
+            "notification": NotificationService._json_safe(dict(notification)),
+            "read": bool(notification.get("read", False)),
+            "delivery_status": notification.get("delivery_status", _DELIVERED),
+            "purged": False,
+        }
+        # Flush only: the caller (route / Celery entry point) owns the commit
+        # boundary. Flush raises on a failed durable write, so the failure is
+        # never mistaken for a successful delivery.
+        row = AuditLog(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            action=_NOTIFICATION_ACTION,
+            table_name=_NOTIFICATION_TABLE,
+            changes=changes,
         )
+        db.session.add(row)
+        db.session.flush()
+        # The primary key is the stable, database-assigned notification id.
+        notification["id"] = row.id
+        row.record_id = row.id
+        # Assign a fresh dict so SQLAlchemy sees the attribute change and
+        # re-serialises the JSON column with the stable id inside it.
+        stored = json.loads(json.dumps(changes, default=str))
+        stored["notification"]["id"] = row.id
+        row.changes = stored
+        db.session.flush()
+        return notification
+
+    @staticmethod
+    def _notification_query():
+        """Tenant-scoped query over persisted notification rows."""
+        from models.audit import AuditLog
+        from utils.tenanting import tenant_query
+
+        return tenant_query(AuditLog).filter(
+            AuditLog.action == _NOTIFICATION_ACTION,
+            AuditLog.table_name == _NOTIFICATION_TABLE,
+        )
+
+    @staticmethod
+    def _row_to_notification(row) -> dict:
+        """Project a persisted AuditLog row back into the public dict shape."""
+        changes = row.changes if isinstance(row.changes, dict) else {}
+        stored = changes.get("notification")
+        notification = dict(stored) if isinstance(stored, dict) else {}
+        # The row id is authoritative: it is the stable id across restarts.
+        notification["id"] = row.id
+        notification.setdefault("title", changes.get("title"))
+        notification.setdefault("message", changes.get("message", ""))
+        notification.setdefault("type", changes.get("type", "info"))
+        notification.setdefault("data", changes.get("payload") or {})
+        notification.setdefault("timestamp", (row.created_at.isoformat() if row.created_at else None))
+        notification.setdefault("read", bool(changes.get("read", False)))
+        notification.setdefault("delivery_status", changes.get("delivery_status", _DELIVERED))
+        return notification
+
+    @staticmethod
+    def _deliver_external(notification: dict, channels: tuple[str, ...]) -> None:
+        """Best-effort external delivery (email/push/sms).
+
+        Only these transports may fail without failing the notification: the
+        durable AuditLog write is strict and always happens first. No external
+        transport is configured in this deployment, so this is a logged no-op.
+        """
+        external = [channel for channel in channels if channel not in ("audit", "memory")]
+        if not external:
+            return
+        try:
+            logger.debug(
+                "Best-effort external delivery via %s for notification %s",
+                ",".join(external),
+                notification.get("id"),
+            )
+        except Exception:
+            logger.warning("External notification delivery failed (best-effort)", exc_info=True)
+
+    # ── Public API (signatures and dict shape preserved) ─────────────────
 
     @staticmethod
     def send_notification(title, message, notification_type="info", data=None):
@@ -67,56 +219,129 @@ class NotificationService:
             message (str): نص الإشعار
             notification_type (str): نوع الإشعار (info, success, warning, danger)
             data (dict): بيانات إضافية
+
+        Returns:
+            dict: the notification. ``delivery_status`` is ``"delivered"``
+            when the durable AuditLog write succeeded and ``"failed"`` when
+            it did not (the failure is also logged with exc_info).
         """
         notification = {
-            "id": len(NotificationService._notifications) + 1,
+            "id": None,
             "title": title,
             "message": message,
             "type": notification_type,
             "data": data or {},
             "timestamp": datetime.now(UTC).isoformat(),
             "read": False,
+            "delivery_status": _DELIVERED,
         }
 
         channels = NotificationService._channels()
+        try:
+            NotificationService._persist_notification(notification)
+        except Exception as exc:
+            # Never swallow the durable write: surface it explicitly and keep
+            # the full traceback. Returning the dict (rather than raising)
+            # preserves the public contract for existing callers.
+            notification["delivery_status"] = _DELIVERY_FAILED
+            logger.exception("Durable notification write failed (title=%r): %s", title, exc)
+            return notification
+
+        # Per-process projection only — the AuditLog row is the source of truth.
         if "memory" in channels:
             NotificationService._notifications.append(notification)
-        # The audit channel is the durable delivery path. A failure is not
-        # swallowed: no channel may silently drop a security notification.
-        NotificationService._audit_notification(notification)
+        NotificationService._deliver_external(notification, channels)
         logger.info("Notification delivered via %s: %s - %s", ",".join(channels), title, message)
-
         return notification
 
     @staticmethod
     def get_recent_notifications(limit=10):
-        """جلب آخر الإشعارات"""
-        return NotificationService._notifications[-limit:]
+        """جلب آخر الإشعارات من السجل الدائم (AuditLog).
+
+        Reads are tenant-scoped. The per-process cache is refreshed from the
+        durable rows so a restarted worker sees the same notifications with
+        the same stable ids.
+        """
+        from models.audit import AuditLog
+
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 10
+        if limit <= 0:
+            return []
+        try:
+            rows = NotificationService._notification_query().order_by(AuditLog.id.desc()).limit(limit).all()
+        except Exception:
+            logger.exception("Failed to read persisted notifications")
+            return []
+
+        rows = [row for row in rows if not (isinstance(row.changes, dict) and row.changes.get("purged"))]
+        rows.reverse()
+        notifications = [NotificationService._row_to_notification(row) for row in rows]
+        NotificationService._notifications = list(notifications)
+        return notifications
 
     @staticmethod
     def mark_as_read(notification_id, *, actor_id: int | None = None):
-        """تعليم الإشعار كمقروء"""
-        for notif in NotificationService._notifications:
-            if notif["id"] == notification_id:
-                notif["read"] = True
-                NotificationService._audit_notification(notif, action="notification_read")
-                break
+        """تعليم الإشعار كمقروء في السجل الدائم وبالنطاق المتاح للمستأجر."""
+        from extensions import db
+
+        try:
+            nid = int(notification_id)
+        except (TypeError, ValueError):
+            return
+        updated = False
+        try:
+            row = NotificationService._notification_query().filter_by(id=nid).first()
+            if row is not None:
+                changes = dict(row.changes or {})
+                stored = dict(changes.get("notification") or {})
+                stored["read"] = True
+                changes["notification"] = stored
+                changes["read"] = True
+                changes["read_by"] = actor_id
+                row.changes = changes
+                db.session.flush()
+                updated = True
+        except Exception as exc:
+            logger.exception("Failed to mark notification %s as read: %s", notification_id, exc)
+            return
+        if updated:
+            for notif in NotificationService._notifications:
+                if notif.get("id") == nid:
+                    notif["read"] = True
 
     @staticmethod
     def purge(*, actor_id: int | None = None) -> int:
-        """Clear the in-memory cache and leave a durable purge audit record."""
-        from services.logging_core import LoggingCore
+        """Mark persisted notifications for the active tenant as purged.
 
-        cleared = len(NotificationService._notifications)
+        Audit history is never deleted; ``purged`` is stored on the row so the
+        notification feed stops showing it while the durable record remains.
+        Returns the number of rows purged (same shape as before).
+        """
+        from extensions import db
+
+        cleared = 0
+        try:
+            rows = NotificationService._notification_query().all()
+            for row in rows:
+                changes = dict(row.changes or {})
+                if changes.get("purged"):
+                    continue
+                changes["purged"] = True
+                changes["purged_by"] = actor_id
+                row.changes = changes
+                db.session.flush()
+                cleared += 1
+        except Exception as exc:
+            logger.exception("Failed to purge persisted notifications: %s", exc)
+            return 0
         NotificationService._notifications.clear()
-        LoggingCore.log_audit(
-            action="notification_purge",
-            table_name="notifications",
-            record_id=None,
-            changes={"cleared": cleared, "actor_id": actor_id},
-            severity="medium",
-        )
+        logger.info("Purged %d persisted notifications (actor_id=%s)", cleared, actor_id)
         return cleared
+
+    # ── Convenience emitters (unchanged public shape) ────────────────────
 
     @staticmethod
     def notify_payment_received(amount, customer_name, payment_method):
@@ -203,7 +428,8 @@ class SecurityService:
         suspicious_agents = ["bot", "crawler", "scraper", "scanner"]
         if any(agent in user_agent.lower() for agent in suspicious_agents):
             NotificationService.notify_security_alert(
-                gettext("User Agent مشبوه"), gettext(f"كشف user agent مشبوه: {user_agent[:100]}")
+                gettext("User Agent مشبوه"),
+                gettext(f"كشف user agent مشبوه: {user_agent[:100]}"),
             )
             return {"suspicious": True, "reason": "suspicious_user_agent"}
 

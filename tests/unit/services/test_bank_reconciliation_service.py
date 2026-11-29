@@ -16,6 +16,7 @@ from models import (
     GLJournalLine,
 )
 from services.bank_reconciliation_service import BankReconciliationService
+from utils.gl_reference_types import GLRef
 
 
 @pytest.fixture
@@ -331,7 +332,7 @@ class TestSuspenseAndApply:
         db_session.add(stmt)
         db_session.flush()
         mock_entry = MagicMock(id=88)
-        mocker.patch("services.gl_posting.post_or_fail", return_value=mock_entry)
+        post = mocker.patch("services.gl_posting.post_or_fail", return_value=mock_entry)
         results = BankReconciliationService.route_orphans_to_suspense(
             sample_tenant.id,
             bank_gl_account.id,
@@ -339,6 +340,10 @@ class TestSuspenseAndApply:
             date(2026, 7, 31),
         )
         assert len(results) == 1
+        assert results[0]["status"] == "posted"
+        assert results[0]["suspense_entry_id"] == 88
+        assert results[0]["idempotency_key"] == f"bank-suspense:{sample_tenant.id}:{stmt.id}"
+        assert post.call_args.kwargs["idempotency_key"] == f"bank-suspense:{sample_tenant.id}:{stmt.id}"
         assert stmt.status == "suggested_match"
 
     def test_apply_matches(self, db_session, draft_reconciliation, sample_tenant, bank_gl_account):
@@ -464,9 +469,14 @@ class TestSuspenseAndApply:
             date(2026, 7, 1),
             date(2026, 7, 31),
         )
-        assert results == []
-        # A failed suspense post must stay retryable, not be silently dropped.
+        # A failed suspense post must stay retryable and visible, never be
+        # reported as posted and never be silently dropped.
+        assert len(results) == 1
+        assert results[0]["status"] == "post_failed"
+        assert results[0]["suspense_entry_id"] is None
+        assert "gl" in results[0]["error"]
         assert stmt.status == "imported"
+        assert BankReconciliationService._SUSPENSE_ERROR_MARKER in stmt.raw_data
 
     def test_route_orphans_ignores_tiny_amount(self, mocker, db_session, sample_tenant, bank_gl_account):
         stmt = BankStatementLine(
@@ -723,3 +733,182 @@ class TestAutoMatchAndOrphans:
                 date(2026, 1, 1),
                 date(2026, 1, 31),
             )
+
+
+class TestSuspensePostingSafety:
+    """T-18/F-08: failed suspense posts must not be reported as posted."""
+
+    @staticmethod
+    def _orphan(db_session, tenant_id, bank_account_id, amount, reference):
+        stmt = BankStatementLine(
+            tenant_id=tenant_id,
+            bank_account_id=bank_account_id,
+            statement_date=date(2026, 9, 1),
+            transaction_date=date(2026, 9, 5),
+            reference=reference,
+            description="Orphan",
+            amount=Decimal(str(amount)),
+            status="imported",
+            raw_data="{'source': 'csv'}",
+        )
+        db_session.add(stmt)
+        db_session.flush()
+        return stmt
+
+    @staticmethod
+    def _route(tenant_id, bank_account_id):
+        return BankReconciliationService.route_orphans_to_suspense(
+            tenant_id, bank_account_id, date(2026, 9, 1), date(2026, 9, 30)
+        )
+
+    def test_failed_post_leaves_line_unposted_with_visible_error(
+        self, mocker, db_session, sample_tenant, bank_gl_account
+    ):
+        stmt = self._orphan(db_session, sample_tenant.id, bank_gl_account.id, "400", "FAILED-1")
+        mocker.patch("services.gl_posting.post_or_fail", side_effect=RuntimeError("suspense unavailable"))
+        mock_logger = mocker.patch("services.bank_reconciliation_service.logger")
+
+        results = self._route(sample_tenant.id, bank_gl_account.id)
+
+        assert len(results) == 1
+        assert results[0]["statement_line_id"] == stmt.id
+        assert results[0]["status"] == "post_failed"
+        assert results[0]["suspense_entry_id"] is None
+        assert "suspense unavailable" in results[0]["error"]
+        # The line keeps its retryable status; the error is visible on it
+        # without pretending the money reached the ledger.
+        assert stmt.status in ("imported", "suggested_match")
+        assert "suspense unavailable" in stmt.raw_data
+        assert BankReconciliationService._SUSPENSE_ERROR_MARKER in stmt.raw_data
+        assert "{'source': 'csv'}" in stmt.raw_data
+        mock_logger.error.assert_called_once()
+
+    def test_successful_post_sets_imported_line_to_posted_status(
+        self, mocker, db_session, sample_tenant, bank_gl_account
+    ):
+        stmt = self._orphan(db_session, sample_tenant.id, bank_gl_account.id, "250", "OK-1")
+        mocker.patch("services.gl_posting.post_or_fail", return_value=MagicMock(id=321))
+
+        results = self._route(sample_tenant.id, bank_gl_account.id)
+
+        assert len(results) == 1
+        assert results[0]["status"] == "posted"
+        assert results[0]["suspense_entry_id"] == 321
+        assert stmt.status == "suggested_match"
+        assert BankReconciliationService._SUSPENSE_ERROR_MARKER not in (stmt.raw_data or "")
+
+    def test_retry_uses_same_idempotency_key_and_posts_once(self, mocker, db_session, sample_tenant, bank_gl_account):
+        stmt = self._orphan(db_session, sample_tenant.id, bank_gl_account.id, "175", "RETRY-1")
+        posted = {}
+        keys = []
+
+        def fake_post(**kwargs):
+            key = kwargs["idempotency_key"]
+            keys.append(key)
+            if key in posted:
+                return posted[key]
+            entry = GLJournalEntry(
+                tenant_id=sample_tenant.id,
+                entry_number=f"W2D-{uuid.uuid4().hex[:10]}",
+                entry_date=date(2026, 9, 5),
+                description="suspense",
+                reference_type=GLRef.BANK_RECONCILIATION,
+                reference_id=stmt.id,
+                currency="AED",
+                status="posted",
+                is_posted=True,
+                notes=f"IDEMPOTENT|{key}|",
+            )
+            db_session.add(entry)
+            db_session.flush()
+            posted[key] = entry
+            return entry
+
+        mocker.patch("services.gl_posting.post_or_fail", side_effect=fake_post)
+
+        first = self._route(sample_tenant.id, bank_gl_account.id)
+        second = self._route(sample_tenant.id, bank_gl_account.id)
+
+        expected_key = f"bank-suspense:{sample_tenant.id}:{stmt.id}"
+        assert keys == [expected_key, expected_key]
+        assert len(posted) == 1
+        assert first[0]["suspense_entry_id"] == second[0]["suspense_entry_id"]
+        assert (
+            GLJournalEntry.query.filter_by(
+                tenant_id=sample_tenant.id,
+                reference_type=GLRef.BANK_RECONCILIATION,
+                reference_id=stmt.id,
+            ).count()
+            == 1
+        )
+
+    def test_partial_gl_draft_is_rolled_back_with_savepoint(self, mocker, db_session, sample_tenant, bank_gl_account):
+        stmt = self._orphan(db_session, sample_tenant.id, bank_gl_account.id, "500", "PARTIAL-1")
+        created = []
+
+        def failing_post(**kwargs):
+            entry = GLJournalEntry(
+                tenant_id=sample_tenant.id,
+                entry_number=f"W2D-DRAFT-{uuid.uuid4().hex[:8]}",
+                entry_date=date(2026, 9, 5),
+                description="partial draft",
+                reference_type=GLRef.BANK_RECONCILIATION,
+                reference_id=stmt.id,
+                currency="AED",
+                total_debit=Decimal("500"),
+                total_credit=Decimal("500"),
+                status="draft",
+                is_posted=False,
+            )
+            db_session.add(entry)
+            db_session.flush()
+            db_session.add(
+                GLJournalLine(
+                    tenant_id=sample_tenant.id,
+                    entry_id=entry.id,
+                    account_id=bank_gl_account.id,
+                    debit=Decimal("500"),
+                    credit=Decimal("0"),
+                )
+            )
+            db_session.flush()
+            created.append(entry.id)
+            raise RuntimeError("failed before validation")
+
+        mocker.patch("services.gl_posting.post_or_fail", side_effect=failing_post)
+
+        results = self._route(sample_tenant.id, bank_gl_account.id)
+        db_session.flush()
+
+        assert len(created) == 1
+        assert results[0]["status"] == "post_failed"
+        assert (
+            GLJournalEntry.query.filter_by(
+                tenant_id=sample_tenant.id,
+                reference_type=GLRef.BANK_RECONCILIATION,
+                reference_id=stmt.id,
+            ).count()
+            == 0
+        )
+        assert GLJournalLine.query.filter_by(entry_id=created[0]).count() == 0
+        assert stmt.status == "imported"
+
+    def test_one_failed_line_does_not_block_the_next(self, mocker, db_session, sample_tenant, bank_gl_account):
+        failed = self._orphan(db_session, sample_tenant.id, bank_gl_account.id, "400", "MIX-FAIL")
+        good = self._orphan(db_session, sample_tenant.id, bank_gl_account.id, "300", "MIX-OK")
+        calls = []
+
+        def mixed_post(**kwargs):
+            calls.append(kwargs["reference_id"])
+            if kwargs["reference_id"] == failed.id:
+                raise RuntimeError("bad line")
+            return MagicMock(id=777)
+
+        mocker.patch("services.gl_posting.post_or_fail", side_effect=mixed_post)
+
+        results = self._route(sample_tenant.id, bank_gl_account.id)
+
+        assert [r["status"] for r in results] == ["post_failed", "posted"]
+        assert calls == [failed.id, good.id]
+        assert failed.status == "imported"
+        assert good.status == "suggested_match"

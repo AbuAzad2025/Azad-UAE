@@ -37,6 +37,27 @@ class TestAssertBalancedLines:
         ]
         assert_balanced_lines(lines, currency="JOD")
 
+    def test_direct_import_is_the_canonical_helper(self):
+        from services.gl_posting import balance_tolerance as gateway_helper
+        from utils.balance_tolerance import balance_tolerance as canonical
+
+        assert gateway_helper is canonical
+
+    def test_strict_vs_normal_currency_parity(self):
+        from utils.balance_tolerance import balance_tolerance
+
+        assert balance_tolerance("QAR") == Decimal("0.00001")
+        assert balance_tolerance("AED") == Decimal("0.001")
+        lines = [
+            {"debit": Decimal("1.0001"), "credit": Decimal("0")},
+            {"debit": Decimal("0"), "credit": Decimal("1")},
+        ]
+        # The same 0.0001 imbalance is within the normal quantum and material
+        # for a strict currency — both guards must read the same source.
+        assert_balanced_lines(lines, currency="aed")
+        with pytest.raises(UnbalancedJournalEntryError):
+            assert_balanced_lines(lines, currency=" qar ")
+
     def test_custom_tolerance(self):
         lines = [
             {"debit": Decimal("10"), "credit": Decimal("0")},

@@ -1,5 +1,8 @@
 """Tests for CarrierTrackingService."""
 
+from datetime import UTC, datetime
+from unittest.mock import patch
+
 from services.carrier_tracking_service import CarrierTrackingService
 
 
@@ -66,3 +69,33 @@ class TestCarrierTrackingService:
         res = CarrierTrackingService.sync_shipment(FakeShipment())
         assert res["success"] is False
         assert "no tracking_number" in res["error"]
+
+    def test_sync_shipment_updates_state_but_never_commits(self):
+        class FakeShipment:
+            carrier_code = "dhl"
+            tracking_number = "TRK-SYNC-NO-COMMIT"
+            status = "in_transit"
+            actual_delivery = None
+
+        shipment = FakeShipment()
+        delivered = {
+            "success": True,
+            "status": "delivered",
+            "events": [],
+            "tracking_number": shipment.tracking_number,
+        }
+        with (
+            patch.object(CarrierTrackingService, "track", return_value=delivered),
+            patch("extensions.db.session.commit") as commit,
+            patch("extensions.db.session.flush") as flush,
+        ):
+            res = CarrierTrackingService.sync_shipment(shipment, tenant_id=7)
+
+        assert res["success"] is True
+        assert shipment.status == "delivered"
+        assert isinstance(shipment.actual_delivery, datetime)
+        assert shipment.actual_delivery.tzinfo == UTC
+        # The service never owns a boundary: the caller (webhook/sync route)
+        # decides where the commit happens.
+        commit.assert_not_called()
+        flush.assert_not_called()

@@ -80,6 +80,14 @@ _LOGIN_RETAIN_DAYS = 90
 _PERF_THRESHOLD_WARN_MS = 1000
 _PERF_THRESHOLD_INFO_MS = 500
 _SLOW_QUERY_THRESHOLD_S = 0.1
+# Delivery states returned by _persist_error when the row could not be written
+# immediately. They are statuses, not row ids: callers must never report them
+# as a database id. The durable outbox is replayed by the next write.
+_DELIVERY_QUEUED = "queued"
+_DELIVERY_UNAVAILABLE = "outbox-unavailable"
+_DeliveryResult = int | str  # a real row id, or a delivery status when queued
+_AUDIT_OUTBOX_KIND = "audit"
+_ERROR_OUTBOX_KIND = "error"
 
 _SECRET_KEYS = frozenset(
     {
@@ -134,6 +142,8 @@ _ERROR_RATE_WINDOW_MINUTES = 5
 _ERROR_RATE_ALERT_THRESHOLD = 20
 _DEDUP_ESCALATION_THRESHOLD = 25
 _DISK_WARN_PERCENT = 85
+# Kept for callers/tests that still reference it. The request path no longer
+# sleeps or retries: a failed write is queued once instead (T-19).
 _DB_RETRY_MAX_SECONDS = 8.0
 
 _AUDIT_ACTION_DISPLAY = {
@@ -761,7 +771,7 @@ class LoggingCore:
         user_id: int | None = None,
         username: str | None = None,
         request_id: str | None = None,
-    ) -> int | None:
+    ) -> _DeliveryResult:
         """Persist error to database + file log.
 
         The explicit context kwargs (``tenant_id``/``user_id``/``request_id``
@@ -817,7 +827,7 @@ class LoggingCore:
         user_agent: str | None = None,
         stack: str | None = None,
         extra: dict[str, Any] | None = None,
-    ) -> int | None:
+    ) -> _DeliveryResult:
         """Called by the JS-error endpoint (pre-validated payload)."""
         if stack and len(stack) > _MAX_TRACE_LEN:
             stack = stack[:_MAX_TRACE_LEN] + "\n...[truncated]"
@@ -852,7 +862,7 @@ class LoggingCore:
         request_id: str | None = None,
         stack_trace: str | None = None,
         extra: dict[str, Any] | None = None,
-    ) -> int | None:
+    ) -> _DeliveryResult:
         from flask import request
 
         from extensions import db
@@ -911,6 +921,11 @@ class LoggingCore:
         fingerprint = _make_fingerprint(category, exc_type or "", source, endpoint_path, fp_message)
 
         cls._rate_monitor.record(category)
+
+        # Replay any error row a previous request had to queue before accepting
+        # this one. This uses its own connection and never touches the caller's
+        # session (an error handler must not be able to commit business work).
+        cls._flush_error_outbox()
 
         # Dedup check
         occurrence = {
@@ -980,32 +995,60 @@ class LoggingCore:
             "now": datetime.now(UTC),
         }
 
-        # Exponential backoff on DB failure (up to _DB_RETRY_MAX_SECONDS total)
-        last_exc = None
-        delay = 0.1
-        total_slept = 0.0
-        for _attempt in range(5):
-            try:
-                with db.engine.connect() as conn:
-                    result = conn.execute(sql, params)
-                    conn.commit()
-                    row = result.fetchone()
+        # One bounded attempt on the request path. The old five-try exponential
+        # backoff slept up to ~8s inside error handlers: under a DB outage every
+        # failing request held a worker while reporting the failure, which could
+        # turn one DB fault into a 500 loop. Queue once, return a delivery status
+        # (never a made-up row id), and let the next write replay the outbox.
+        try:
+            with db.engine.connect() as conn:
+                result = conn.execute(sql, params)
+                conn.commit()
+                row = result.fetchone()
 
-                    # Check for rate spike after successful insert
-                    if cls._rate_monitor.spike(category):
-                        cls._fire_alert_callbacks(category, level, message, cls._rate_monitor.count(category))
+            # Check for rate spike after successful insert
+            if cls._rate_monitor.spike(category):
+                cls._fire_alert_callbacks(category, level, message, cls._rate_monitor.count(category))
 
-                    return row[0] if row else None
-            except Exception as engine_exc:
-                last_exc = engine_exc
-                total_slept += delay
-                if total_slept >= _DB_RETRY_MAX_SECONDS:
-                    break
-                time.sleep(delay)
-                delay *= 2
-
-        cls._fallback_write(f"[ERROR_AUDIT_FALLBACK] {category} | {message[:200]} | engine_error={last_exc}")
-        return None
+            return row[0] if row else _DELIVERY_QUEUED
+        except Exception:
+            logger.error(
+                "Error audit insert failed; queued for replay (category=%s source=%s)",
+                category,
+                source,
+                exc_info=True,
+            )
+            queued = cls._append_outbox(
+                _ERROR_OUTBOX_KIND,
+                {
+                    "fingerprint": fingerprint,
+                    "level": (level or "ERROR")[:20],
+                    "category": (category or "BACKEND")[:30],
+                    "source": (source or "unknown")[:100],
+                    "message": (message or "")[:_MAX_MESSAGE_LEN],
+                    "exception_type": (exc_type or "")[:200],
+                    "stack_trace": (stack_trace or "")[:_MAX_TRACE_LEN],
+                    "request_id": request_id,
+                    "url": (_url or "")[:_MAX_URL_LEN],
+                    "method": (_method or "")[:10],
+                    "ip_address": (_ip or "")[:50],
+                    "user_agent": (_ua or "")[:_MAX_UA_LEN],
+                    "environment": environment[:20],
+                    "app_version": (app_version or "")[:30],
+                    "user_id": _user_id,
+                    "username": (_username or "")[:100] if _username else None,
+                    "tenant_id": _tenant_id,
+                    "request_data": (
+                        json.dumps(request_data, ensure_ascii=False, default=str) if request_data else None
+                    ),
+                    "is_resolved": False,
+                    "now": datetime.now(UTC).isoformat(),
+                },
+            )
+            cls._fallback_write(
+                f"[ERROR_AUDIT_FALLBACK] {category} | {message[:200]} | status={'queued' if queued else _DELIVERY_UNAVAILABLE}"
+            )
+            return _DELIVERY_QUEUED if queued else _DELIVERY_UNAVAILABLE
 
     @classmethod
     def _find_duplicate(cls, fingerprint: str) -> int | None:
@@ -1345,8 +1388,16 @@ class LoggingCore:
         record_id: int | None = None,
         changes: dict | None = None,
         severity: str = "low",
+        *,
+        out_of_band: bool = False,
     ) -> None:
         """Log a business operation to the audit_logs table.
+
+        Inside a business transaction the row is staged on the caller's session
+        (``add`` + ``flush`` only) so it commits or rolls back with the work it
+        describes. A phantom audit row for a rolled-back sale is worse than a
+        missing one. Callers provably outside a boundary (error/after_request
+        handlers) pass ``out_of_band=True`` to keep the independent insert.
 
         Replaces:
           - utils/helpers.py → create_audit_log()
@@ -1393,11 +1444,45 @@ class LoggingCore:
                     "user_agent": ctx["ua"],
                 }
             )
-            # Write on its own connection. Most callers invoke log_audit AFTER
-            # atomic_transaction has committed; a session.flush() there opens
-            # a new transaction that session.remove() discards at teardown,
-            # silently losing the audit row. A direct insert can neither lose
-            # the row nor prematurely commit the caller's in-flight work.
+        except Exception as e:
+            cls._fallback_write(f"[AUDIT_FALLBACK] action={action} table={table_name} error={e}")
+            cls._append_audit_outbox(payload)
+            return
+
+        if not out_of_band and cls._session_has_pending_work(db):
+            # Join the caller's transaction. Never commit here: the outer
+            # atomic_transaction owns the boundary, and a rollback must remove
+            # this row together with the business work it describes.
+            from models.audit import AuditLog
+
+            row = AuditLog(
+                tenant_id=payload["tenant_id"],
+                user_id=payload["user_id"],
+                action=payload["action"],
+                table_name=payload["table_name"],
+                record_id=payload["record_id"],
+                changes=payload["changes"],
+                ip_address=payload["ip_address"],
+                user_agent=payload["user_agent"],
+                created_at=datetime.fromisoformat(str(payload["created_at"])),
+            )
+            db.session.add(row)
+            try:
+                db.session.flush()
+            except Exception as e:
+                # Do not poison the caller's transaction further. The object is
+                # detached so a later flush cannot retry the same bad insert.
+                with contextlib.suppress(Exception):
+                    db.session.expunge(row)
+                logger.error("Audit row could not join the caller's transaction", exc_info=True)
+                cls._fallback_write(f"[AUDIT_FALLBACK] action={action} table={table_name} error={e}")
+                cls._append_audit_outbox(payload)
+            return
+
+        # Out-of-band path: after_request / error handlers have no business
+        # transaction to join, so an independent connection is safe (and keeps
+        # the row even when the request's session is discarded at teardown).
+        try:
             with db.engine.connect() as conn:
                 conn.execute(
                     text(
@@ -1411,58 +1496,257 @@ class LoggingCore:
                 )
                 conn.commit()
         except Exception as e:
-            # Fail closed: the row goes to a durable outbox and the failure is
-            # reported, instead of being swallowed by a stderr-only fallback.
             cls._fallback_write(f"[AUDIT_FALLBACK] action={action} table={table_name} error={e}")
-            # Durable outbox + retry on the next call, rather than a silent
-            # stderr-only fallback (or an exception that breaks the caller).
             cls._append_audit_outbox(payload)
 
     @staticmethod
+    def _session_has_pending_work(db) -> bool:
+        """True when an active boundary owns the session's uncommitted work.
+
+        ``atomic_transaction`` publishes its nesting depth as a ContextVar, so
+        an in-flight boundary is detected even before the first ORM write. The
+        ORM check also covers callers that use a session-managed savepoint
+        (tests, Celery tasks) without opening ``atomic_transaction``.
+        """
+        from utils.db_safety import _txn_depth
+
+        if _txn_depth.get() > 0:
+            return True
+        try:
+            session = db.session()
+            return bool(session.in_transaction() and (session.new or session.dirty or session.deleted))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _outbox_path(kind: str) -> str:
+        return os.path.join(_LOGS_DIR, f"{kind}_outbox.jsonl")
+
+    @staticmethod
+    def _payload_key(payload: dict) -> str:
+        """Stable identity of one queued row, used to dedupe replay."""
+        canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _outbox_claim_path(path: str) -> str:
+        return path + ".claimed"
+
+    @classmethod
+    def _append_outbox(cls, kind: str, payload: dict) -> bool:
+        """Durably queue one row. Returns False if even the queue failed."""
+        os.makedirs(_LOGS_DIR, exist_ok=True)
+        path = cls._outbox_path(kind)
+        key = cls._payload_key(payload)
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        if cls._payload_key(json.loads(line)) == key:
+                            return True
+                    except (TypeError, ValueError):
+                        continue
+        except FileNotFoundError:
+            pass
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+            return True
+        except OSError:
+            logger.error("Failed to append %s outbox row", kind, exc_info=True)
+            return False
+
+    @classmethod
+    def _restore_outbox(cls, path: str, pending: list[str]) -> None:
+        """Atomically put unreplayed rows back, merging concurrent appends."""
+        existing: list[str] = []
+        try:
+            with open(path, encoding="utf-8") as f:
+                existing = [line for line in f if line.strip()]
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.error("Failed to read %s while restoring outbox", path, exc_info=True)
+            return
+        seen: set[str] = set()
+        merged: list[str] = []
+        for line in existing + pending:
+            try:
+                key = cls._payload_key(json.loads(line))
+            except (TypeError, ValueError):
+                key = line
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(line if line.endswith("\n") else line + "\n")
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.writelines(merged)
+            os.replace(tmp, path)
+        except OSError:
+            logger.error("Failed to restore outbox %s", path, exc_info=True)
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+
+    @classmethod
+    def _claim_outbox(cls, path: str) -> str | None:
+        """Atomically claim the outbox; returns the claimed file or None.
+
+        ``os.replace`` is one filesystem operation, so only one worker wins a
+        replay. A claim left behind by a crashed worker is folded back into the
+        queue first; the database insert is idempotent, so a duplicate from a
+        concurrent recovery is harmless.
+        """
+        claim = cls._outbox_claim_path(path)
+        try:
+            with open(claim, encoding="utf-8") as f:
+                stale = [line for line in f if line.strip()]
+            if stale:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.writelines(line if line.endswith("\n") else line + "\n" for line in stale)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.error("Failed to recover stale outbox claim %s", claim, exc_info=True)
+        try:
+            os.replace(path, claim)
+            return claim
+        except FileNotFoundError:
+            return None
+        except OSError:
+            logger.error("Failed to claim outbox %s", path, exc_info=True)
+            return None
+
+    @classmethod
+    def _flush_outbox(
+        cls,
+        kind: str,
+        *,
+        insert_sql: str,
+        normalize,
+        db=None,
+        text=None,
+    ) -> None:
+        """Replay one outbox in a single transaction, deduped by payload key.
+
+        A savepoint per row isolates a bad row without committing the others;
+        there is exactly one ``COMMIT`` for the whole batch and it happens on
+        an independent connection, never on a request's session.
+        """
+        path = cls._outbox_path(kind)
+        claim = cls._claim_outbox(path)
+        if not claim:
+            return
+        try:
+            with open(claim, encoding="utf-8") as f:
+                lines = [line for line in f if line.strip()]
+            if not lines:
+                return
+            unique: dict[str, tuple[str, dict]] = {}
+            for line in lines:
+                try:
+                    row = json.loads(line)
+                except (TypeError, ValueError):
+                    continue
+                unique[cls._payload_key(row)] = (line, row)
+            if not unique:
+                return
+
+            if db is None:
+                from extensions import db as _db
+
+                db = _db
+            if text is None:
+                from sqlalchemy import text as _text
+
+                text = _text
+            insert = text(insert_sql)
+            pending: list[str] = []
+            try:
+                with db.engine.connect() as conn:
+                    for line, row in unique.values():
+                        savepoint = conn.begin_nested()
+                        try:
+                            conn.execute(insert, normalize(row))
+                            savepoint.commit()
+                        except Exception:
+                            savepoint.rollback()
+                            pending.append(line)
+                    conn.commit()
+            except Exception:
+                logger.error("Failed to replay %s outbox batch", kind, exc_info=True)
+                pending = [line for line, _row in unique.values()]
+            cls._restore_outbox(path, pending)
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(claim)
+
+    @staticmethod
     def _audit_outbox_path() -> str:
-        return os.path.join(_LOGS_DIR, "audit_outbox.jsonl")
+        return LoggingCore._outbox_path(_AUDIT_OUTBOX_KIND)
 
     @classmethod
     def _append_audit_outbox(cls, payload: dict) -> None:
-        os.makedirs(_LOGS_DIR, exist_ok=True)
-        with open(cls._audit_outbox_path(), "a", encoding="utf-8") as f:
-            f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+        cls._append_outbox(_AUDIT_OUTBOX_KIND, payload)
 
     @classmethod
     def _flush_audit_outbox(cls, *, db=None, text=None) -> None:
-        """Replay queued audit rows; keep only the ones that still fail."""
-        path = cls._audit_outbox_path()
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            return
-        if db is None:
-            from extensions import db as _db
+        """Replay queued audit rows; keep only the ones that still fail.
 
-            db = _db
-        if text is None:
-            from sqlalchemy import text as _text
-
-            text = _text
-        pending: list[str] = []
-        with open(path, encoding="utf-8") as f:
-            lines = [line for line in f if line.strip()]
-        insert = text(
-            "INSERT INTO audit_logs "
-            "(tenant_id, user_id, action, table_name, record_id, changes, ip_address, user_agent, created_at) "
-            "VALUES (:tenant_id, :user_id, :action, :table_name, :record_id, :changes, :ip_address, :user_agent, :created_at)"
+        The ``WHERE NOT EXISTS`` guard makes replay idempotent even if a worker
+        died after inserting but before dropping its claim: the same natural
+        key can never produce a second row.
+        """
+        cls._flush_outbox(
+            _AUDIT_OUTBOX_KIND,
+            insert_sql=(
+                "INSERT INTO audit_logs "
+                "(tenant_id, user_id, action, table_name, record_id, changes, ip_address, user_agent, created_at) "
+                "SELECT :tenant_id, :user_id, :action, :table_name, :record_id, :changes, "
+                ":ip_address, :user_agent, :created_at "
+                "WHERE NOT EXISTS (SELECT 1 FROM audit_logs WHERE action = :action "
+                "AND table_name IS NOT DISTINCT FROM :table_name "
+                "AND record_id IS NOT DISTINCT FROM :record_id "
+                "AND tenant_id IS NOT DISTINCT FROM :tenant_id "
+                "AND user_id IS NOT DISTINCT FROM :user_id "
+                "AND created_at = :created_at)"
+            ),
+            normalize=lambda row: {
+                **row,
+                "created_at": (
+                    datetime.fromisoformat(str(row["created_at"])) if row.get("created_at") else datetime.now(UTC)
+                ),
+            },
+            db=db,
+            text=text,
         )
-        for line in lines:
-            try:
-                row = json.loads(line)
-                created = row.pop("created_at", None)
-                row["created_at"] = datetime.fromisoformat(created) if created else datetime.now(UTC)
-                with db.engine.connect() as conn:
-                    conn.execute(insert, row)
-                    conn.commit()
-            except Exception:
-                pending.append(line)
-        with open(path, "w", encoding="utf-8") as f:
-            for line in pending:
-                f.write(line if line.endswith("\n") else line + "\n")
+
+    @classmethod
+    def _flush_error_outbox(cls, *, db=None, text=None) -> None:
+        """Replay queued error rows with the same idempotent single commit."""
+        cls._flush_outbox(
+            _ERROR_OUTBOX_KIND,
+            insert_sql=(
+                "INSERT INTO error_audit_logs ("
+                "fingerprint, occurrence_count, first_seen_at, last_seen_at, "
+                "level, category, source, message, exception_type, "
+                "stack_trace, request_id, url, method, ip_address, user_agent, "
+                "environment, app_version, user_id, username, tenant_id, request_data, "
+                "is_resolved, created_at) "
+                "SELECT :fingerprint, 1, :now, :now, "
+                ":level, :category, :source, :message, :exception_type, "
+                ":stack_trace, :request_id, :url, :method, :ip_address, :user_agent, "
+                ":environment, :app_version, :user_id, :username, :tenant_id, :request_data, "
+                ":is_resolved, :now "
+                "WHERE NOT EXISTS (SELECT 1 FROM error_audit_logs WHERE fingerprint = :fingerprint "
+                "AND request_id IS NOT DISTINCT FROM :request_id "
+                "AND first_seen_at = :now)"
+            ),
+            normalize=lambda row: {**row, "now": datetime.fromisoformat(str(row["now"]))},
+            db=db,
+            text=text,
+        )
 
     #  AUDIT QUERIES
 
@@ -1532,6 +1816,11 @@ class LoggingCore:
             extra={"user": user, "ip": ip},
         )
 
+        # A security row must never own a commit boundary: a caller may be
+        # midway through a business transaction, and a helper that commits here
+        # would publish its half-finished work. Flush only; the caller commits.
+        # Persistence failures are logged with the traceback and re-raised — a
+        # silently dropped security alert is worse than a visible failure.
         try:
             from extensions import db
             from models.security_alert import SecurityAlert
@@ -1545,13 +1834,10 @@ class LoggingCore:
                 username=str(user),
             )
             db.session.add(alert)
-            with atomic_transaction("log_security"):
-                db.session.flush()
+            db.session.flush()
         except Exception:
-            current_app.logger.exception(
-                "Failed to persist security alert for %s",
-                event_type,
-            )
+            logger.error("Failed to persist security alert for %s", event_type, exc_info=True)
+            raise
 
         if severity in ("critical", "high"):
             cls.log_error(
@@ -1583,7 +1869,7 @@ class LoggingCore:
         extra: dict[str, Any] | None = None,
         user: str = "-",
         ip: str = "-",
-    ) -> int | None:
+    ) -> _DeliveryResult:
         """Record a security event (failed login, permission denial, rate
         limit, CSRF failure, tenant-isolation violation, suspicious
         activity, ...) into the unified audit log."""
@@ -1611,7 +1897,7 @@ class LoggingCore:
         extra: dict[str, Any] | None = None,
         tenant_id: int | None = None,
         user_id: int | None = None,
-    ) -> int | None:
+    ) -> _DeliveryResult:
         """Record a financial / accounting event (GL posting failure, balance
         mismatch, reconciliation failure, negative balance, stock-valuation
         anomaly, ...) into the unified audit log."""
@@ -1638,7 +1924,7 @@ class LoggingCore:
         exception: BaseException | None = None,
         extra: dict[str, Any] | None = None,
         tenant_id: int | None = None,
-    ) -> int | None:
+    ) -> _DeliveryResult:
         """Record a database event (connection failure, constraint
         violation, migration failure, schema drift, ...) into the unified
         audit log."""
@@ -1663,7 +1949,7 @@ class LoggingCore:
         source: str = "migration",
         exception: BaseException | None = None,
         extra: dict[str, Any] | None = None,
-    ) -> int | None:
+    ) -> _DeliveryResult:
         """Record a schema-migration event (a failed upgrade, a drift between
         the model and the database, a missing concept in the allow-list, ...)."""
         return cls.log_database_event(
@@ -2111,8 +2397,14 @@ class LoggingCore:
                 user.login_attempts = (user.login_attempts or 0) + 1
                 if user.login_attempts >= 5:
                     user.locked_until = datetime.now(UTC) + timedelta(minutes=15)
-            with atomic_transaction("track_login_attempt"):
+            # Callers (auth routes) own the transaction boundary. A helper that
+            # commits here would publish their LoginHistory/AuditLog rows early;
+            # on failure re-raise so a lockout counter is never silently lost.
+            try:
                 db.session.flush()
+            except Exception:
+                logger.error("Failed to persist login attempt for %s", username, exc_info=True)
+                raise
 
     @classmethod
     def get_security_events(cls, user_id: int | None = None, days: int = 30, tenant_id=None) -> list:

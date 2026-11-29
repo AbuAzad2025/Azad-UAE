@@ -6,8 +6,8 @@ Targets (production lines):
   empty (33-34).
 - build: industry-tree exception fallback (77-84), per-account error capture
   (116-117), cleanup_extra deactivation with liquidity_kind guard (124-128),
-  commit True atomic arc (138-141) vs commit False flush arc (142-143),
-  accounts exposure (147).
+  flush-only arc (138-147; commit is deprecated/ignored, never commits),
+  accounts exposure (151).
 - _process_account update arcs: reactivate inactive (174-176), name/name_ar
   (179-185), type (187-189), header conversion (191-195), level (197-199),
   contra non-bool guard (201-204), parent via processed (211-212) vs via
@@ -80,7 +80,7 @@ class TestBuildArcs:
         second = GLTreeBuilder.build(sample_tenant.id, commit=False)
         assert second["errors"] == []
 
-    def test_build_commit_true_atomic(self, db_session, sample_tenant, sample_gl_accounts):
+    def test_build_commit_true_accepted(self, db_session, sample_tenant, sample_gl_accounts):
         report = GLTreeBuilder.build(sample_tenant.id, commit=True)
         assert report["tenant_id"] == sample_tenant.id
 

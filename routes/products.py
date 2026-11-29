@@ -385,44 +385,61 @@ def import_products():
         flash(gettext("تم بدء الاستيراد في الخلفية. يمكنك متابعة التقدم من صفحة المهام."), "info")
         return redirect(url_for("products.import_jobs"))
 
-    # Synchronous import (for smaller files or dry-run)
-    with atomic_transaction("product_import_sync"):
-        service = ProductImportService(tid, current_user.id)
-        if template_id:
-            template = ProductImportTemplate.query.filter_by(id=template_id, tenant_id=tid).first()
-            if template:
-                service.set_template(template)
+    # Synchronous import (for smaller files or dry-run). Commit the job first:
+    # the import boundary below rolls the whole session back on failure, so the
+    # failure can only be recorded against a job row that survives the rollback.
+    with atomic_transaction("import_job_create_sync"):
+        db.session.flush()
 
-        job.original_filename = file.filename or filename
-        job.update_existing = update_existing
+    try:
+        with atomic_transaction("product_import_sync"):
+            service = ProductImportService(tid, current_user.id)
+            if template_id:
+                template = ProductImportTemplate.query.filter_by(id=template_id, tenant_id=tid).first()
+                if template:
+                    service.set_template(template)
 
-        try:
+            job.original_filename = file.filename or filename
+            job.update_existing = update_existing
+
             results = service.run_import(
                 file_content=file_content,
                 filename=file.filename or filename,
                 job=job,
                 update_existing=update_existing,
             )
+    except Exception as e:
+        current_app.logger.error("product import failed: %s", e, exc_info=True)
+        # The boundary above rolled back every product, stock movement and job
+        # progress update from this attempt. Record the failure in a SEPARATE
+        # boundary, the same way the Celery task's import_task_fail path does.
+        with atomic_transaction("import_sync_fail"):
+            try:
+                ImportJobService.fail_job(job.id, str(e))
+            except Exception as record_error:
+                # The job row can be absent (an already-deleted job or a
+                # duplicate-detection result). Never let recording the failure
+                # mask the user-facing handling of the original error.
+                current_app.logger.warning("could not record failure for import job %s: %s", job.id, record_error)
+        flash(gettext("حدث خطأ أثناء معالجة الملف: يرجى التأكد من صحة البيانات وإعادة المحاولة."), "danger")
+        return redirect(url_for("products.import_products"))
 
-            if results.get("dry_run"):
-                flash(gettext("معاينة الاستيراد جاهزة. راجع النتائج قبل التنفيذ الفعلي."), "info")
-                return render_template("products/import_preview.html", preview=results["preview"], job=job)
+    # Present the outcome only after the boundary committed. A presentation
+    # error must not be mistaken for a failed import and roll work back.
+    if results.get("dry_run"):
+        flash(gettext("معاينة الاستيراد جاهزة. راجع النتائج قبل التنفيذ الفعلي."), "info")
+        return render_template("products/import_preview.html", preview=results["preview"], job=job)
 
-            if results["success"] > 0:
-                flash(gettext(f"تم استيراد {results['success']} منتج بنجاح."), "success")
+    if results["success"] > 0:
+        flash(gettext(f"تم استيراد {results['success']} منتج بنجاح."), "success")
 
-            if results["errors"] > 0:
-                flash(
-                    gettext(f"لم يتم استيراد {results['errors']} منتج. يرجى مراجعة البيانات والمحاولة مرة أخرى."),
-                    "warning",
-                )
+    if results["errors"] > 0:
+        flash(
+            gettext(f"لم يتم استيراد {results['errors']} منتج. يرجى مراجعة البيانات والمحاولة مرة أخرى."),
+            "warning",
+        )
 
-            return redirect(url_for("products.import_job_detail", job_id=job.id))
-
-        except Exception as e:
-            current_app.logger.error("product import failed: %s", e, exc_info=True)
-            flash(gettext("حدث خطأ أثناء معالجة الملف: يرجى التأكد من صحة البيانات وإعادة المحاولة."), "danger")
-            return redirect(url_for("products.import_products"))
+    return redirect(url_for("products.import_job_detail", job_id=job.id))
 
 
 @products_bp.route("/import-grid", methods=["POST"])
@@ -438,6 +455,7 @@ def import_grid():
 
     count = 0
     errors = 0
+    error_rows: list[int] = []
 
     tid = get_active_tenant_id(current_user)
     warehouse = ProductService.get_default_warehouse(tid)
@@ -448,6 +466,10 @@ def import_grid():
             if not name:
                 continue
 
+            # One savepoint per row: if the stock/GL work fails after the
+            # product was flushed, rolling the savepoint back removes the
+            # half-written product instead of committing it with zero stock.
+            savepoint = db.session.begin_nested()
             try:
                 price = float(prices[i]) if i < len(prices) and prices[i] else 0.0
                 cost = float(costs[i]) if i < len(costs) and costs[i] else 0.0
@@ -479,10 +501,15 @@ def import_grid():
                         warehouse_id=warehouse.id if warehouse else None,
                     )
 
+                savepoint.commit()
                 count += 1
             except Exception as e:
+                savepoint.rollback()
                 errors += 1
-                current_app.logger.error("grid import row %s failed: %s", count, e, exc_info=True)
+                error_rows.append(i + 1)
+                current_app.logger.error(
+                    "grid import row %s failed: %s (failed rows: %s)", i + 1, e, error_rows, exc_info=True
+                )
 
     if count > 0:
         flash(gettext(f"تم إضافة {count} منتج بنجاح."), "success")
