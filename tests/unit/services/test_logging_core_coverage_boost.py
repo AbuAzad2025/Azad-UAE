@@ -85,7 +85,12 @@ class TestHelpers:
             patch("flask_login.current_user", user),
         ):
             ctx = lc._get_request_context()
-        assert ctx["url"] == "http://localhost/api/x"
+        # The host comes from the app's SERVER_NAME, which differs between
+        # local and CI configs; what matters is that the query string (which
+        # can carry tokens) is stripped and the path survives.
+        assert ctx["url"].startswith("http://")
+        assert ctx["url"].endswith("/api/x")
+        assert "token" not in ctx["url"] and "SECRET" not in ctx["url"]
         assert ctx["method"] == "GET"
         assert ctx["ua"] == "UA" and ctx["ip"] == "1.2.3.4"
         assert ctx["user_id"] == 42 and ctx["username"] == "user" and ctx["tenant_id"] == 7

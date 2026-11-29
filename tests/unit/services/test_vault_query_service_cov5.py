@@ -22,5 +22,9 @@ def test_get_any_donation_missing_raises():
 def test_purchases_paginated_bad_sort():
     from services.vault_query_service import VaultQueryService
 
-    out = VaultQueryService.purchases_paginated_v2(1, 10, sort_by="nope")
+    # Force an empty result set so the assertion does not depend on whatever
+    # package purchases other tests in the same database happened to create;
+    # the unknown sort_by still exercises the no-order_by branch.
+    out = VaultQueryService.purchases_paginated_v2(1, 10, status="__no_such_status__", sort_by="nope")
     assert out.total == 0
+    assert out.items == []

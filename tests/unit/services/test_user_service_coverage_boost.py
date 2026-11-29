@@ -201,7 +201,9 @@ class TestListAndLookupContext:
 class TestTotpFallbacks:
     def test_provisioning_uri_prefers_email(self):
         user = MagicMock(
-            totp_secret="JBSWY3DPEHPK3PXP",
+            # 32 base32 chars = 160 bits: pyotp >= 8 rejects secrets below
+            # 112 bits after decoding, older versions accept any length.
+            totp_secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
             email="totp@example.com",
             username="fallback-user",
         )
