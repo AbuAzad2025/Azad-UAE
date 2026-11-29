@@ -100,7 +100,7 @@ class AzadPlatformFeeService:
             rows = query.all()
             return rows if isinstance(rows, list) else []
 
-        import random
+        import secrets
         import time
 
         from sqlalchemy.exc import IntegrityError, OperationalError
@@ -134,7 +134,9 @@ class AzadPlatformFeeService:
                     attempt,
                     _MAX_LOCK_RETRIES,
                 )
-                time.sleep(_BASE_LOCK_RETRY_DELAY * (2 ** (attempt - 1)) + random.uniform(0, 0.05))
+                # Jitter only prevents a thundering herd; SystemRandom keeps
+                # Bandit's B311 happy and costs nothing at this call rate.
+                time.sleep(_BASE_LOCK_RETRY_DELAY * (2 ** (attempt - 1)) + secrets.SystemRandom().uniform(0, 0.05))
         raise RuntimeError("Failed to acquire platform fee row lock")  # pragma: no cover
 
     @staticmethod
