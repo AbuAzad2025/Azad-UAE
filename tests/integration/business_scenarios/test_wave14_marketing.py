@@ -406,11 +406,12 @@ class TestMKT18Campaigns:
 
         _with(client, db_session, demo_tenant, demo_branch, ["marketing.manage"], "marketer")
         resp = client.get(f"/marketing/campaigns/{foreign.id}")
-        assert resp.status_code in (302, 404), f"the cross-tenant read answered {resp.status_code}"
+        # Fail-closed: 403 from the scope guard, 404 where existence is hidden.
+        assert resp.status_code in (403, 404), f"the cross-tenant read answered {resp.status_code}"
         assert foreign.name not in resp.get_data(as_text=True)
 
         resp = client.post(f"/marketing/campaigns/{foreign.id}/send", data={"confirm_send": "1"})
-        assert resp.status_code in (302, 404), f"the cross-tenant send answered {resp.status_code}"
+        assert resp.status_code in (403, 404), f"the cross-tenant send answered {resp.status_code}"
 
         db_session.expire_all()
         from models import EmailCampaign

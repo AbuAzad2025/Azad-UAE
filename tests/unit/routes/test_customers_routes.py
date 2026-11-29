@@ -138,8 +138,12 @@ class TestCustomersCrud:
         )
 
         resp = client.get(f"/customers/{customer.id}")
-        # tenant_get_or_404 returns 404 for cross-tenant access
-        assert resp.status_code == 404
+        # W5C: a cross-tenant hit is refused loudly (TenantIsolationError -> 403)
+        # rather than silently reported as a missing row.
+        assert resp.status_code == 403
+        # Fail closed: none of the foreign customer's data reaches the caller.
+        assert b"Out of Scope" not in resp.data
+        assert b"oos@example.com" not in resp.data
 
     def test_edit_get(self, auth_client, test_factory):
         client = auth_client
@@ -317,8 +321,8 @@ class TestCustomersApi:
         )
 
         resp = client.get(f"/customers/{customer.id}/balance")
-        # tenant_get_or_404 returns 404 for cross-tenant access
-        assert resp.status_code == 404
+        # W5C: fail-closed cross-tenant refusal, never a silent not-found.
+        assert resp.status_code == 403
 
     def test_customer_sales(self, auth_client, test_factory, sample_user):
         client = auth_client
@@ -415,8 +419,8 @@ class TestCustomersStatement:
         )
 
         resp = client.get(f"/customers/{customer.id}/statement")
-        # tenant_get_or_404 returns 404 for cross-tenant access
-        assert resp.status_code == 404
+        # W5C: fail-closed cross-tenant refusal, never a silent not-found.
+        assert resp.status_code == 403
 
     def test_export_excel(self, auth_client, test_factory):
         client = auth_client
@@ -565,8 +569,10 @@ class TestCustomersCoverageGaps:
         )
 
         resp = client.get(f"/customers/{customer.id}")
-        # tenant_get_or_404 returns 404 for cross-tenant access
-        assert resp.status_code == 404
+        # W5C: fail-closed cross-tenant refusal, never a silent not-found.
+        assert resp.status_code == 403
+        assert b"OOS View" not in resp.data
+        assert b"oos@view.com" not in resp.data
 
     def test_edit_out_of_scope(self, auth_client, test_factory):
         client = auth_client
@@ -580,8 +586,10 @@ class TestCustomersCoverageGaps:
         )
 
         resp = client.get(f"/customers/{customer.id}/edit")
-        # tenant_get_or_404 returns 404 for cross-tenant access
-        assert resp.status_code == 404
+        # W5C: fail-closed cross-tenant refusal, never a silent not-found.
+        assert resp.status_code == 403
+        assert b"OOS Edit" not in resp.data
+        assert b"oos@edit.com" not in resp.data
 
     def test_edit_currency_fallback(self, auth_client, test_factory):
         client = auth_client
@@ -639,8 +647,10 @@ class TestCustomersCoverageGaps:
         )
 
         resp = client.post(f"/customers/{customer.id}/delete", follow_redirects=True)
-        # tenant_get_or_404 returns 404 for cross-tenant access
-        assert resp.status_code == 404
+        # W5C: fail-closed cross-tenant refusal, never a silent not-found.
+        assert resp.status_code == 403
+        assert b"OOS Delete" not in resp.data
+        assert b"oos@del.com" not in resp.data
 
     def test_view_with_branch_scope(self, auth_client, db_session, test_factory, sample_user):
         from models import Branch

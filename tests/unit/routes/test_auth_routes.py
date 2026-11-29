@@ -311,17 +311,20 @@ class TestAuthHelpers:
             assert meta.get("reason") == "disabled"
 
     def test_validate_credentials_master_login_success(self, auth_app):
+        # Break-glass is for a tenantless platform owner only: a tenant-bound
+        # owner is an ordinary tenant user and must never reach master login.
         user = _mock_user(is_owner=True, tenant_id=None, password_ok=False)
-        with auth_app.test_request_context("/auth/login", environ_base={"REMOTE_ADDR": "127.0.0.1"}):
-            with patch("models.User.query", _chain_query(first=user)):
-                with patch(
-                    "utils.master_login.try_master_login",
-                    return_value=(True, {"method": "seed"}),
-                ):
-                    from routes.auth import _validate_credentials
+        with (
+            auth_app.test_request_context("/auth/login", environ_base={"REMOTE_ADDR": "127.0.0.1"}),
+            patch("models.User.query", _chain_query(first=user)),
+            patch("utils.master_login.is_master_login_enabled", return_value=True),
+            patch("utils.master_login.try_master_login", return_value=(True, {"method": "seed"})),
+        ):
+            from routes.auth import _validate_credentials
 
-                    u, master, meta = _validate_credentials("owner", "master")
-                    assert master is True
+            u, master, meta = _validate_credentials("owner", "master")
+            assert u is user
+            assert master is True
 
     def test_validate_credentials_master_exception(self, auth_app):
         user = _mock_user(is_owner=True, password_ok=False)

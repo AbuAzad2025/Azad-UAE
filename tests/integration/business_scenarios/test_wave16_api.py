@@ -122,6 +122,27 @@ def _envelope(resp):
     return body
 
 
+def _report_api_paths(db_session, tenant, branch):
+    """Point the id-bearing report paths at rows of the caller's own tenant.
+
+    A literal ``/products/1/info`` may name another tenant's product, which a
+    fail-closed scope guard now refuses with 403. That refusal is correct, but
+    it does not test the envelope of a reachable endpoint, so build the ids
+    from the scenario tenant instead.
+    """
+    from tests.factories import ProductFactory, WarehouseFactory
+
+    product = ProductFactory(tenant=tenant, tenant_id=tenant.id)
+    warehouse = WarehouseFactory(tenant=tenant, tenant_id=tenant.id, branch=branch, branch_id=branch.id)
+    db_session.commit()
+    return [
+        path.replace("/warehouses/1/products", f"/warehouses/{warehouse.id}/products").replace(
+            "/products/1/info", f"/products/{product.id}/info"
+        )
+        for path in REPORT_API_PATHS
+    ]
+
+
 class TestAPI01ThePublicEdge:
     """API-01 to API-05: what answers to anybody."""
 
@@ -178,11 +199,13 @@ class TestAPI06TheReadGuards:
     def test_every_read_endpoint_answers_the_envelope(self, client, db_session, demo_tenant, demo_branch):
         """API-09. One shape for every answer."""
         _with(client, db_session, demo_tenant, demo_branch, ["view_reports"], "reporter")
-        for path in REPORT_API_PATHS:
+        for path in _report_api_paths(db_session, demo_tenant, demo_branch):
             resp = client.get(path)
-            assert resp.status_code in (200, 404), f"{path} answered {resp.status_code}"
-            if resp.status_code == 200:
-                _envelope(resp)
+            # 403/404 are fail-closed refusals, never a payload for this tenant.
+            assert resp.status_code in (200, 403, 404), f"{path} answered {resp.status_code}"
+            body = _envelope(resp)
+            if resp.status_code != 200:
+                assert body.get("success") is False, f"{path} refused but answered as a success: {body}"
 
     def test_the_read_endpoints_answer_json(self, client, db_session, demo_tenant, demo_branch):
         """API-10."""

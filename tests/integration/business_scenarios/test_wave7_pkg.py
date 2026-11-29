@@ -163,7 +163,26 @@ class TestPKG01PackageCrud:
         the assertion that keeps the new two-step setup honest - without it a
         helper that silently creates the vault would hide the distinction.
         """
+        from sqlalchemy import text
+
         from models import PaymentVault
+
+        # An earlier scenario's ``_unlock`` plants the platform vault through a
+        # route that commits inside ``atomic_transaction``. That commit escapes
+        # this suite's per-test savepoint, so the row survives into this test.
+        # Establish the precondition this contract is actually about - an owner
+        # facing an absent vault - by clearing it and the rows that reference it
+        # (their FKs are RESTRICT), rather than depending on test order.
+        platform_ids = db_session.execute(text("SELECT id FROM payment_vault WHERE tenant_id IS NULL"))
+        for vault_id in platform_ids.scalars().all():
+            for statement in (
+                "DELETE FROM payment_logs WHERE vault_id = :vault_id",
+                "DELETE FROM payment_transactions WHERE vault_id = :vault_id",
+                "DELETE FROM azad_platform_fees WHERE vault_id = :vault_id",
+            ):
+                db_session.execute(text(statement), {"vault_id": vault_id})
+            db_session.execute(text("DELETE FROM payment_vault WHERE id = :vault_id"), {"vault_id": vault_id})
+        db_session.commit()
 
         assert PaymentVault.get_platform_vault() is None
         resp = client.post("/payment-vault/unlock", data={"vault_password": "Vault-Pass-123"}, follow_redirects=True)

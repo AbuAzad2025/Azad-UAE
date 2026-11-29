@@ -529,9 +529,12 @@ class TestSystemInitWave10:
         session.add.assert_not_called()
 
     def test_owner_role_exists_skips_creation(self, clean_app):
-        role = MagicMock(slug="owner", permissions=[])
+        # The seeder only fills a missing/empty permission set; an existing
+        # owner role that already carries every catalogue code is left alone.
+        perm = MagicMock(code="admin")
+        role = MagicMock(slug="owner", permissions=[perm])
         perm_query = MagicMock()
-        perm_query.all.return_value = [MagicMock(code="admin")]
+        perm_query.all.return_value = [perm]
         role_query = MagicMock()
         role_query.filter_by.return_value.first.return_value = role
         with (

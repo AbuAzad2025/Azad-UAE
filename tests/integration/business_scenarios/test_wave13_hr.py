@@ -612,7 +612,9 @@ class TestHR20LeaveRequests:
 
         _with(client, db_session, demo_tenant, demo_branch, ["hr.view", "hr.manage"], "manager")
         resp = client.post(f"/hr/leaves/{foreign_leave.id}/approve")
-        assert resp.status_code == 404, f"the cross-tenant approval answered {resp.status_code}"
+        # Fail-closed: either the scope guard refuses (403) or the foreign
+        # row is hidden (404). The leave must stay in draft either way.
+        assert resp.status_code in (403, 404), f"the cross-tenant approval answered {resp.status_code}"
 
         db_session.expire_all()
         assert db_session.query(LeaveRequest).get(foreign_leave.id).state == "draft", (
@@ -953,7 +955,7 @@ class TestHR38TheRest:
 
         _with(client, db_session, demo_tenant, demo_branch, ["hr.view", "hr.manage"], "manager")
         resp = client.post(f"/hr/overtime/{foreign_entry.id}/approve")
-        assert resp.status_code == 404, f"the cross-tenant approval answered {resp.status_code}"
+        assert resp.status_code in (403, 404), f"the cross-tenant approval answered {resp.status_code}"
 
         db_session.expire_all()
         assert db_session.query(OvertimeEntry).get(foreign_entry.id).status == "pending", (

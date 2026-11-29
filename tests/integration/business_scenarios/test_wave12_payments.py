@@ -967,10 +967,16 @@ class TestPAY27ArchiveAndRestore:
         _payer(client, db_session, sample_tenant, sample_branch)
 
         resp = client.post(f"/payments/receipts/{foreign_id}/archive", follow_redirects=False)
-        # tenant_get_or_404 runs BEFORE the scope check, so a foreign receipt
-        # answers 404 (existence hidden) not 403. That is the correct security
-        # behavior: no leakage of other tenants' data.
-        assert resp.status_code == 404, f"a branch operator reached another tenant's receipt: {resp.status_code}"
+        # Fail-closed refusal: the scope guard answers 403, or the tenant
+        # lookup hides the row with 404. Either way the archive must not run.
+        assert resp.status_code in (403, 404), f"a branch operator reached another tenant's receipt: {resp.status_code}"
+        from models import ArchivedRecord, Receipt
+
+        db_session.expire_all()
+        assert db_session.get(Receipt, foreign_id) is not None, "the foreign receipt was archived away"
+        assert (
+            db_session.query(ArchivedRecord).filter_by(table_name="receipts", record_id=foreign_id).first() is None
+        ), "the foreign archive request archived another tenant's receipt"
 
     def test_deleting_an_unlinked_receipt_purges_it(self, client, db_session, sample_tenant, sample_branch):
         """PAY-33. No links means the row is genuinely removable.
@@ -1038,9 +1044,13 @@ class TestPAY27ArchiveAndRestore:
         _payer(client, db_session, sample_tenant, sample_branch)
 
         resp = client.post(f"/payments/receipts/{foreign_id}/delete", follow_redirects=False)
-        # Same reason as archive: tenant_get_or_404 returns 404 before the
-        # scope check, so 404 is the correct refusal.
-        assert resp.status_code == 404, f"a branch operator deleted another tenant's receipt: {resp.status_code}"
+        # Same refusal contract as archive: 403 from the scope guard or 404
+        # from the tenant lookup. The row itself must survive.
+        assert resp.status_code in (403, 404), f"a branch operator deleted another tenant's receipt: {resp.status_code}"
+        from models import Receipt
+
+        db_session.expire_all()
+        assert db_session.get(Receipt, foreign_id) is not None, "the foreign delete purged another tenant's receipt"
 
     def test_the_payment_delete_route_answers_for_a_live_payment(
         self, client, db_session, sample_tenant, sample_branch
@@ -1430,7 +1440,11 @@ class TestPAY52ReceiptDelete:
         _payer(client, db_session, sample_tenant, sample_branch)
 
         resp = client.post(f"/payments/receipts/{foreign_id}/delete", follow_redirects=False)
-        assert resp.status_code == 404, f"a branch operator deleted another tenant's receipt: {resp.status_code}"
+        assert resp.status_code in (403, 404), f"a branch operator deleted another tenant's receipt: {resp.status_code}"
+        from models import Receipt
+
+        db_session.expire_all()
+        assert db_session.get(Receipt, foreign_id) is not None, "the foreign delete purged another tenant's receipt"
 
 
 class TestPAY54PaymentDelete:
@@ -1516,7 +1530,11 @@ class TestPAY54PaymentDelete:
         _payer(client, db_session, sample_tenant, sample_branch)
 
         resp = client.post(f"/payments/payments/{foreign_id}/delete", follow_redirects=False)
-        assert resp.status_code == 404, f"a branch operator deleted another tenant's payment: {resp.status_code}"
+        assert resp.status_code in (403, 404), f"a branch operator deleted another tenant's payment: {resp.status_code}"
+        from models import Payment
+
+        db_session.expire_all()
+        assert db_session.get(Payment, foreign_id) is not None, "the foreign delete purged another tenant's payment"
 
 
 class TestPAY57PaymentPrint:

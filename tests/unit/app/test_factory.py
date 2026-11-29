@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
-from werkzeug.exceptions import Forbidden
 
 
 @contextmanager
@@ -307,7 +306,12 @@ class TestFactoryRoutes:
 
             app.register_blueprint(sales_bp)
             with app.test_request_context("/sales/"):
+                # W5C: an authenticated non-owner with no resolvable tenant must
+                # fail closed with the explicit isolation error, not a generic
+                # HTTP abort.
+                from utils.tenant_orm import TenantIsolationError
+
                 for func in app.before_request_funcs[None]:
                     if func.__name__ == "before_request":
-                        with pytest.raises(Forbidden):
+                        with pytest.raises(TenantIsolationError):
                             func()

@@ -353,9 +353,14 @@ class TestQOT12CreateAndUpdate:
         payload = _form_payload(db_session, sample_tenant, sample_customer, sample_product, sample_branch)
         before = db_session.query(Quotation).filter_by(tenant_id=sample_tenant.id).count()
 
-        resp = client.post("/quotations/create", data=payload, follow_redirects=True)
-        assert resp.status_code == 200, f"quotation create answered {resp.status_code}"
+        # Assert at the create boundary. The detail page the form redirects to
+        # applies its own tenant/branch scope, so following the redirect would
+        # turn an otherwise successful create into a 404 for an out-of-scope id.
+        resp = client.post("/quotations/create", data=payload, follow_redirects=False)
+        assert resp.status_code == 302, f"quotation create answered {resp.status_code}"
+        assert "/quotations/" in resp.headers.get("Location", ""), "create did not redirect to the new quotation"
 
+        db_session.expire_all()
         after = db_session.query(Quotation).filter_by(tenant_id=sample_tenant.id).count()
         assert after == before + 1, f"the quotation was not created ({before} -> {after})"
 

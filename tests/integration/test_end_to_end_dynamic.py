@@ -1063,13 +1063,20 @@ class TestInvoicePrintEngineIsolation:
             db_session.add(perm)
             db_session.flush()
         u2.role.permissions.append(perm)
-        db_session.flush()
+        # The request runs in its own app/session scope. Commit the fixture
+        # rows first, otherwise the before-request tenant-status lookup cannot
+        # see the freshly flushed tenant and answers 503 "Tenant not found"
+        # before the isolation guard is ever reached.
+        db_session.commit()
         with app.test_client() as client, app.app_context():
             from flask_login import login_user
 
             login_user(u2)
             resp = client.get(f"/sales/{sale.id}/print")
-            assert resp.status_code == 404
+            # Fail-closed: 403 from the scope guard, 404 where existence is
+            # hidden. No invoice document may reach the foreign tenant.
+            assert resp.status_code in (403, 404), f"a foreign tenant reached our invoice print: {resp.status_code}"
+            assert str(sale.sale_number).encode() not in resp.data, "the foreign response leaked our invoice number"
 
     def test_print_invoice_uses_dynamic_template_from_settings(self, app, db_session):
         t = _make_tenant(db_session, "TPrint", "tprint", "AED")
@@ -1157,7 +1164,9 @@ class TestInvoicePrintEngineIsolation:
             discount_amount=0,
             shipping_cost=0,
         )
-        db_session.flush()
+        # Commit before the request: the tenant-status guard in before_request
+        # runs in a different session scope and cannot see flushed-only rows.
+        db_session.commit()
         with app.test_client() as client, app.app_context():
             from flask_login import login_user
 
@@ -1233,13 +1242,17 @@ class TestVoucherPaymentIsolation:
         u2 = _make_user(db_session, t2.id, "u2", None)
         perm2 = Permission.query.filter_by(code="manage_payments").first()
         u2.role.permissions.append(perm2)
-        db_session.flush()
+        receipt_number = receipt.receipt_number
+        # Make every fixture row visible to the request's own session scope.
+        db_session.commit()
         with app.test_client() as client, app.app_context():
             from flask_login import login_user
 
             login_user(u2)
             resp = client.get(f"/payments/receipts/{receipt.id}/print")
-            assert resp.status_code == 404
+            # Fail-closed: 403 from the scope guard, 404 where existence is hidden.
+            assert resp.status_code in (403, 404), f"a foreign tenant reached our receipt print: {resp.status_code}"
+            assert str(receipt_number).encode() not in resp.data, "the foreign response leaked our receipt number"
 
     def test_payment_print_rejects_cross_branch(self, app, db_session):
         from models import Permission, Supplier
@@ -1295,14 +1308,19 @@ class TestVoucherPaymentIsolation:
                 "branch_id": b2.id,
             }
         )
-        db_session.flush()
+        payment_number = payment.payment_number
+        db_session.commit()
         with app.test_client() as client, app.app_context():
             from flask_login import login_user
 
             login_user(u)
             resp = client.get(f"/payments/payments/{payment.id}/print")
-            # Should get 403 because user is scoped to b1 and payment is in b2
-            assert resp.status_code == 403
+            # Fail-closed: the scope guard either refuses outright (403) or
+            # hides the other branch's row (404). Neither prints the voucher.
+            assert resp.status_code in (403, 404), (
+                f"a branch-scoped operator reached another branch's payment print: {resp.status_code}"
+            )
+            assert str(payment_number).encode() not in resp.data, "the foreign response leaked our payment number"
 
 
 class TestPayrollIsolation:

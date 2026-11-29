@@ -569,8 +569,10 @@ class TestEXP20ArchiveRoundTrip:
         _login(client, intruder)
 
         resp = client.post(f"/expenses/{row.id}/archive", follow_redirects=True)
-        assert resp.status_code in (302, 404), (
-            f"a foreign tenant archived our expense and got {resp.status_code} on {resp.request.path}"
+        # The fail-closed scope guard refuses a foreign tenant with 403; older
+        # builds hid the row with 404. Either way the archive must not happen.
+        assert resp.status_code in (403, 404), (
+            f"a foreign tenant was not refused archiving our expense: {resp.status_code} on {resp.request.path}"
         )
         db_session.expire_all()
         assert (

@@ -514,7 +514,8 @@ class TestUSR25TheBranches:
 
         _admin(client, db_session, demo_tenant, demo_branch)
         resp = client.post(f"/branches/edit/{foreign.id}", data={"name": "Hijacked", "code": foreign.code})
-        assert resp.status_code in (302, 404), f"the cross-tenant edit answered {resp.status_code}"
+        # Fail-closed: 403 from the scope guard, 404 where existence is hidden.
+        assert resp.status_code in (403, 404), f"the cross-tenant edit answered {resp.status_code}"
 
         db_session.expire_all()
         assert db_session.query(Branch).get(foreign.id).name == "Foreign Branch"

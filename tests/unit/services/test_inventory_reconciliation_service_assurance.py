@@ -9,6 +9,32 @@ from unittest.mock import MagicMock
 import pytest
 
 
+def _patch_session_get(mocker, **overrides):
+    """Patch ``db.session.get`` only for the models a test actually stubs.
+
+    ``build_report`` also resolves the inventory account through
+    ``GLService.get_account_code_for_concept``. That resolver loads the mapped
+    ``GLAccount`` explicitly with ``db.session.get`` and refuses to invent an
+    account code when it gets ``None``. A blanket mock therefore turns a
+    variance-only unit test into a ``GLMappingError``. Delegate every model
+    that is not being stubbed to the real getter so the chart resolves.
+    """
+    from extensions import db
+
+    real_get = db.session.get
+
+    def _get(model, pk):
+        name = getattr(model, "__name__", model)
+        if name in overrides:
+            return overrides[name]
+        return real_get(model, pk)
+
+    return mocker.patch(
+        "services.inventory_reconciliation_service.db.session.get",
+        side_effect=_get,
+    )
+
+
 class TestDateBounds:
     """_date_bound / _date_bounds — UI filter normalization."""
 
@@ -165,17 +191,7 @@ class TestBuildReport:
         warehouse = MagicMock()
         warehouse.name = "Main WH"
 
-        def _session_get(model, pk):
-            if getattr(model, "__name__", model) == "Product":
-                return product
-            if getattr(model, "__name__", model) == "Warehouse":
-                return warehouse
-            return None
-
-        mocker.patch(
-            "services.inventory_reconciliation_service.db.session.get",
-            side_effect=_session_get,
-        )
+        _patch_session_get(mocker, Product=product, Warehouse=warehouse)
         mocker.patch(
             "services.inventory_reconciliation_service.InventoryReconciliationService._movement_net_qty",
             return_value=Decimal("100.005"),
@@ -229,10 +245,7 @@ class TestBuildReport:
             new_callable=mocker.PropertyMock,
             return_value=pwc_q,
         )
-        mocker.patch(
-            "services.inventory_reconciliation_service.db.session.get",
-            return_value=None,
-        )
+        _patch_session_get(mocker, Product=None, Warehouse=None)
         mocker.patch(
             "services.inventory_reconciliation_service.InventoryReconciliationService._movement_net_qty",
             return_value=Decimal("40"),

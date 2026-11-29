@@ -415,10 +415,24 @@ def _isolation_worker(app, ctx, barrier, index):
 
 
 def _tenant_money_snapshot(tenant_id):
-    """Read the money state of one tenant straight out of the database."""
+    """Read the money state of one tenant straight out of the database.
+
+    The module-scoped storm fixture seeds the opening stock on the test's own
+    session and commits it. SQLAlchemy is configured with
+    ``expire_on_commit=False``, so that identity-map copy stays pinned at the
+    seeded quantity while the workers commit their decrements on separate
+    connections. Without discarding it, the first test that reads the snapshot
+    sees the opening stock even though the rows written by the workers (sales,
+    lines, movements) are visible — a stale read, not a lost update. The
+    workers are already joined when this helper runs; expire and end the
+    reader's transaction so every query below re-reads the committed state.
+    """
     from models import GLJournalEntry, Payment, Sale, SaleLine, StockMovement
     from models.gl import GLJournalLine
     from models.warehouse import ProductWarehouseStock
+
+    db.session.rollback()
+    db.session.expire_all()
 
     sales = Sale.query.filter(Sale.tenant_id == tenant_id).all()
     lines = SaleLine.query.filter(SaleLine.tenant_id == tenant_id).all()

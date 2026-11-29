@@ -32,6 +32,18 @@ class QuotationService:
 
         return get_active_tenant_id(user)
 
+    @staticmethod
+    def _coerce_fk(value):
+        """Normalise a form-supplied foreign key to the int used by the ORM."""
+        if value is None or value == "":
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            # Keep the original invalid value so the existing validation path
+            # reports it; do not silently invent an id.
+            return value
+
     @classmethod
     def create_quotation(cls, data, user):
         tid = cls._tid(user)
@@ -39,8 +51,12 @@ class QuotationService:
             tenant_id=tid,
             quotation_number=generate_number("QT", Quotation, "quotation_number", tenant_id=tid),
             customer_id=int(data["customer_id"]),
-            branch_id=data.get("branch_id"),
-            warehouse_id=data.get("warehouse_id"),
+            # Form data arrives as strings. Coerce foreign keys to the same
+            # integer type as the ORM columns and the branch scope: with
+            # expire_on_commit=False a stray '2' would survive in the identity
+            # map and fail the `q.branch_id != branch_id` check on redirect.
+            branch_id=cls._coerce_fk(data.get("branch_id")),
+            warehouse_id=cls._coerce_fk(data.get("warehouse_id")),
             quotation_date=datetime.now(UTC).date(),
             expiry_date=data.get("expiry_date"),
             status="draft",

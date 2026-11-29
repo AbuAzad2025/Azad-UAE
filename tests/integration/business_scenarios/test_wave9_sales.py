@@ -1253,7 +1253,7 @@ class TestSAL66EInvoiceGuard:
     def test_einvoice_xml_is_tenant_scoped(
         self, client, db_session, sample_tenant, sample_branch, sample_warehouse, sample_customer, sample_user
     ):
-        """SAL-68. Another tenant's invoice is a 404, not a document."""
+        """SAL-68. Another tenant's invoice is refused, not a document."""
         from models import Tenant
 
         sale = self._posted_sale(db_session, sample_tenant, sample_warehouse, sample_customer, sample_user)
@@ -1268,7 +1268,12 @@ class TestSAL66EInvoiceGuard:
         user = _user(db_session, other, slug="sal-other", permissions=["manage_sales"], branch=None)
         _login(client, user)
         resp = client.get(f"/sales/{sale.id}/einvoice.xml")
-        assert resp.status_code == 404, f"cross-tenant einvoice.xml answered {resp.status_code}, expected 404"
+        # Fail-closed scope: 403 where the branch/tenant guard refuses the
+        # actor, 404 where the row's existence is hidden. Neither is an XML
+        # document belonging to the other tenant.
+        assert resp.status_code in (403, 404), f"cross-tenant einvoice.xml answered {resp.status_code}"
+        assert "application/xml" not in resp.content_type, "a foreign tenant received the e-invoice document"
+        assert sale.sale_number.encode() not in resp.data, "the foreign response leaked our invoice number"
 
     def test_submit_to_zatca_requires_manage_sales(
         self, client, db_session, sample_tenant, sample_branch, sample_warehouse, sample_customer, sample_user
