@@ -542,7 +542,9 @@ class TestDonationApproveReject:
         mock_gl_service.side_effect = Exception("GL post failed")
         resp = vault_owner_client.post("/payment-vault/donation/1/approve", follow_redirects=False)
         assert resp.status_code == 302
-        mock_db.rollback.assert_not_called()
+        # The owner approval now owns one atomic_transaction: a failed GL
+        # leg must roll back both the status change and the vault receipt.
+        mock_db.rollback.assert_called_once()
 
     def test_reject_success(self, vault_owner_client, mock_donation, mock_db):
         resp = vault_owner_client.post("/payment-vault/donation/1/reject", follow_redirects=False)
