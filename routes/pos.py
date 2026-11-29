@@ -2517,7 +2517,10 @@ def hardware_print_receipt():
             agent_operation="print-receipt",
         )
         return error_response(
-            message=gettext("وكيل الأجهزة غير متصل. تأكد من تشغيل pos_hardware_agent.py"), status_code=503
+            # Name the feature, not a file that may be removed from a future
+            # deployment (print still works from the browser without the agent).
+            message=gettext("وكيل الأجهزة غير متصل. يمكنك الطباعة من المتصفح أو تشغيل وكيل الأجهزة المحلي."),
+            status_code=503,
         )
     except Exception as e:
         # Governed: an untyped Exception echoed verbatim to an API client.
