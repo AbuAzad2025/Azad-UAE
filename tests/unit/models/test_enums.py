@@ -152,3 +152,21 @@ class TestPermissionEnumFromCode:
     def test_from_code_empty_and_none_return_none(self):
         assert PermissionEnum.from_code("") is None
         assert PermissionEnum.from_code(None) is None
+
+
+class TestEnumHelperSets:
+    def test_role_slug_sets(self):
+        assert RoleEnum.all_slugs() == frozenset(r.value for r in RoleEnum)
+        assert RoleEnum.global_scope() == frozenset({"owner", "developer", "super_admin"})
+        assert RoleEnum.tenant_slugs() == RoleEnum.all_slugs() - RoleEnum.global_scope()
+        assert "owner" not in RoleEnum.tenant_slugs()
+        assert "cashier" in RoleEnum.tenant_slugs()
+
+    def test_permission_code_sets(self):
+        from models.enums import RETIRED_PERMISSION_CODES
+
+        assert PermissionEnum.all_codes() == frozenset(p.value for p in PermissionEnum)
+        assert PermissionEnum.retired_codes() == frozenset(RETIRED_PERMISSION_CODES)
+        assert PermissionEnum.active_codes() == PermissionEnum.all_codes() - PermissionEnum.retired_codes()
+        assert PermissionEnum.is_retired(next(iter(RETIRED_PERMISSION_CODES))) is True
+        assert PermissionEnum.is_retired("manage_sales") is False

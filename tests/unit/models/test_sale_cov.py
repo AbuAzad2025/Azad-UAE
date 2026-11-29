@@ -191,6 +191,54 @@ class TestAmountLoops:
         assert s.confirmed_payments_amount == Decimal("75")
 
 
+class TestSettlementResidualPosting:
+    """The sub-mill residue must be cleared through a balanced GL entry."""
+
+    def _sale(self):
+        from models.sale import Sale
+
+        s = Sale()
+        s.id = 99
+        s.tenant_id = 1
+        s.branch_id = None
+        s.sale_number = "S-TEST"
+        s.customer = MagicMock()
+        return s
+
+    def test_positive_residual_is_written_off(self, db_session, mocker):
+
+        mocker.patch("services.gl_service.GLService.get_customer_credit_account", return_value="1130")
+        mocker.patch("services.gl_service.GLService.get_account_code_for_concept", return_value="6500")
+        mocker.patch("services.gl_service.GLService.get_customer_credit_concept", return_value="AR_TRADE")
+        post = mocker.patch("services.gl_posting.post_or_fail")
+
+        self._sale()._post_settlement_residual(Decimal("0.001"))
+
+        post.assert_called_once()
+        lines = post.call_args.args[0]
+        assert [line["concept_code"] for line in lines] == ["MISC_EXPENSE", "AR_TRADE"]
+        assert lines[0]["debit"] == Decimal("0.001") == lines[1]["credit"]
+        assert post.call_args.kwargs["idempotency_key"] == "sale-rounding:1:99"
+
+    def test_negative_residual_is_a_customer_prepayment(self, db_session, mocker):
+
+        mocker.patch("services.gl_service.GLService.get_customer_credit_account", return_value="1130")
+        mocker.patch("services.gl_service.GLService.get_account_code_for_concept", return_value="2999")
+        mocker.patch("services.gl_service.GLService.get_customer_credit_concept", return_value="AR_TRADE")
+        post = mocker.patch("services.gl_posting.post_or_fail")
+
+        self._sale()._post_settlement_residual(Decimal("-0.001"))
+
+        lines = post.call_args.args[0]
+        assert [line["concept_code"] for line in lines] == ["AR_TRADE", "SUSPENSE"]
+        assert lines[0]["debit"] == lines[1]["credit"] == Decimal("0.001")
+
+    def test_zero_residual_posts_nothing(self, db_session, mocker):
+        post = mocker.patch("services.gl_posting.post_or_fail")
+        self._sale()._post_settlement_residual(Decimal("0"))
+        post.assert_not_called()
+
+
 class TestSaleLineToDict:
     def test_arc_461_465_without_cost(self):
         from models.sale import SaleLine
