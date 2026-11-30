@@ -37,6 +37,8 @@ __all__ = [
     "personal_brackets_for_country",
     "customs_rate_for_country",
     "excise_rate_for_country",
+    "excise_rates_for_country",
+    "vat_registration_threshold_for_country",
     "zakat_rate_for_country",
     "validate_tax_number",
     "compute_progressive_tax",
@@ -236,7 +238,13 @@ COUNTRY_TAX_PROFILES = {
         "personal_brackets": (),
         "customs_rates": {"standard": Decimal("5")},
         "customs_default_rate": Decimal("5"),
-        "excise_rates": {"tobacco": Decimal("100"), "energy_drinks": Decimal("100"), "soft_drinks": Decimal("50")},
+        "excise_rates": {
+            "tobacco": Decimal("100"),
+            "energy_drinks": Decimal("100"),
+            "soft_drinks": Decimal("50"),
+            "electronic_smoking": Decimal("100"),
+            "sweetened_drinks": Decimal("50"),
+        },
         "wht_default_rate": None,
         "pension_national_rate_employee": Decimal("11"),
         "pension_national_rate_employer": Decimal("15"),
@@ -393,6 +401,17 @@ def excise_rate_for_country(code, category: str | None = None) -> Decimal | None
     if category and category in rates:
         return Decimal(str(rates[category]))
     return None
+
+
+def excise_rates_for_country(code) -> dict:
+    """All excise rates for a country as a ``{category: Decimal}`` mapping."""
+    p = get_country_profile(code)
+    return {key: Decimal(str(value)) for key, value in (p.get("excise_rates") or {}).items()}
+
+
+def vat_registration_threshold_for_country(code):
+    val = get_country_profile(code).get("vat_registration_threshold")
+    return Decimal(str(val)) if val is not None else None
 
 
 def zakat_rate_for_country(code) -> Decimal | None:

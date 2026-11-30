@@ -726,8 +726,10 @@ def api_calculate_journal_balance():
             total_debit += debit
             total_credit += credit
 
+        from utils.balance_tolerance import balance_tolerance
+
         difference = abs(total_debit - total_credit)
-        is_balanced = difference < Decimal("0.01") and total_debit > 0 and total_credit > 0
+        is_balanced = difference < balance_tolerance() and total_debit > 0 and total_credit > 0
 
         return success_response(
             data={

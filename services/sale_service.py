@@ -7,7 +7,6 @@ from flask_babel import gettext
 from extensions import db
 from models import PartnerCommissionEntry, Payment, Sale, SaleLine, Tenant
 from services.commission_gl_service import post_sale_commissions
-from services.document_sequence_service import DocumentSequenceService
 from services.einvoice_service import EInvoiceService
 from services.exchange_rate_service import ExchangeRateService
 from services.gl_posting import post_or_fail
@@ -23,36 +22,9 @@ from utils.field_validators import (
     validate_sale_status,
 )
 from utils.gl_reference_types import GLRef
+from utils.helpers import generate_number
 from utils.tax_settings import normalize_tax_rate, should_post_vat_gl
 from utils.tenanting import get_active_tenant_id
-
-
-def generate_number(
-    prefix,
-    model,
-    field_name,
-    date_format="%Y",
-    branch_code=None,
-    branch_id=None,
-    tenant_id=None,
-):
-    """Compatibility wrapper delegating to DocumentSequenceService.next_number."""
-    model_name = model.__name__ if hasattr(model, "__name__") else str(model)
-    code_map = {
-        "Payment": "payment",
-        "Receipt": "receipt",
-        "Sale": "sale",
-        "Purchase": "purchase",
-        "PurchaseReturn": "purchase_return",
-    }
-    code = code_map.get(model_name, model_name.lower())
-
-    return DocumentSequenceService.next_number(
-        tenant_id=tenant_id,
-        code=code,
-        branch_code=branch_code,
-        prefix=prefix,
-    )
 
 
 class SaleService:

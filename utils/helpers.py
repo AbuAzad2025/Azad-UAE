@@ -108,6 +108,7 @@ def generate_number(
             tenant_id=tenant_id,
             code=sequence_code,
             branch_code=branch_code,
+            prefix=prefix,
         )
 
     # Legacy fallback for models without sequence or when tenant_id is None

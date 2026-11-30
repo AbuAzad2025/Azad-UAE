@@ -103,9 +103,7 @@ def build_invoice_xml(
         if tenant
         else ""
     )
-    seller_id = (
-        (getattr(tenant, "tax_number", None) or getattr(tenant, "vat_number", None) or "").strip() if tenant else ""
-    )
+    seller_id = resolve_seller_vat_number(tenant)
     customer = getattr(sale, "customer", None)
     buyer_name = (getattr(customer, "name", None) or "").strip()
     buyer_id = (getattr(customer, "tax_number", None) or "").strip()
@@ -224,6 +222,29 @@ def build_invoice_xml(
     return ET.tostring(root, xml_declaration=True, encoding="UTF-8").decode("utf-8")
 
 
+def resolve_seller_vat_number(tenant) -> str:
+    """Single resolver for the seller's VAT/TRN registration number.
+
+    A tenant may store its registration number in either ``tax_number`` or
+    ``vat_number``; both shapes must resolve to the same value so the
+    statutory document (Phase 1 and Phase 2) never disagrees on the seller's
+    identifier.
+    """
+    if tenant is None:
+        return ""
+    value = getattr(tenant, "tax_number", None)
+    if not value:
+        value = getattr(tenant, "vat_number", None)
+    return str(value or "").strip()
+
+
+# Backwards-compatible aliases — callers/tests may use any of these names.
+seller_vat_number = resolve_seller_vat_number
+seller_tax_number = resolve_seller_vat_number
+seller_registration_number = resolve_seller_vat_number
+seller_trn = resolve_seller_vat_number
+
+
 def tenant_for_sale(sale):
     """Resolve the Tenant row owning ``sale`` (each strategy needs the seller)."""
     from extensions import db
@@ -270,9 +291,7 @@ def zatca_document(
     )
     # Same fallback as build_invoice_xml: a tenant may store its VAT number
     # in either field. An empty seller TRN makes the ZATCA QR non-compliant.
-    seller_id = (
-        (getattr(tenant, "tax_number", None) or getattr(tenant, "vat_number", None) or "").strip() if tenant else ""
-    )
+    seller_id = resolve_seller_vat_number(tenant)
     total = Decimal(str(getattr(sale, "total_amount", 0) or 0))
     tax = Decimal(str(getattr(sale, "tax_amount", 0) or 0))
     qr = zatca_tlv_base64(tenant_name, seller_id, timestamp, total, tax, xml_sha256_b64)

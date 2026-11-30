@@ -146,6 +146,25 @@ def _mark_webhook_processed(provider: str, event_id: str | None) -> None:
     return None
 
 
+def _release_webhook_dedup_claim(provider: str, event_id: str | None) -> None:
+    """Release a claim we made but could not honour.
+
+    ``_claim_webhook_event`` claims the key before any write so two concurrent
+    copies of one event cannot both process. If processing then fails, the
+    claim has to be released: otherwise the gateway's retry is answered as a
+    duplicate while no work was committed. A release error is logged, never
+    allowed to mask the original failure.
+    """
+    if not event_id:
+        return
+    try:
+        from extensions import cache
+
+        cache.delete(f"webhook:{provider}:{event_id}")
+    except Exception:
+        logger.exception("Could not release webhook dedup claim for %s %s", provider, event_id)
+
+
 def _payment_vault_trusted_origins() -> frozenset[str]:
     from flask import current_app
 
@@ -211,7 +230,7 @@ def _reject_stale_webhook_timestamp(data: dict | None) -> tuple | None:
     """
     if not data:
         return None
-    ts_str = data.get("timestamp") or data.get("created_at")
+    ts_str = data.get("timestamp") or data.get("created_at") or data.get("created")
     if not ts_str:
         return None
     try:
@@ -2352,21 +2371,27 @@ def nowpayments_webhook():
             return error_response(message="Invalid signature", status_code=403)
 
         event_id = _webhook_event_id("nowpayments", data)
+        claimed_event = None
         try:
             if _is_duplicate_webhook("nowpayments", event_id, fail_closed=True):
                 return success_response(data={"status": "duplicate"})
+            claimed_event = ("nowpayments", event_id)
         except WebhookDedupUnavailable:
             return error_response(message="Webhook deduplication unavailable", status_code=503)
 
         result = WebhookService.process_nowpayments_webhook(data)
 
-        if result.get("success"):
+        success = bool(result.get("success"))
+        if success:
             try:
                 _mark_webhook_processed("nowpayments", event_id)
             except Exception:
                 # The event was already processed. A replay cannot slip through
                 # because the dedup READ fails closed until the cache is back.
                 logger.exception("Failed to persist NOWPayments dedup marker for %s", event_id)
+        else:
+            _release_webhook_dedup_claim("nowpayments", event_id)
+            claimed_event = None
 
         if vault:
             # log_action() is flush-only; without an owning boundary the audit
@@ -2390,6 +2415,9 @@ def nowpayments_webhook():
         # every later command until the transaction is cleared. Clear it here
         # so the next request cannot fail with PendingRollbackError, and keep
         # the original exception in the log.
+        _ce = locals().get("claimed_event")
+        if _ce is not None:
+            _release_webhook_dedup_claim(*_ce)
         logger.exception("NOWPayments webhook failed: %s", exc)
         db.session.rollback()
         return error_response(message="Webhook processing failed", status_code=500)
@@ -2429,21 +2457,27 @@ def stripe_webhook():
             return error_response(message="Invalid signature", status_code=403)
 
         event_id = _webhook_event_id("stripe", data)
+        claimed_event = None
         try:
             if _is_duplicate_webhook("stripe", event_id, fail_closed=True):
                 return success_response(data={"status": "duplicate"})
+            claimed_event = ("stripe", event_id)
         except WebhookDedupUnavailable:
             return error_response(message="Webhook deduplication unavailable", status_code=503)
 
         result = WebhookService.process_stripe_webhook(data)
 
-        if result.get("success"):
+        success = bool(result.get("success"))
+        if success:
             try:
                 _mark_webhook_processed("stripe", event_id)
             except Exception:
                 # The event was already processed. A replay cannot slip through
                 # because the dedup READ fails closed until the cache is back.
                 logger.exception("Failed to persist Stripe dedup marker for %s", event_id)
+        else:
+            _release_webhook_dedup_claim("stripe", event_id)
+            claimed_event = None
 
         if vault:
             # log_action() only flushes; the route must own the commit or the
@@ -2461,6 +2495,9 @@ def stripe_webhook():
         return success_response(data=result, status_code=200 if result.get("success") else 400)
 
     except Exception as exc:
+        _ce = locals().get("claimed_event")
+        if _ce is not None:
+            _release_webhook_dedup_claim(*_ce)
         logger.exception("Stripe webhook failed: %s", exc)
         db.session.rollback()
         return error_response(message="Webhook processing failed", status_code=500)

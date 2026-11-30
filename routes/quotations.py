@@ -10,6 +10,7 @@ from extensions import db
 from models import Tenant, Warehouse
 from services.quotation_service import QuotationService
 from utils.branching import branch_scope_id
+from utils.currency_utils import get_system_default_currency, resolve_default_currency
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
 from utils.error_messages import ErrorCategory, refuse, safe_error
@@ -67,7 +68,10 @@ def create():
             flash(safe_error(e, context=__name__), "danger")
     tid = get_active_tenant_id(current_user)
     tenant = db.session.get(Tenant, tid) if tid else None
-    default_currency = tenant.default_currency if tenant and tenant.default_currency else "AED"
+    try:
+        default_currency = resolve_default_currency(tenant)
+    except Exception:
+        default_currency = get_system_default_currency()
     from utils.branching import get_accessible_warehouses_query
 
     warehouses = get_accessible_warehouses_query(current_user).order_by(Warehouse.name).all()
@@ -103,7 +107,10 @@ def edit(quotation_id):
             flash(safe_error(e, context=__name__), "danger")
     tid = get_active_tenant_id(current_user)
     tenant = db.session.get(Tenant, tid) if tid else None
-    default_currency = tenant.default_currency if tenant and tenant.default_currency else "AED"
+    try:
+        default_currency = resolve_default_currency(tenant)
+    except Exception:
+        default_currency = get_system_default_currency()
     from utils.branching import get_accessible_warehouses_query
 
     warehouses = get_accessible_warehouses_query(current_user).order_by(Warehouse.name).all()
@@ -255,9 +262,9 @@ def _parse_quotation_form(form):
         "expiry_date": form.get("expiry_date") or None,
         "notes": form.get("notes"),
         "terms": form.get("terms"),
-        "currency": form.get("currency", "AED"),
+        "currency": form.get("currency") or resolve_default_currency(),
         "exchange_rate": form.get("exchange_rate", 1),
-        "base_currency": form.get("base_currency", "AED"),
+        "base_currency": form.get("base_currency") or resolve_default_currency(),
         "prices_include_vat": form.get("prices_include_vat"),
         "lines": lines,
     }

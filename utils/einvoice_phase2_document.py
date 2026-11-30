@@ -19,6 +19,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from lxml import etree
 
+from utils.einvoice_document import resolve_seller_vat_number
 from utils.zatca_crypto import (
     ZATCA_INITIAL_PIH,
     ecdsa_sign_sha256,
@@ -89,7 +90,7 @@ def build_signed_invoice_xml(
         or (getattr(tenant, "name", None) or "").strip()
         or (getattr(tenant, "name_ar", None) or "").strip()
     )
-    seller_id = (getattr(tenant, "tax_number", None) or "").strip()
+    seller_id = resolve_seller_vat_number(tenant)
     customer = getattr(sale, "customer", None)
     buyer_name = (getattr(customer, "name", None) or "").strip() if customer else ""
     buyer_id = (getattr(customer, "tax_number", None) or "").strip() if customer else ""

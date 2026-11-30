@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from utils.country_tax import vat_rate_for_country
 
-from .engine import LocalizationStrategy, coerce_decimal
+from .engine import LocalizationStrategy
 
 _VAT_ID_PATTERN = re.compile(r"^\d{9,11}$")
 _TWO_PLACES = Decimal("0.01")
@@ -21,27 +21,12 @@ class PalestineStrategy(LocalizationStrategy):
     currency = "ILS"
     supports_wps = True
 
-    def _resolve_vat_rate(self, sale=None, tax_rate: Decimal | None = None) -> Decimal:
-        coerced = coerce_decimal(tax_rate)
-        if coerced is not None:
-            return coerced
-        if sale is not None:
-            sale_rate = coerce_decimal(getattr(sale, "tax_rate", None))
-            if sale_rate is not None:
-                return sale_rate
-        return self.default_vat_rate
-
-    @staticmethod
-    def _sale_total(sale) -> Decimal:
-        for attr in ("total_aed", "amount_aed", "total_amount", "amount"):
-            amount = coerce_decimal(getattr(sale, attr, None))
-            if amount is not None:
-                return amount
-        return Decimal("0")
-
     def convert_to_local_currency(self, amount, from_currency: str, to_currency: str | None = None):
+        _TWO_PLACES = Decimal("0.01")
+
         target = (to_currency or self.currency).upper()
         source = (from_currency or self.currency).upper()
+        _SUPPORTED_CURRENCIES = frozenset({"ILS", "JOD", "USD"})
         if source not in _SUPPORTED_CURRENCIES and source != target:
             raise ValueError(f"Unsupported source currency for Palestine: {source}")
         if source == target:
@@ -52,25 +37,6 @@ class PalestineStrategy(LocalizationStrategy):
             _TWO_PLACES,
             rounding=ROUND_HALF_UP,
         )
-
-    def calculate_tax(self, amount: Decimal, tax_rate: Decimal | None = None) -> dict:
-        rate = self._resolve_vat_rate(tax_rate=tax_rate)
-        amount = Decimal(str(amount))
-        if rate <= 0:
-            return {
-                "tax_amount": Decimal("0"),
-                "net_amount": amount,
-                "total_amount": amount,
-                "rate_applied": Decimal("0"),
-            }
-        tax = (amount * rate / Decimal("100")).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
-        total = amount + tax
-        return {
-            "tax_amount": tax,
-            "net_amount": amount,
-            "total_amount": total,
-            "rate_applied": rate,
-        }
 
     def format_tax_return(
         self,
@@ -90,12 +56,6 @@ class PalestineStrategy(LocalizationStrategy):
             "format": "pma_xml_v1",
             "currency": self.currency,
         }
-
-    def validate_tax_number(self, tax_number: str) -> bool:
-        if not tax_number:
-            return False
-        cleaned = re.sub(r"\D", "", str(tax_number).strip())
-        return bool(_VAT_ID_PATTERN.match(cleaned))
 
     def generate_einvoice(self, sale) -> dict:
         from utils.einvoice_document import build_invoice_xml, invoice_sha256_hex, tenant_for_sale

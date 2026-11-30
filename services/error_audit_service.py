@@ -109,32 +109,9 @@ class _DedupLease:
 
 _LEASE: ContextVar[_DedupLease | None] = ContextVar("error_audit_dedup_lease", default=None)
 
-# Sensitive field patterns (case-insensitive)
-_SECRET_KEYS = frozenset(
-    {
-        "password",
-        "password_hash",
-        "password_confirmation",
-        "current_password",
-        "new_password",
-        "token",
-        "access_token",
-        "refresh_token",
-        "api_key",
-        "api_secret",
-        "secret",
-        "secret_key",
-        "csrf_token",
-        "auth_token",
-        "session_token",
-        "credit_card",
-        "cvv",
-        "cvc",
-        "card_number",
-        "bank_account",
-        "iban",
-    }
-)
+# Sensitive field patterns (case-insensitive) — canonical set lives in
+# services.logging_core so the two audit surfaces cannot drift apart.
+from services.logging_core import _SECRET_KEYS
 
 
 class ErrorAuditService:
