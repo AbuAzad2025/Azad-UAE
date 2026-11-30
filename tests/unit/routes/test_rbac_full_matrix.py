@@ -57,7 +57,7 @@ _BLUEPRINT_MODULES = sorted(
         "routes.store",
         "routes.api",
         "routes.api_enhanced",
-        "routes.owner_admin",
+        "routes.owner.admin",
     }
 )
 

@@ -21,7 +21,7 @@ from utils.db_safety import atomic_transaction as real_atomic_transaction
 
 @pytest.fixture
 def oa_client(app_factory, bypass_owner_auth):
-    from routes.owner_admin import owner_admin_bp
+    from routes.owner.admin import owner_admin_bp
 
     app = app_factory(owner_admin_bp)
     return app.test_client()
@@ -50,7 +50,7 @@ def boundary_spy(mocker):
             else:
                 events.append(("commit", description))
 
-    mocker.patch("routes.owner_admin.atomic_transaction", spy)
+    mocker.patch("routes.owner.admin.atomic_transaction", spy)
     return events
 
 
@@ -89,7 +89,7 @@ class TestOwnerActivationBoundary:
             assert session_spy.commit.call_count == 1
             order.append("audit")
 
-        mocker.patch("routes.owner_admin.logger.info", side_effect=audit)
+        mocker.patch("routes.owner.admin.logger.info", side_effect=audit)
 
         resp = oa_client.post("/super-admin/activate-subscription", data=_form())
 
@@ -106,7 +106,7 @@ class TestOwnerActivationBoundary:
     def test_owner_guard_still_applies(self, client, app, mocker):
         # No bypass_owner_auth fixture here: an anonymous caller cannot reach
         # the boundary at all.
-        boundary = mocker.patch("routes.owner_admin.atomic_transaction")
+        boundary = mocker.patch("routes.owner.admin.atomic_transaction")
         resp = client.post("/super-admin/activate-subscription", data=_form())
         assert resp.status_code == 404
         boundary.assert_not_called()
@@ -117,7 +117,7 @@ class TestOwnerActivationBoundary:
             "services.saas_provisioning_service.SaaSProvisioningService.activate_purchased_package",
             side_effect=SaaSProvisioningError("inactive package"),
         )
-        audit = mocker.patch("routes.owner_admin.logger.info")
+        audit = mocker.patch("routes.owner.admin.logger.info")
 
         resp = oa_client.post("/super-admin/activate-subscription", data=_form())
 

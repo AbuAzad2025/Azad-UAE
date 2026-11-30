@@ -1,4 +1,4 @@
-"""Owner-panel DB lookups extracted from routes/owner/* and routes/owner_admin.py.
+"""Owner-panel DB lookups extracted from routes/owner/* (including routes/owner/admin.py).
 
 Pure query relocation from the platform-owner route modules: every method
 here reproduces, verbatim, the filters/ordering/limits/scoping of the inline

@@ -133,7 +133,7 @@ def register_blueprints(app):
     expenses_bp = _import_bp(app, "routes.expenses", "expenses_bp")
     ledger_bp = _import_bp(app, "routes.ledger", "ledger_bp")
     owner_bp = _import_bp(app, "routes.owner", "owner_bp")
-    owner_admin_bp = _import_bp(app, "routes.owner_admin", "owner_admin_bp")
+    owner_admin_bp = _import_bp(app, "routes.owner.admin", "owner_admin_bp")
     payments_bp = _import_bp(app, "routes.payments", "payments_bp")
     warehouse_bp = _import_bp(app, "routes.warehouse", "warehouse_bp")
     uinv_bp = _import_bp(app, "routes.unified_inventory", "uinv_bp")

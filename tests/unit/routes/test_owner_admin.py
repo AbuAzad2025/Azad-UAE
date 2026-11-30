@@ -1,4 +1,4 @@
-"""Unit tests for routes/owner_admin.py — /super-admin landlord interface.
+"""Unit tests for routes/owner/admin.py — /super-admin landlord interface.
 
 The owner_required guard runs for real (anonymous and tenant admins get 404,
 the real platform owner gets in). Provisioning is mocked at the service

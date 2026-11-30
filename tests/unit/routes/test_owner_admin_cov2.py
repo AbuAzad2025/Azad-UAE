@@ -1,4 +1,4 @@
-"""Coverage boost for routes/owner_admin.py.
+"""Coverage boost for routes/owner/admin.py.
 
 Targets: lines 133-135 (generic exception during subscription activation).
 Real response path via test client with real platform-owner login; only the
