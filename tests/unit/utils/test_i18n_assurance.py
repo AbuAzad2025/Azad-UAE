@@ -92,3 +92,20 @@ class TestJsTranslationDict:
         assert all(key in TRANSLATIONS for key in injected)
         # The point of the subset is to avoid shipping the full ~660 KB map.
         assert len(injected) < len(TRANSLATIONS) / 10
+
+    def test_every_literal_js_lookup_key_exists(self):
+        import re
+        from pathlib import Path
+
+        from utils.i18n import TRANSLATIONS
+
+        root = Path(__file__).resolve().parents[3] / "static" / "js"
+        pattern = re.compile(r"""(?:window\.t|_t|_safeT)\(\s*["']([^"']{1,80})["']""")
+        missing: set[str] = set()
+        for source in root.rglob("*.js"):
+            if "dist" in source.parts:
+                continue
+            for key in pattern.findall(source.read_text(encoding="utf-8", errors="ignore")):
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", key) and key not in TRANSLATIONS:
+                    missing.add(key)
+        assert missing == set(), f"JS lookup keys missing from the catalogue: {sorted(missing)}"
