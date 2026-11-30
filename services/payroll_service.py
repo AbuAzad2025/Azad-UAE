@@ -35,6 +35,67 @@ class PayrollService:
         return int(tenant_id or 0)
 
     @staticmethod
+    def _assert_employee_in_actor_scope(
+        actor_user,
+        employee=None,
+        *,
+        tenant_id=None,
+        branch_id=None,
+        tenant_error=None,
+        branch_error=None,
+        tenant_first=False,
+    ):
+        """The single fail-closed scope guard for every employee write.
+
+        ``employee`` is the persisted target (advance/payroll). Employee
+        creation has no row yet, so its target is described by ``tenant_id``
+        (derived from the branch, never from the form) and ``branch_id``.
+
+        A global owner keeps their cross-tenant authority. Every other actor
+        must resolve an active tenant and may only touch a target in that
+        tenant and, when branch-scoped, in that branch. An employee with no
+        branch is still outside a branch-scoped actor's reach, matching the
+        behaviour of the guards this replaces. Callers that checked the
+        tenant before the branch keep that order via ``tenant_first`` so a
+        rejected form reports the same reason as before.
+        """
+        if actor_user is None:
+            return
+
+        from utils.auth_helpers import is_global_owner_user
+        from utils.branching import branch_scope_id_for
+        from utils.tenanting import get_active_tenant_id
+
+        if is_global_owner_user(actor_user):
+            return
+
+        target_tenant = tenant_id if tenant_id is not None else PayrollService._require_employee_tenant_id(employee)
+        target_branch = branch_id if branch_id is not None else getattr(employee, "branch_id", None)
+
+        actor_tid = get_active_tenant_id(actor_user)
+        # A missing tenant is not a reason to skip the check. An unscoped
+        # company user has no business touching payroll data at all.
+        if actor_tid is None:
+            raise ValueError(gettext("لا توجد شركة نشطة مرتبطة بهذا الحساب."))
+        actor_tid = int(actor_tid)
+
+        def assert_tenant():
+            if int(target_tenant or 0) != actor_tid:
+                raise ValueError(gettext(tenant_error or "الموظف لا ينتمي إلى شركتك النشطة."))
+
+        def assert_branch():
+            scoped = branch_scope_id_for(actor_user)
+            if scoped is not None and int(target_branch or 0) != int(scoped):
+                raise ValueError(gettext(branch_error or "لا يمكنك التعامل مع موظف من فرع آخر."))
+
+        if tenant_first:
+            assert_tenant()
+            assert_branch()
+        else:
+            assert_branch()
+            assert_tenant()
+
+    @staticmethod
     def create_employee(data, actor_user=None):
         branch_id = data.get("branch_id")
 
@@ -43,20 +104,15 @@ class PayrollService:
 
         tenant_id = PayrollService._branch_tenant_id(branch_id)
         # A branch from another company must never become a cross-tenant
-        # employee: derive the tenant from the actor's session, not the form.
-        if actor_user is not None:
-            from utils.auth_helpers import is_global_owner_user
-            from utils.tenanting import get_active_tenant_id
-
-            if not is_global_owner_user(actor_user):
-                actor_tid = get_active_tenant_id(actor_user)
-                if actor_tid is not None and int(tenant_id or 0) != int(actor_tid):
-                    raise ValueError(gettext("الفرع لا ينتمي إلى شركتك النشطة."))
-                from utils.branching import branch_scope_id_for
-
-                scoped = branch_scope_id_for(actor_user)
-                if scoped is not None and int(branch_id) != int(scoped):
-                    raise ValueError(gettext("لا يمكنك ربط الموظف إلا بفرعك الحالي."))
+        # employee: derive the tenant from the branch, not from the form.
+        PayrollService._assert_employee_in_actor_scope(
+            actor_user,
+            tenant_id=tenant_id,
+            branch_id=int(branch_id),
+            tenant_error="الفرع لا ينتمي إلى شركتك النشطة.",
+            branch_error="لا يمكنك ربط الموظف إلا بفرعك الحالي.",
+            tenant_first=True,
+        )
 
         employee = Employee(
             name=data.get("name"),
@@ -90,20 +146,11 @@ class PayrollService:
 
         tenant_id = PayrollService._require_employee_tenant_id(employee)
 
-        if actor_user is not None:
-            from utils.auth_helpers import is_global_owner_user
-
-            if not is_global_owner_user(actor_user):
-                from utils.branching import branch_scope_id_for
-
-                scoped = branch_scope_id_for(actor_user)
-                if scoped is not None and employee.branch_id != scoped:
-                    raise ValueError(gettext("لا يمكنك إنشاء سلفة لموظف في فرع آخر."))
-                from utils.tenanting import get_active_tenant_id
-
-                actor_tid = get_active_tenant_id(actor_user)
-                if actor_tid is not None and int(employee.tenant_id) != int(actor_tid):
-                    raise ValueError(gettext("الموظف لا ينتمي إلى شركتك النشطة."))
+        PayrollService._assert_employee_in_actor_scope(
+            actor_user,
+            employee,
+            branch_error="لا يمكنك إنشاء سلفة لموظف في فرع آخر.",
+        )
 
         advance = SalaryAdvance(
             employee_id=employee_id,
@@ -180,20 +227,11 @@ class PayrollService:
 
         tenant_id = PayrollService._require_employee_tenant_id(employee)
 
-        if actor_user is not None:
-            from utils.auth_helpers import is_global_owner_user
-
-            if not is_global_owner_user(actor_user):
-                from utils.branching import branch_scope_id_for
-
-                scoped = branch_scope_id_for(actor_user)
-                if scoped is not None and employee.branch_id != scoped:
-                    raise ValueError(gettext("لا يمكنك معالجة راتب لموظف في فرع آخر."))
-                from utils.tenanting import get_active_tenant_id
-
-                actor_tid = get_active_tenant_id(actor_user)
-                if actor_tid is not None and int(employee.tenant_id) != int(actor_tid):
-                    raise ValueError(gettext("الموظف لا ينتمي إلى شركتك النشطة."))
+        PayrollService._assert_employee_in_actor_scope(
+            actor_user,
+            employee,
+            branch_error="لا يمكنك معالجة راتب لموظف في فرع آخر.",
+        )
 
         basic_amount = Decimal(0)
 

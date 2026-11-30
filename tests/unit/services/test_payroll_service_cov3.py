@@ -284,11 +284,14 @@ class TestCreateAdvanceActorPaths:
     def test_matching_scope_and_no_active_tenant_proceeds(self):
         entry = MagicMock(id=78)
         actor = MagicMock()
+        # The guard is fail-closed now: a company actor with no resolvable
+        # tenant is refused. Keep this test about the *legitimate* matching
+        # case by resolving the employee's own tenant (2) for the actor.
         with (
             patch(f"{MOD}.Employee.query") as query,
             patch("utils.auth_helpers.is_global_owner_user", return_value=False),
             patch("utils.branching.branch_scope_id_for", return_value=3),
-            patch("utils.tenanting.get_active_tenant_id", return_value=None),
+            patch("utils.tenanting.get_active_tenant_id", return_value=2),
             patch(f"{MOD}.GLService"),
             patch(f"{MOD}.post_or_fail", return_value=entry),
             patch(f"{MOD}.db.session"),
@@ -354,11 +357,14 @@ class TestProcessPayrollActorPaths:
         assert txn.net_salary == Decimal("90")
 
     def test_matching_scope_no_active_tenant_proceeds(self):
+        # Keep this as the legitimate matching-scope case: the guard refuses
+        # an actor with no resolvable tenant, so resolve the employee's own
+        # tenant (2) instead of leaving it unscoped.
         txn = self._run(
             [
                 patch("utils.auth_helpers.is_global_owner_user", return_value=False),
                 patch("utils.branching.branch_scope_id_for", return_value=3),
-                patch("utils.tenanting.get_active_tenant_id", return_value=None),
+                patch("utils.tenanting.get_active_tenant_id", return_value=2),
             ]
         )
         assert txn.net_salary == Decimal("90")

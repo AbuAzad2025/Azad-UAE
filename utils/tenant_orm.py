@@ -89,6 +89,7 @@ from sqlalchemy import true as sql_true
 from sqlalchemy.orm import Session, with_loader_criteria
 
 from extensions import db
+from utils.exceptions import TenantIsolationError
 from utils.tenanting import g_active_tenant_is_current
 
 # Re-entrancy flag for _active_tenant_for_orm. Per-thread because the ORM events
@@ -96,10 +97,6 @@ from utils.tenanting import g_active_tenant_is_current
 _RESOLVING_ACTIVE_TENANT = threading.local()
 
 logger = logging.getLogger(__name__)
-
-
-class TenantIsolationError(Exception):
-    """Raised when a tenant-scoped read or write cannot be isolated safely."""
 
 
 _SKIP_BLUEPRINTS = frozenset(

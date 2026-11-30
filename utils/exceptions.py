@@ -1,4 +1,4 @@
-"""Custom HTTP exceptions for the application."""
+"""Custom exceptions for the application."""
 
 from werkzeug.exceptions import HTTPException
 
@@ -10,8 +10,21 @@ class PaymentRequired(HTTPException):
     description = "Payment Required"
 
 
-class TenantIsolationError(HTTPException):
-    """403 Forbidden - for tenant isolation violations."""
+class TenantIsolationError(Exception):
+    """The single canonical 403 for tenant isolation violations.
+
+    Deliberately a plain ``Exception`` and not an ``HTTPException``: tenant
+    routes re-raise ``HTTPException`` out of their broad ``except`` blocks so
+    HTTP failures keep their real status, while ``app.handlers`` maps this
+    class *by name* in ``handle_generic_exception`` to a deterministic 403
+    (JSON/XHR body ``{"success": False, "error": "Forbidden"}``, HTML 403 page).
+    An ``HTTPException`` base would bypass that mapping and be answered by the
+    generic HTTP handler with a different body, which callers do not expect.
+
+    ``code``/``description`` are retained so HTTP-style attributes stay stable.
+    Originally duplicated in ``utils.tenant_orm`` (as a plain ``Exception``);
+    that duplicate is gone, so every issuer raises this one class.
+    """
 
     code = 403
     description = "Tenant isolation violation"

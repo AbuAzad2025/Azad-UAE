@@ -285,7 +285,7 @@ def my_profile():
 @login_required
 def my_profile_update():
     """Update own profile — strict whitelist of allowed fields."""
-    from werkzeug.security import check_password_hash, generate_password_hash
+    from werkzeug.security import check_password_hash
 
     from utils.sanitizer import InputSanitizer
 
@@ -348,7 +348,7 @@ def my_profile_update():
                     flash(ErrorMessages.weak_password(errors), "danger")
                     return redirect(url_for("main.my_profile"))
 
-                user.password_hash = generate_password_hash(new_password, method="pbkdf2:sha256")
+                user.set_password(new_password)
                 flash(gettext("✅ تم تغيير كلمة المرور بنجاح."), "success")
 
         if new_password:

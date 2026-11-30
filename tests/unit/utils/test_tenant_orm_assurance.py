@@ -18,7 +18,13 @@ class TestTenantScopeEnabled:
 
         with app.test_request_context("/"):
             g.skip_tenant_scope = True
-            assert tenant_scope_enabled() is False
+            try:
+                assert tenant_scope_enabled() is False
+            finally:
+                # ``g`` belongs to the session-wide app context, so leaving
+                # this flag set would disable tenant scoping for every later
+                # test that shares that context.
+                delattr(g, "skip_tenant_scope")
 
     def test_false_for_static_endpoint(self, app, mocker):
         mocker.patch("flask_login.utils._get_user")

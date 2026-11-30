@@ -121,6 +121,54 @@ def _assert_tenant_user_scope(role, *, branch_id=None, allowed_roles=None, targe
     return role
 
 
+def _resolve_and_validate_user_form(
+    *,
+    role_id,
+    branch_id,
+    password,
+    current_level,
+    roles,
+    target_tenant_id,
+    password_required,
+):
+    """Single fail-closed guard shared by tenant user create and edit.
+
+    Both surfaces must resolve the role and apply the *same* anti-escalation
+    boundary before any write: platform roles (owner / developer / super_admin),
+    a platform-authority actor, a foreign tenant, an out-of-scope branch, and a
+    role outside the actor's level or tenant feature scope all abort 403 via
+    ``_assert_tenant_user_scope``. The per-role branch rule and the actor's level
+    ceiling are enforced here too, as is password validation (mandatory on
+    create, optional on edit).
+
+    Returns ``(role, error_message)``. ``error_message`` is Arabic text for the
+    caller to flash and re-render; ``HTTPException`` (403) and ``ValueError``
+    (branch rules) propagate unchanged so the caller keeps its existing 403 and
+    generic-error handling.
+    """
+    target_role = UserService.get_role(role_id)
+    if target_role is None:
+        return None, gettext("يرجى اختيار الدور الوظيفي.")
+
+    _assert_tenant_user_scope(
+        target_role,
+        branch_id=branch_id,
+        allowed_roles=roles,
+        target_tenant_id=target_tenant_id,
+    )
+    role = _validate_user_branch(role_id, branch_id)
+
+    if role_level_for(getattr(role, "slug", None)) > current_level:
+        return None, gettext("لا يمكنك تعيين دور أعلى من دورك.")
+
+    if password_required or password:
+        is_valid, pwd_errors = PasswordValidator.validate(password or "")
+        if not is_valid:
+            return None, ErrorMessages.weak_password(pwd_errors)
+
+    return role, None
+
+
 def _create_form_context(roles, branches, form_values):
     return render_template(
         "users/create.html",
@@ -200,23 +248,23 @@ def create():
         form_values["is_active"] = request.form.get("is_active", "1")
         try:
             role_id = request.form.get("role_id", type=int)
-            if not role_id:
-                flash(gettext("يرجى اختيار الدور الوظيفي."), "warning")
-                return _create_form_context(roles, branches, form_values)
-
             is_active = request.form.get("is_active", "1") == "1"
             branch_id = _clean_branch_id(request.form.get("branch_id"))
-            # Resolve and check entitlement BEFORE branch validation: a denied
-            # platform role must answer 403, not a confusing "branch required".
-            target_role = UserService.get_role(role_id)
-            if target_role is None:
-                flash(gettext("يرجى اختيار الدور الوظيفي."), "warning")
-                return _create_form_context(roles, branches, form_values)
-            _assert_tenant_user_scope(target_role, branch_id=branch_id, allowed_roles=roles)
-            role = _validate_user_branch(role_id, branch_id)
-
-            if role_level_for(getattr(role, "slug", None)) > current_level:
-                flash(gettext("لا يمكنك تعيين دور أعلى من دورك."), "danger")
+            # A new user always lands in the active tenant (assign_tenant_id
+            # below); the form's tenant_id/is_owner values are deliberately never
+            # read. The shared helper applies the same fail-closed boundary as
+            # edit, including the target-tenant check.
+            role, form_error = _resolve_and_validate_user_form(
+                role_id=role_id,
+                branch_id=branch_id,
+                password=request.form.get("password"),
+                current_level=current_level,
+                roles=roles,
+                target_tenant_id=get_active_tenant_id(current_user),
+                password_required=True,
+            )
+            if form_error:
+                flash(form_error, "danger")
                 return _create_form_context(roles, branches, form_values)
 
             username = (request.form.get("username") or "").strip()
@@ -262,11 +310,6 @@ def create():
             )
 
             password = request.form.get("password")
-            is_valid, pwd_errors = PasswordValidator.validate(password or "")
-            if not is_valid:
-                flash(ErrorMessages.weak_password(pwd_errors), "danger")
-                return _create_form_context(roles, branches, form_values)
-
             user.set_password(password)
             assign_tenant_id(user)
 
@@ -331,32 +374,27 @@ def edit(**kwargs):
                 user.phone = normalize_phone_optional(request.form.get("phone"))
                 role_id = request.form.get("role_id", type=int)
                 branch_id = _clean_branch_id(request.form.get("branch_id"))
-                target_role = UserService.get_role(role_id)
-                if target_role is None:
-                    flash(gettext("يرجى اختيار الدور الوظيفي."), "danger")
-                    return render_template("users/edit.html", user=user, roles=roles, branches=branches)
-                _assert_tenant_user_scope(
-                    target_role,
+                new_password = request.form.get("new_password")
+                # Same fail-closed helper as create, with the target user's own
+                # tenant so a cross-tenant edit is refused before any write.
+                role, form_error = _resolve_and_validate_user_form(
+                    role_id=role_id,
                     branch_id=branch_id,
-                    allowed_roles=roles,
+                    password=new_password,
+                    current_level=current_level,
+                    roles=roles,
                     target_tenant_id=getattr(user, "tenant_id", None),
+                    password_required=False,
                 )
-
-                role = _validate_user_branch(role_id, branch_id)
-                if role_level_for(getattr(role, "slug", None)) > current_level:
-                    flash(gettext("لا يمكنك تعيين دور أعلى من دورك."), "danger")
+                if form_error:
+                    flash(form_error, "danger")
                     return render_template("users/edit.html", user=user, roles=roles, branches=branches)
 
                 user.role_id = role_id
                 user.branch_id = branch_id
                 enforce_company_user_tenant(user, role=role, is_owner=False)
 
-                new_password = request.form.get("new_password")
                 if new_password:
-                    is_valid, pwd_errors = PasswordValidator.validate(new_password)
-                    if not is_valid:
-                        flash(ErrorMessages.weak_password(pwd_errors), "danger")
-                        return render_template("users/edit.html", user=user, roles=roles, branches=branches)
                     user.set_password(new_password)
 
                 user.is_active = request.form.get("is_active") == "1"

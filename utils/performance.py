@@ -38,23 +38,39 @@ def measure_time(func):
 
 
 def cache_result(timeout=300):
-    """تخزين نتيجة الدالة مؤقتاً"""
+    """تخزين نتيجة الدالة مؤقتاً — scoped to the active tenant and branch.
+
+    This used to build an unsalted ``func:args:kwargs`` key, so two tenants (or
+    two branches) calling the same function with the same arguments shared one
+    cache entry and could read each other's data. The key now comes from the
+    same canonical, fail-closed builder that backs ``cached_query``.
+    """
 
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
             from extensions import cache
+            from utils.cache_decorators import build_cache_key
 
-            cache_key = f"{func.__name__}:{str(args)}:{str(kwargs)}"
+            cache_key = build_cache_key(func.__name__, args, kwargs)
 
-            cached = cache.get(cache_key)
+            try:
+                cached = cache.get(cache_key)
+            except Exception:
+                # A missing/restarting cache backend must never break business
+                # code: treat it as a miss and compute from source.
+                logger.debug("Cache get failed for %s; treating as miss", cache_key, exc_info=True)
+                cached = None
             if cached is not None:
                 logger.debug(f"📦 Cache HIT: {func.__name__}")
                 return cached
 
             result = func(*args, **kwargs)
 
-            cache.set(cache_key, result, timeout=timeout)
+            try:
+                cache.set(cache_key, result, timeout=timeout)
+            except Exception:
+                logger.debug("Cache set failed for %s; returning source result", cache_key, exc_info=True)
             logger.debug(f"💾 Cache SET: {func.__name__}")
 
             return result
