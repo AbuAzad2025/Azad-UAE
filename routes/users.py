@@ -14,6 +14,7 @@ from flask import (
 )
 from flask_babel import gettext
 from flask_login import current_user, login_required
+from werkzeug.exceptions import HTTPException
 
 from extensions import db, limiter
 from models import User
@@ -21,6 +22,9 @@ from services.logging_core import LoggingCore
 from services.user_service import UserService
 from utils.auth_helpers import (
     enforce_company_user_tenant,
+    is_global_owner_user,
+    is_platform_authority,
+    is_platform_role_slug,
     role_level_for,
     role_level_for_user,
 )
@@ -83,6 +87,38 @@ def _ensure_user_in_scope(user):
     if getattr(user, "branch_id", None) != scoped_branch_id:
         abort(403)
     return user
+
+
+def _assert_tenant_user_scope(role, *, branch_id=None, allowed_roles=None, target_tenant_id=None):
+    """Fail-closed boundary for user create/update inside a tenant.
+
+    A tenant user (including a tenant-scoped owner) may only assign a role that
+    is visible at their level for their own tenant, only to their own tenant,
+    and only inside their own branch. Platform authority is never granted here:
+    owner / developer / super_admin roles and ``is_owner`` are refused outright.
+    The platform owner uses ``routes/owner/users.py`` instead and is unaffected.
+    """
+    if is_global_owner_user(current_user) or is_platform_authority(current_user):
+        abort(403, description="platform-authority-not-allowed-in-tenant-surface")
+    tid = get_active_tenant_id(current_user)
+    if not tid:
+        abort(403, description="no-active-tenant")
+    if target_tenant_id is not None and int(target_tenant_id) != int(tid):
+        abort(403, description="foreign-tenant")
+
+    slug = getattr(role, "slug", None)
+    if role is None or is_platform_role_slug(slug):
+        abort(403, description=f"platform-role:{slug}")
+    if allowed_roles is not None and role.id not in {getattr(r, "id", None) for r in allowed_roles}:
+        abort(403, description=f"role-out-of-scope:{slug}:{role.id}")
+
+    scoped_branch_id = branch_scope_id_for(current_user)
+    if branch_id is not None:
+        if scoped_branch_id is not None and int(branch_id) != int(scoped_branch_id):
+            abort(403, description="foreign-branch")
+        if not any(getattr(b, "id", None) == int(branch_id) for b in _available_branches()):
+            abort(403, description="branch-not-available")
+    return role
 
 
 def _create_form_context(roles, branches, form_values):
@@ -155,7 +191,7 @@ def index():
 @limiter.limit("10 per minute", methods=["POST"])
 def create():
     current_level = role_level_for_user(current_user)
-    roles = UserService.roles_visible_to_level(current_level)
+    roles = UserService.roles_visible_to_level(current_level, user=current_user)
     branches = _available_branches()
     default_form = {"is_active": "1"}
 
@@ -170,6 +206,13 @@ def create():
 
             is_active = request.form.get("is_active", "1") == "1"
             branch_id = _clean_branch_id(request.form.get("branch_id"))
+            # Resolve and check entitlement BEFORE branch validation: a denied
+            # platform role must answer 403, not a confusing "branch required".
+            target_role = UserService.get_role(role_id)
+            if target_role is None:
+                flash(gettext("يرجى اختيار الدور الوظيفي."), "warning")
+                return _create_form_context(roles, branches, form_values)
+            _assert_tenant_user_scope(target_role, branch_id=branch_id, allowed_roles=roles)
             role = _validate_user_branch(role_id, branch_id)
 
             if role_level_for(getattr(role, "slug", None)) > current_level:
@@ -236,6 +279,8 @@ def create():
             flash(gettext("تم إضافة المستخدم بنجاح!"), "success")
             return redirect(url_for("users.index"))
 
+        except HTTPException:
+            raise  # guard denials stay 403 instead of becoming a friendly re-render
         except Exception:
             current_app.logger.exception("User creation error")
             flash(ErrorMessages.create_failed("user"), "danger")
@@ -270,7 +315,7 @@ def edit(**kwargs):
     _ensure_user_in_scope(user)
 
     current_level = role_level_for_user(current_user)
-    roles = UserService.roles_visible_to_level(current_level)
+    roles = UserService.roles_visible_to_level(current_level, user=current_user)
     branches = _available_branches()
 
     if request.method == "POST":
@@ -286,8 +331,18 @@ def edit(**kwargs):
                 user.phone = normalize_phone_optional(request.form.get("phone"))
                 role_id = request.form.get("role_id", type=int)
                 branch_id = _clean_branch_id(request.form.get("branch_id"))
-                role = _validate_user_branch(role_id, branch_id)
+                target_role = UserService.get_role(role_id)
+                if target_role is None:
+                    flash(gettext("يرجى اختيار الدور الوظيفي."), "danger")
+                    return render_template("users/edit.html", user=user, roles=roles, branches=branches)
+                _assert_tenant_user_scope(
+                    target_role,
+                    branch_id=branch_id,
+                    allowed_roles=roles,
+                    target_tenant_id=getattr(user, "tenant_id", None),
+                )
 
+                role = _validate_user_branch(role_id, branch_id)
                 if role_level_for(getattr(role, "slug", None)) > current_level:
                     flash(gettext("لا يمكنك تعيين دور أعلى من دورك."), "danger")
                     return render_template("users/edit.html", user=user, roles=roles, branches=branches)
@@ -311,6 +366,8 @@ def edit(**kwargs):
             flash(gettext("تم تحديث بيانات المستخدم بنجاح!"), "success")
             return redirect(url_for("users.index"))
 
+        except HTTPException:
+            raise
         except Exception as e:
             current_app.logger.error("Error updating user %s: %s", record_id, e)
             flash(ErrorMessages.update_failed("user"), "danger")

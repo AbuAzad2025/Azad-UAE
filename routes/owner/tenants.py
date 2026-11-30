@@ -978,7 +978,11 @@ def tenant_sync_package(tenant_id):
     """Re-apply the tenant's active package module flags (idempotent)."""
     tenant = OwnerOpsService.get_tenant_or_404(tenant_id)
     try:
-        changed = SaaSProvisioningService.sync_tenant_package_flags(tenant.id)
+        # sync_tenant_package_flags() is flush-only by design. The standalone
+        # owner action must own the commit boundary, otherwise the flags are
+        # discarded when the request session is removed.
+        with atomic_transaction("tenant_sync_package"):
+            changed = SaaSProvisioningService.sync_tenant_package_flags(tenant.id)
         _invalidate_owner_changes()
         _audit_owner_db_action(
             "tenant_sync_package",

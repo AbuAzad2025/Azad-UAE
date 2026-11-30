@@ -347,7 +347,8 @@ class TestCreate:
                 "password": STRONG_PASSWORD,
             },
         )
-        assert resp.status_code == 200
+        # Platform roles are refused fail-closed (403), not re-rendered with a flash.
+        assert resp.status_code == 403
 
     def test_create_success(self, users_client, sample_tenant, sample_branch, mocker):
         from models import Role, User
@@ -555,7 +556,8 @@ class TestEdit:
                 "is_active": "1",
             },
         )
-        assert resp.status_code == 200
+        # Elevating to a platform role is denied outright (403).
+        assert resp.status_code == 403
 
     def test_edit_exception(self, users_client, db_session, sample_tenant, sample_branch, mocker):
         from models import Role, User

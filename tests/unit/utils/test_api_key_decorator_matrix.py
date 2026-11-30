@@ -19,6 +19,10 @@ def _make_key(sample_tenant, sample_user, *, key=None, secret=None, scope="write
 
     key = key or f"K-{_suffix()}"
     secret = secret or f"S-{_suffix()}"
+    # External API access is a package entitlement; the enterprise flag must
+    # be on for these key-auth probes (the service used to ignore it).
+    sample_tenant.enable_api = True
+    db.session.flush()
     row = APIKey(
         name=f"probe-{key}",
         key=key,
@@ -103,6 +107,21 @@ class TestApiKeyRequiredMatrix:
         body, code = _call(app, mocker, view, row.key, row.secret, status_ok=False)
         assert code == 403
         assert body.json["error"] == "suspended probe"
+
+    def test_api_flag_off_blocks_external_key(self, app, mocker, db_session, sample_tenant, sample_user):
+        """D3: a package without enable_api cannot use key-auth endpoints."""
+        row = _make_key(sample_tenant, sample_user, scope="read")
+        sample_tenant.enable_api = False
+        db_session.flush()
+
+        @api_key_required(scope="read")
+        def view():
+            return "never"
+
+        body, code = _call(app, mocker, view, row.key, row.secret)
+        assert code == 403
+        assert body.json["error"] == "FEATURE_LOCKED"
+        assert body.json["feature"] == "api"
 
     def test_happy_path_sets_tenant_and_tracks_usage(self, app, mocker, db_session, sample_tenant, sample_user):
         from models.api_key import APIKey

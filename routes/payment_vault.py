@@ -1057,8 +1057,12 @@ def edit_package(package_id):
             from models import Tenant as _Tenant
             from services.saas_provisioning_service import SaaSProvisioningService
 
-            for _tenant in _Tenant.query.filter_by(subscription_plan=package.slug).all():
-                SaaSProvisioningService.sync_tenant_package_flags(_tenant.id)
+            # A package edit is an entitlement change for every tenant on that
+            # plan. sync_tenant_package_flags() only flushes; the request must
+            # own one boundary so the new limits/flags actually persist.
+            with atomic_transaction("package_entitlements_sync"):
+                for _tenant in _Tenant.query.filter_by(subscription_plan=package.slug).all():
+                    SaaSProvisioningService.sync_tenant_package_flags(_tenant.id)
 
             flash(gettext("✅ تم تحديث الباقة بنجاح!"), "success")
             return redirect(url_for("payment_vault.packages_management"))
@@ -1867,44 +1871,44 @@ def activate_purchase(**kwargs):
         # harmless; the date is not, so it is written once.
         already_activated = purchase.activation_status == "activated" and purchase.activation_date is not None
 
-        purchase.activation_status = "activated"
-        purchase.payment_status = "completed"
-        if not already_activated:
-            purchase.activation_date = datetime.now(UTC)
-
-        # A package purchase is a subscription: provisioning must bind the
-        # tenant to the package so its flags/limits actually take effect.
-        if purchase.tenant_id and purchase.package_id:
-            from services.saas_provisioning_service import SaaSProvisioningService
-
-            if already_activated:
-                SaaSProvisioningService.sync_tenant_package_flags(purchase.tenant_id)
-            else:
-                details = purchase.payment_details or {}
-                SaaSProvisioningService.activate_purchased_package(
-                    tenant_id=purchase.tenant_id,
-                    package_id=purchase.package_id,
-                    duration_type=_validated_duration_type(details.get("duration_type"), "monthly") or "monthly",
-                    purchase_id=record_id,
-                    owner_override=True,
-                )
-            # The purchase carries the same window the tenant now has. It is
-            # stamped once, from the authoritative subscription end, so the
-            # sales ledger and the tenant entitlement cannot disagree.
-            from models import Tenant as _Tenant
-
-            activated_tenant = db.session.get(_Tenant, purchase.tenant_id)
-            if activated_tenant is not None and activated_tenant.subscription_end is not None:
-                purchase.expiry_date = activated_tenant.subscription_end
-
-        donation = VaultQueryService.find_purchase_donation_by_email(purchase.customer_email, purchase.tenant_id)
-        if donation and not (already_activated and donation.status == "completed"):
-            from services.donation_gl_service import DonationGLService
-
-            DonationGLService.complete_donation(donation, source="owner_override", owner_override=True)
-
+        # One boundary for the whole activation: the purchase state, the tenant
+        # entitlement sync/activation and the donation completion commit together.
         with atomic_transaction("purchase_activate"):
-            pass
+            purchase.activation_status = "activated"
+            purchase.payment_status = "completed"
+            if not already_activated:
+                purchase.activation_date = datetime.now(UTC)
+
+            # A package purchase is a subscription: provisioning must bind the
+            # tenant to the package so its flags/limits actually take effect.
+            if purchase.tenant_id and purchase.package_id:
+                from services.saas_provisioning_service import SaaSProvisioningService
+
+                if already_activated:
+                    SaaSProvisioningService.sync_tenant_package_flags(purchase.tenant_id)
+                else:
+                    details = purchase.payment_details or {}
+                    SaaSProvisioningService.activate_purchased_package(
+                        tenant_id=purchase.tenant_id,
+                        package_id=purchase.package_id,
+                        duration_type=_validated_duration_type(details.get("duration_type"), "monthly") or "monthly",
+                        purchase_id=record_id,
+                        owner_override=True,
+                    )
+                # The purchase carries the same window the tenant now has. It is
+                # stamped once, from the authoritative subscription end, so the
+                # sales ledger and the tenant entitlement cannot disagree.
+                from models import Tenant as _Tenant
+
+                activated_tenant = db.session.get(_Tenant, purchase.tenant_id)
+                if activated_tenant is not None and activated_tenant.subscription_end is not None:
+                    purchase.expiry_date = activated_tenant.subscription_end
+
+            donation = VaultQueryService.find_purchase_donation_by_email(purchase.customer_email, purchase.tenant_id)
+            if donation and not (already_activated and donation.status == "completed"):
+                from services.donation_gl_service import DonationGLService
+
+                DonationGLService.complete_donation(donation, source="owner_override", owner_override=True)
         flash(gettext("✅ تم تفعيل الباقة"), "success")
     except Exception as e:
         logger.exception("Purchase activation failed")

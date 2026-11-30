@@ -590,6 +590,18 @@ def api_key_required(scope="read"):
                     403,
                 )
 
+            # External API access is a package entitlement (enterprise). This
+            # decorator only guards key-authenticated integrations (stock_sync);
+            # session-authenticated /api/*, /health and UI routes never pass
+            # through it, so they keep working on every plan. Fail closed when
+            # the tenant row is unreadable or the flag is missing/false.
+            with without_tenant_scope():
+                from models.tenant import Tenant
+
+                key_tenant = db.session.get(Tenant, int(api_key.tenant_id))
+            if key_tenant is None or not bool(getattr(key_tenant, "enable_api", False)):
+                return jsonify({"ok": False, "error": "FEATURE_LOCKED", "feature": "api"}), 403
+
             # Activate tenant for ORM auto-scoping
             g.active_tenant_id = api_key.tenant_id
 

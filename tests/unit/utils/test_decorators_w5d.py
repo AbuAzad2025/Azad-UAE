@@ -16,6 +16,9 @@ def _make_key(sample_tenant):
     from models.api_key import APIKey
 
     suffix = uuid.uuid4().hex[:10]
+    # External key usage is an enterprise entitlement (enable_api).
+    sample_tenant.enable_api = True
+    db.session.flush()
     row = APIKey(
         name=f"w5d-{suffix}",
         key=f"K-{suffix}",

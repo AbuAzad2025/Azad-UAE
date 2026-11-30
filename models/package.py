@@ -60,7 +60,8 @@ class Package(db.Model):
     description_ar = db.Column(db.Text)
     description_en = db.Column(db.Text)
 
-    # الميزات (JSON array)
+    # الميزات (JSON array) — marketing display text for the pricing page only.
+    # Enforcement comes from the explicit limit/flag columns below.
     features = db.Column(db.JSON, default=list)  # قائمة بالميزات
 
     # الإعدادات
@@ -87,12 +88,19 @@ class Package(db.Model):
     max_invoices_per_month = db.Column(db.Integer)
     max_sales_per_month = db.Column(db.Integer)
     has_ai = db.Column(db.Boolean, default=False)  # ذكاء اصطناعي
-    has_whatsapp = db.Column(db.Boolean, default=False)  # تكامل واتساب
-    has_pos = db.Column(db.Boolean, default=False)  # نقاط البيع
-    has_advanced_reports = db.Column(db.Boolean, default=False)  # تقارير متقدمة
-    has_customization = db.Column(db.Boolean, default=False)  # تخصيص
-    has_training = db.Column(db.Boolean, default=False)  # تدريب
-    has_priority_support = db.Column(db.Boolean, default=False)  # دعم أولوية
+    # Display/quote metadata only. These legacy `has_*` columns (except has_ai
+    # and has_pos, which map to real tenant flags) are returned by to_dict for
+    # the pricing page and activation snapshot but are NOT copied to Tenant and
+    # are NOT enforced by any route. Do not add Tenant columns or migrations for
+    # them: there is no active whatsapp/training/priority-support entitlement
+    # subsystem in the codebase. `has_advanced_reports` is likewise metadata —
+    # advanced ledger routes are gated by `enable_gl`, not by this column.
+    has_whatsapp = db.Column(db.Boolean, default=False)
+    has_pos = db.Column(db.Boolean, default=False)  # نقاط البيع — copied to Tenant.enable_pos
+    has_advanced_reports = db.Column(db.Boolean, default=False)
+    has_customization = db.Column(db.Boolean, default=False)
+    has_training = db.Column(db.Boolean, default=False)
+    has_priority_support = db.Column(db.Boolean, default=False)
 
     # Feature flags copied to the tenant on activation
     enable_payroll = db.Column(db.Boolean, default=False)
