@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 from extensions import db
 from models import Branch, User, Warehouse
 from models.tenant import Tenant
+from utils.i18n import t as translate
 from utils.tenant_branding import branding_path_warnings, resolve_tenant_branding
 
 # Platform-level monthly price per subscription plan (telemetry only, not
@@ -116,7 +117,7 @@ def build_platform_overview(backups: list | None = None) -> dict:
     if nasrallah:
         n_users = int(user_counts.get(nasrallah.id) or 0)
         if n_users == 0:
-            warnings.append("Nasrallah: active tenant with zero users (expected until manager created)")
+            warnings.append(translate("Nasrallah: active tenant with zero users (expected until manager created)"))
 
     return {
         "tenant_count": tenant_count,
@@ -328,9 +329,9 @@ def build_company_dashboard_context(tenant_id: int, branch_id: int | None = None
     branding = resolve_tenant_branding(tenant_id)
     readiness: list[str] = []
     if branding_path_warnings(branding):
-        readiness.append("Branding paths need attention — check invoice settings")
+        readiness.append(translate("Branding paths need attention — check invoice settings"))
     if not (branding.get("logo_url") or tenant.logo_url):
-        readiness.append("No tenant logo configured")
+        readiness.append(translate("No tenant logo configured"))
 
     today = datetime.now(UTC).date()
     month_start = today.replace(day=1)

@@ -153,6 +153,15 @@ TRANSLATIONS = {
     },
     "Receivables Report": {"ar": "تقرير الذمم والمستحقات", "en": "Receivables Report"},
     "Top Selling Products": {"ar": "المنتجات الأكثر مبيعاً", "en": "Top Selling Products"},
+    "Branding paths need attention — check invoice settings": {
+        "ar": "مسارات العلامة التجارية تحتاج مراجعة — تحقق من إعدادات الفواتير",
+        "en": "Branding paths need attention — check invoice settings",
+    },
+    "No tenant logo configured": {"ar": "لم يتم إعداد شعار للشركة", "en": "No tenant logo configured"},
+    "Nasrallah: active tenant with zero users (expected until manager created)": {
+        "ar": "نصرالله: مستأجر نشط بدون مستخدمين (متوقع حتى إنشاء المدير)",
+        "en": "Nasrallah: active tenant with zero users (expected until manager created)",
+    },
     "Save": {"ar": "حفظ", "en": "Save"},
     "saved_locally": {"ar": "تم الحفظ محلياً", "en": "Saved locally"},
     "autosaved_locally": {"ar": "تم الحفظ التلقائي محلياً", "en": "Autosaved locally"},
