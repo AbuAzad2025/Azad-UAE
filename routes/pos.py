@@ -119,6 +119,24 @@ def _require_session_token(session, payload=None):
     return None
 
 
+def _require_active_session_guard():
+    """Return (session, None) if an active or paused session exists.
+
+    Returns (None, error_response) if no session, with the paused-session
+    special-case taking priority (409 instead of 403).
+    """
+    session = get_active_session(current_user)
+    if not session:
+        paused = get_paused_session(current_user)
+        if paused:
+            return None, _paused_session_error_response()
+        return None, error_response(
+            message=gettext("لا توجد جلسة كاشير مفتوحة. يرجى فتح جلسة أولاً."),
+            status_code=403,
+        )
+    return session, None
+
+
 def _can_view_expected() -> bool:
     return can_view_pos_expected(current_user)
 
@@ -156,6 +174,25 @@ def _extract_idempotency_key(payload=None):
     if not key and isinstance(payload, dict):
         key = payload.get("idempotency_key")
     return (key or "").strip() or None
+
+
+def _require_json_payload():
+    """Return (payload, None) if valid JSON, or (None, error_response) otherwise.
+
+    Enforces Content-Type: application/json (415) and non-null JSON body (400).
+    """
+    if not request.is_json:
+        return None, error_response(
+            message=gettext("Content-Type يجب أن يكون application/json."),
+            status_code=415,
+        )
+    payload = request.get_json(silent=True)
+    if payload is None:
+        return None, error_response(
+            message=gettext("بيانات غير صالحة."),
+            status_code=400,
+        )
+    return payload, None
 
 
 def _idempotent_begin(endpoint: str, payload, key):
@@ -871,19 +908,16 @@ def api_walkin_customer():
 @login_required
 @permission_required(PermissionEnum.MANAGE_SALES)
 def api_checkout():
-    if not request.is_json:
-        return error_response(message=gettext("Content-Type يجب أن يكون application/json."), status_code=415)
-    payload = request.get_json(silent=True) or {}
+    payload, payload_error = _require_json_payload()
+    if payload_error:
+        return payload_error
 
     idempotency_key = _extract_idempotency_key(payload)
 
     # Fetch session first - paused session check should come before shift check
-    session = get_active_session(current_user)
-    if not session:
-        paused = get_paused_session(current_user)
-        if paused:
-            return _paused_session_error_response()
-        return error_response(message=gettext("لا توجد جلسة كاشير مفتوحة. يرجى فتح جلسة أولاً."), status_code=403)
+    session, session_error = _require_active_session_guard()
+    if session_error:
+        return session_error
 
     shift = _get_active_shift(current_user)
     # Phase 4 — shifts are a pro-tier sub-feature. On the basic tier the POS
@@ -1109,21 +1143,13 @@ def api_terminal_payment_intent():
 @permission_required(PermissionEnum.MANAGE_SALES)
 def api_carts_park():
     """Park (create) or re-park (update) a server-side cart tab."""
-    if not request.is_json:
-        return error_response(message=gettext("Content-Type يجب أن يكون application/json."), status_code=415)
-    payload = request.get_json(silent=True)
-    if payload is None:
-        return error_response(message=gettext("بيانات غير صالحة."), status_code=400)
+    payload, payload_error = _require_json_payload()
+    if payload_error:
+        return payload_error
 
-    session = get_active_session(current_user)
-    if not session:
-        if get_paused_session(current_user):
-            return _paused_session_error_response()
-        return error_response(message=gettext("لا توجد جلسة كاشير مفتوحة. يرجى فتح جلسة أولاً."), status_code=403)
-
-    token_error = _require_session_token(session, payload)
-    if token_error:
-        return token_error
+    session, session_error = _require_active_session_guard()
+    if session_error:
+        return session_error
 
     try:
         with atomic_transaction("pos_cart_park"):
@@ -1151,11 +1177,9 @@ def api_cart_retrieve(cart_id):
     A tab belongs to the drawer that parked it: a cashier cannot resume
     another session's tab after switching registers.
     """
-    session = get_active_session(current_user)
-    if not session:
-        if get_paused_session(current_user):
-            return _paused_session_error_response()
-        return error_response(message=gettext("لا توجد جلسة كاشير مفتوحة. يرجى فتح جلسة أولاً."), status_code=403)
+    session, session_error = _require_active_session_guard()
+    if session_error:
+        return session_error
     token_error = _require_session_token(session)
     if token_error:
         return token_error
@@ -1775,15 +1799,14 @@ def api_supervisor_pin_set():
 def api_drawer_open():
     """No-sale cash drawer open — always requires pos_no_sale_drawer or a
     supervisor override token, and is audit-logged with both actors."""
-    if not request.is_json:
-        return error_response(message=gettext("Content-Type يجب أن يكون application/json."), status_code=415)
-    payload = request.get_json(silent=True) or {}
+    payload, payload_error = _require_json_payload()
+    if payload_error:
+        return payload_error
 
-    session = get_active_session(current_user)
-    if not session:
-        if get_paused_session(current_user):
-            return _paused_session_error_response()
-        return error_response(message=gettext("لا توجد جلسة كاشير مفتوحة."), status_code=403)
+    session, session_error = _require_active_session_guard()
+    if session_error:
+        return session_error
+
     token_error = _require_session_token(session, payload)
     if token_error:
         return token_error

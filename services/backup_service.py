@@ -873,6 +873,75 @@ class BackupService:
         return checksums_path
 
     @classmethod
+    def _write_manifest_env_readme(cls, work_dir: str, manifest: dict[str, Any]) -> None:
+        """Write manifest.json, env.example.redacted and README_RESTORE.txt.
+
+        Shared by the system and scoped backup paths so the on-disk layout
+        cannot drift between them.
+        """
+        with open(os.path.join(work_dir, "manifest.json"), "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2, ensure_ascii=False)
+        with open(os.path.join(work_dir, "env.example.redacted"), "w", encoding="utf-8") as f:
+            json.dump(cls._build_env_redacted(), f, indent=2)
+        cls._write_readme_restore(os.path.join(work_dir, "README_RESTORE.txt"))
+
+    @classmethod
+    def _finalize_backup_archive(
+        cls,
+        *,
+        archive_path: str,
+        archive_name: str,
+        manifest: dict[str, Any],
+        timestamp: str,
+        short_sha: str,
+        alembic_current: str | None,
+        manual: bool,
+        description: str,
+        scope: str,
+        last_action: str,
+    ) -> tuple[str, str, bool, dict[str, Any]]:
+        """Shared finalization tail: encrypt, sidecar, meta, offsite, retention.
+
+        Returns ``(archive_path, archive_name, was_encrypted, sidecar)``.
+        """
+        archive_path, was_encrypted = cls._maybe_encrypt_archive(archive_path)
+        if was_encrypted:
+            archive_name = os.path.basename(archive_path)
+            manifest["encrypted"] = True
+            manifest["encryption"] = "aes-256-gcm"
+        size = os.path.getsize(archive_path)
+        sidecar = cls._build_sidecar(
+            archive_name,
+            archive_path,
+            manifest,
+            timestamp,
+            size,
+            short_sha,
+            alembic_current,
+            manual,
+            description,
+        )
+        sidecar["encrypted"] = was_encrypted
+        if cls._last_encryption_fallback:
+            sidecar["encryption_fallback"] = cls._last_encryption_fallback
+        if was_encrypted:
+            sidecar["encryption"] = "aes-256-gcm"
+        with open(archive_path + ".meta.json", "w", encoding="utf-8") as f:
+            json.dump(sidecar, f, indent=2, ensure_ascii=False)
+        offsite_status = cls._maybe_upload_offsite(archive_path)
+        cls._apply_retention()
+        cls._set_schedule_state(
+            last_run_at=datetime.now(UTC).isoformat(),
+            last_success_at=datetime.now(UTC).isoformat(),
+            last_error=None,
+            last_filename=archive_name,
+            last_manual=bool(manual),
+            last_action=last_action,
+            **offsite_status,
+        )
+        return archive_path, archive_name, was_encrypted, sidecar
+
+    @classmethod
     def _create_scoped_backup(
         cls,
         scope: str,
@@ -1019,11 +1088,7 @@ class BackupService:
             )
             manifest["unresolved_references"] = unresolved[:100]
 
-            with open(os.path.join(work_dir, "manifest.json"), "w", encoding="utf-8") as f:
-                json.dump(manifest, f, indent=2, ensure_ascii=False)
-            with open(os.path.join(work_dir, "env.example.redacted"), "w", encoding="utf-8") as f:
-                json.dump(cls._build_env_redacted(), f, indent=2)
-            cls._write_readme_restore(os.path.join(work_dir, "README_RESTORE.txt"))
+            cls._write_manifest_env_readme(work_dir, manifest)
 
             with tarfile.open(archive_path, "w:gz") as tar:
                 for member in archive_members + ["checksums.sha256"]:
@@ -1037,45 +1102,20 @@ class BackupService:
                     elif os.path.isfile(full):
                         tar.add(full, arcname=member)
 
-            archive_path, was_encrypted = cls._maybe_encrypt_archive(archive_path)
-            if was_encrypted:
-                archive_name = os.path.basename(archive_path)
-                manifest["encrypted"] = True
-                manifest["encryption"] = "aes-256-gcm"
-                # Rewrite manifest inside the encrypted archive is impossible
-                # without re-archiving; sidecar carries the encryption flag.
-
-            size = os.path.getsize(archive_path)
-            sidecar = cls._build_sidecar(
-                archive_name,
-                archive_path,
-                manifest,
-                timestamp,
-                size,
-                short_sha,
-                alembic_current,
-                manual,
-                description,
-            )
-            sidecar["encrypted"] = was_encrypted
-            if cls._last_encryption_fallback:
-                sidecar["encryption_fallback"] = cls._last_encryption_fallback
-            if was_encrypted:
-                sidecar["encryption"] = "aes-256-gcm"
-            with open(archive_path + ".meta.json", "w", encoding="utf-8") as f:
-                json.dump(sidecar, f, indent=2, ensure_ascii=False)
-
-            offsite_status = cls._maybe_upload_offsite(archive_path)
-            cls._apply_retention()
-            cls._set_schedule_state(
-                last_run_at=datetime.now(UTC).isoformat(),
-                last_success_at=datetime.now(UTC).isoformat(),
-                last_error=None,
-                last_filename=archive_name,
-                last_manual=bool(manual),
+            _archive_path, _archive_name, _was_encrypted, sidecar = cls._finalize_backup_archive(
+                archive_path=archive_path,
+                archive_name=archive_name,
+                manifest=manifest,
+                timestamp=timestamp,
+                short_sha=short_sha,
+                alembic_current=alembic_current,
+                manual=manual,
+                description=description,
+                scope=scope,
                 last_action=f"{scope}_backup",
-                **offsite_status,
             )
+            archive_path = _archive_path
+            archive_name = _archive_name
             return sidecar
         except Exception as e:
             cls._set_schedule_state(
@@ -1382,16 +1422,7 @@ class BackupService:
                 allowed_restore_scope="system_new_database_only",
             )
 
-            manifest_path = os.path.join(work_dir, "manifest.json")
-            with open(manifest_path, "w", encoding="utf-8") as f:
-                json.dump(manifest, f, indent=2, ensure_ascii=False)
-
-            env_path = os.path.join(work_dir, "env.example.redacted")
-            with open(env_path, "w", encoding="utf-8") as f:
-                json.dump(cls._build_env_redacted(), f, indent=2)
-
-            readme_path = os.path.join(work_dir, "README_RESTORE.txt")
-            cls._write_readme_restore(readme_path)
+            cls._write_manifest_env_readme(work_dir, manifest)
 
             sys_members = [
                 "db.dump",
@@ -1406,43 +1437,20 @@ class BackupService:
                 for member in sys_members:
                     tar.add(os.path.join(work_dir, member), arcname=member)
 
-            archive_path, was_encrypted = cls._maybe_encrypt_archive(archive_path)
-            if was_encrypted:
-                archive_name = os.path.basename(archive_path)
-                manifest["encrypted"] = True
-                manifest["encryption"] = "aes-256-gcm"
-
-            size = os.path.getsize(archive_path)
-            sidecar = cls._build_sidecar(
-                archive_name,
-                archive_path,
-                manifest,
-                timestamp,
-                size,
-                short_sha,
-                alembic_current,
-                manual,
-                description,
-            )
-            sidecar["encrypted"] = was_encrypted
-            if cls._last_encryption_fallback:
-                sidecar["encryption_fallback"] = cls._last_encryption_fallback
-            if was_encrypted:
-                sidecar["encryption"] = "aes-256-gcm"
-            with open(archive_path + ".meta.json", "w", encoding="utf-8") as f:
-                json.dump(sidecar, f, indent=2, ensure_ascii=False)
-
-            offsite_status = cls._maybe_upload_offsite(archive_path)
-            cls._apply_retention()
-            cls._set_schedule_state(
-                last_run_at=datetime.now(UTC).isoformat(),
-                last_success_at=datetime.now(UTC).isoformat(),
-                last_error=None,
-                last_filename=archive_name,
-                last_manual=bool(manual),
+            _archive_path, _archive_name, _was_encrypted, sidecar = cls._finalize_backup_archive(
+                archive_path=archive_path,
+                archive_name=archive_name,
+                manifest=manifest,
+                timestamp=timestamp,
+                short_sha=short_sha,
+                alembic_current=alembic_current,
+                manual=manual,
+                description=description,
+                scope="system",
                 last_action="create_backup",
-                **offsite_status,
             )
+            archive_path = _archive_path
+            archive_name = _archive_name
             logger.info("Backup created: %s", archive_name)
             return sidecar
         except Exception as e:

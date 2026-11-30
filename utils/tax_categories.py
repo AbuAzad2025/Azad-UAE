@@ -11,11 +11,18 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
+from utils.numeric_input import parse_decimal_field
 from utils.tax_settings import effective_tax_category
 
 
 def _q3(value) -> Decimal:
-    return Decimal(str(value or 0)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    try:
+        parsed = parse_decimal_field(value, default=Decimal("0"), field="value")
+    except ValueError:
+        parsed = Decimal("0")
+    if parsed is None:
+        parsed = Decimal("0")
+    return parsed.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
 
 def split_by_category(lines, *, tenant_id=None, tax_categories_enabled=None):
@@ -28,7 +35,7 @@ def split_by_category(lines, *, tenant_id=None, tax_categories_enabled=None):
         category = (
             line.get("tax_category") if isinstance(line, dict) else getattr(line, "tax_category", "standard")
         ) or "standard"
-        amount = Decimal(str(total or 0))
+        amount = parse_decimal_field(total, default=Decimal("0"), field="total") or Decimal("0")
         effective = effective_tax_category(category, tenant_id, enabled=tax_categories_enabled)
         if effective == "zero":
             zero_net += amount
@@ -55,10 +62,10 @@ def compute_amounts(
     ``total_before_extras`` is the document total excluding landed cost — the
     purchase flow adds landed cost on top, the sale flow adds nothing.
     """
-    rate = Decimal(str(tax_rate or 0))
-    discount = Decimal(str(discount_amount or 0))
-    promo = Decimal(str(promotion_discount or 0))
-    shipping = Decimal(str(shipping_cost or 0))
+    rate = parse_decimal_field(tax_rate, default=Decimal("0"), field="tax_rate") or Decimal("0")
+    discount = parse_decimal_field(discount_amount, default=Decimal("0"), field="discount_amount") or Decimal("0")
+    promo = parse_decimal_field(promotion_discount, default=Decimal("0"), field="promotion_discount") or Decimal("0")
+    shipping = parse_decimal_field(shipping_cost, default=Decimal("0"), field="shipping_cost") or Decimal("0")
 
     std_net = Decimal("0")
     zero_net = Decimal("0")
@@ -68,7 +75,7 @@ def compute_amounts(
         category = (
             line.get("tax_category") if isinstance(line, dict) else getattr(line, "tax_category", "standard")
         ) or "standard"
-        amount = Decimal(str(total or 0))
+        amount = parse_decimal_field(total, default=Decimal("0"), field="total") or Decimal("0")
         effective = effective_tax_category(category, tenant_id, enabled=tax_categories_enabled)
         if effective == "zero":
             zero_net += amount

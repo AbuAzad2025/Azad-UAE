@@ -199,6 +199,7 @@ def incoming():
         cheques=pagination.items,
         pagination=pagination,
         stats=stats,
+        is_incoming=True,
     )
 
 
@@ -224,10 +225,11 @@ def outgoing():
     stats = Cheque.get_statistics(tenant_id=tid, branch_id=scoped_branch_id)
 
     return render_template(
-        "cheques/outgoing.html",
+        "cheques/incoming.html",
         cheques=pagination.items,
         pagination=pagination,
         stats=stats,
+        is_incoming=False,
     )
 
 

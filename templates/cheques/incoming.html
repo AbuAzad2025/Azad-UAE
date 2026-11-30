@@ -1,5 +1,7 @@
 {% extends 'base.html' %}
-{% block title %}{{ tenant_name_ar or company_name_ar or 'نظام المحاسبة' }} - {{ t('Incoming Cheques') }}{% endblock %}
+{% set is_incoming = is_incoming if (is_incoming is defined) else True %}
+{% set _prefix = 'incoming' if is_incoming else 'outgoing' %}
+{% block title %}{{ tenant_name_ar or company_name_ar or 'نظام المحاسبة' }} - {{ t('Incoming Cheques') if is_incoming else t('Outgoing Cheques') }}{% endblock %}
 
 {% block extra_js %}
 <script nonce="{{ csp_nonce() }}">
@@ -8,8 +10,8 @@
 {% block page_title %}
 <div class="d-flex justify-content-between align-items-center">
   <div>
-    <h1 class="text-gradient mb-0"><i class="fas fa-money-check-alt mr-3" aria-hidden="true"></i>{{ t('Cheques') }} {{ t('الواردة') }}</h1>
-    <p class="text-muted">{{ t('Management') }} {{ t('ومتابعة') }} {{ t('Cheques') }} {{ t('الواردة') }} من {{ t('Customers_2') }}</p>
+    <h1 class="text-gradient mb-0"><i class="fas fa-money-check-alt mr-3" aria-hidden="true"></i>{{ t('Cheques') }} {{ t('الواردة') if is_incoming else t('الصادرة') }}</h1>
+    <p class="text-muted">{{ t('Management') }} {{ t('ومتابعة') }} {{ t('Cheques') }} {{ t('الواردة') if is_incoming else t('الصادرة') }} {{ t('من') if is_incoming else t('Suppliers_2') }} {{ t('Customers_2') if is_incoming else '' }}</p>
   </div>
   <div>
     <a href="{{ url_for('cheques.create') }}" class="btn btn-success">
@@ -33,7 +35,7 @@
       <span class="info-box-icon"><i class="fas fa-clock" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">{{ t('قيد') }} {{ t('Waiting') }}</span>
-        <span class="info-box-number">{{ stats.incoming_pending_count or 0 }}</span>
+        <span class="info-box-number">{{ (stats.incoming_pending_count if is_incoming else stats.outgoing_pending_count) or 0 }}</span>
       </div>
     </div>
   </div>
@@ -42,7 +44,7 @@
       <span class="info-box-icon"><i class="fas fa-check-circle" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">{{ t('محصّلة') }}</span>
-        <span class="info-box-number">{{ stats.incoming_cleared_count or 0 }}</span>
+        <span class="info-box-number">{{ (stats.incoming_cleared_count if is_incoming else stats.outgoing_cleared_count) or 0 }}</span>
       </div>
     </div>
   </div>
@@ -51,7 +53,7 @@
       <span class="info-box-icon"><i class="fas fa-exclamation-triangle" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">{{ t('Returned') }}</span>
-        <span class="info-box-number">{{ stats.incoming_bounced_count or 0 }}</span>
+        <span class="info-box-number">{{ (stats.incoming_bounced_count if is_incoming else stats.outgoing_bounced_count) or 0 }}</span>
       </div>
     </div>
   </div>
@@ -60,7 +62,7 @@
       <span class="info-box-icon"><i class="fas fa-money-bill-wave" aria-hidden="true"></i></span>
       <div class="info-box-content">
         <span class="info-box-text">{{ t('Total_3') }}</span>
-        <span class="info-box-number">{{ format_currency(stats.incoming_total_amount or 0) }}</span>
+        <span class="info-box-number">{{ format_currency((stats.incoming_total_amount if is_incoming else stats.outgoing_total_amount) or 0) }}</span>
       </div>
     </div>
   </div>
@@ -83,7 +85,7 @@
       <button type="submit" class="btn btn-primary ml-2">
         <i class="fas fa-filter" aria-hidden="true"></i> {{ t('Apply') }}
       </button>
-      <a href="{{ url_for('cheques.incoming') }}" class="btn btn-secondary ml-2">
+      <a href="{{ url_for('cheques.incoming' if is_incoming else 'cheques.outgoing') }}" class="btn btn-secondary ml-2">
         <i class="fas fa-redo" aria-hidden="true"></i> {{ t('إعادة') }} {{ t('تعيين') }}
       </a>
     </form>
@@ -97,7 +99,7 @@
       <thead>
         <tr>
           <th>{{ t('رقم') }} {{ t('Cheque') }}</th>
-          <th>{{ t('من') }}</th>
+          <th>{{ t('من') if is_incoming else t('إلى') }}</th>
           <th>{{ t('Amount') }}</th>
           <th><i class="fas fa-exchange-alt mr-1" aria-hidden="true"></i>{{ t('Price_2') }} {{ t('Exchange') }}</th>
           <th>{{ t('History') }} {{ t('Due') }}</th>
@@ -114,8 +116,8 @@
               <strong>{{ cheque.cheque_bank_number }}</strong>
             </a>
           </td>
-          <td>{{ cheque.drawer_name }}</td>
-          <td class="text-success"><strong>{{ format_currency(cheque.base_amount) }}</strong></td>
+          <td>{{ cheque.drawer_name if is_incoming else cheque.payee_name }}</td>
+          <td class="{{ 'text-success' if is_incoming else 'text-danger' }}"><strong>{{ format_currency(cheque.base_amount) }}</strong></td>
           <td>
             {% if cheque.status == 'cleared' and cheque.clearance_exchange_rate and cheque.currency != tenant_default_currency %}
               
@@ -175,13 +177,13 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="8" class="text-center text-muted">{{ t('لا توجد شيكات واردة') }}</td>
+          <td colspan="8" class="text-center text-muted">{{ t('لا توجد شيكات واردة') if is_incoming else t('لا توجد شيكات صادرة') }}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table></div>
     
-    {% set endpoint = 'cheques.incoming' %}
+    {% set endpoint = 'cheques.incoming' if is_incoming else 'cheques.outgoing' %}
     {% include 'partials/flask_pagination.html' %}
   </div>
 </div>

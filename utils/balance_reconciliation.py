@@ -17,13 +17,16 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy import text
 
+from utils.numeric_input import parse_decimal_field
+
 _Q = Decimal("0.001")
 
 
 def _d(value: Any) -> Decimal:
     try:
-        return Decimal(str(value if value is not None else 0))
-    except (InvalidOperation, TypeError, ValueError):
+        parsed = parse_decimal_field(value, default=Decimal("0"), field="value")
+        return Decimal("0") if parsed is None else parsed
+    except (ValueError, InvalidOperation, TypeError):
         return Decimal("0")
 
 

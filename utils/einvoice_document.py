@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from lxml import etree as ET
+
+from utils.numeric_input import parse_decimal_field
 
 UBL_NS = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
 CBC_NS = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
@@ -32,9 +34,12 @@ def _num(value, default=Decimal("0")) -> Decimal:
     tests — a value we cannot parse must degrade to zero, never crash a sale.
     """
     try:
-        out = Decimal(str(value if value is not None else default))
-        return out if out.is_finite() else Decimal(str(default))
-    except Exception:
+        parsed = parse_decimal_field(value, default=default, field="value")
+        if parsed is None:
+            parsed = default if not isinstance(default, str) else Decimal(str(default))
+        out = parsed
+        return out if (isinstance(out, Decimal) and out.is_finite()) else Decimal(str(default))
+    except (ValueError, InvalidOperation, TypeError):
         return Decimal(str(default))
 
 

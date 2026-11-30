@@ -997,7 +997,7 @@ Access control is enforced in two places, and both are captured below.
 |---|---|---|---|---|---|
 | GET | `/reports/` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |
 | GET | `/reports/ap-aging` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |
-| GET | `/reports/ap-aging/export` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |
+| GET | `/reports/ap-aging/export` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | json |
 | GET | `/reports/api/ap-aging` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | json |
 | GET | `/reports/api/entity-search` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | json |
 | GET | `/reports/api/model_fields` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | json |
@@ -1009,7 +1009,7 @@ Access control is enforced in two places, and both are captured below.
 | GET | `/reports/inventory/export` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |
 | GET | `/reports/partners` | authenticated, feature_flag:reports, permission, plan_feature, tenant_scope | `view_reports` | — | html |
 | GET | `/reports/purchases` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |
-| GET | `/reports/purchases/export` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |
+| GET | `/reports/purchases/export` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | json |
 | GET | `/reports/receivables` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |
 | GET | `/reports/receivables/export` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | json |
 | GET | `/reports/sales` | authenticated, feature_flag:reports, permission, tenant_scope | `view_reports` | — | html |

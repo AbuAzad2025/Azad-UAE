@@ -75,6 +75,60 @@ def _coerce_trial(raw):
     return str(raw).strip().lower() in {"1", "true", "on", "yes"}
 
 
+def _parse_subscription_change(days_value, end_value, plan_value, duration_value, trial_value):
+    """Normalise and validate a subscription change from a form or JSON payload.
+
+    Returns ``(change, None)`` on success, where ``change`` carries the parsed
+    ``days`` / ``subscription_end`` / ``plan`` / ``duration`` / ``is_trial``, or
+    ``(None, error_key)`` on failure where ``error_key`` is ``"days"`` or
+    ``"plan"`` (an invalid duration or a retired package slug).
+    """
+    days_raw = str(days_value if days_value not in (None, "") else "0").strip()
+    try:
+        days = int(days_raw)
+    except (ValueError, TypeError):
+        return None, "days"
+    explicit_end = str(end_value or "").strip() or None
+    plan_raw = str(plan_value or "").strip().lower() or None
+    duration = _validated_duration(duration_value)
+    if (duration_value and duration is None) or (plan_raw and _plan_is_inactive(plan_raw)):
+        return None, "plan"
+    is_trial = _coerce_trial(trial_value)
+    plan = _validated_plan_slug(plan_raw) or plan_raw
+    change = {
+        "days": days,
+        "subscription_end": explicit_end,
+        "plan": plan,
+        "duration": duration,
+        "is_trial": is_trial,
+    }
+    return change, None
+
+
+def _apply_subscription_change(tenant, change):
+    """Apply a validated subscription change in the caller's transaction."""
+    if change["subscription_end"]:
+        tenant.set_subscription_end(change["subscription_end"])
+    elif change["days"] != 0:
+        tenant.extend_subscription(change["days"])
+    if change["plan"] or change["duration"] or change["is_trial"] is not None:
+        SaaSProvisioningService.apply_plan_with_template(tenant, change["plan"], change["duration"], change["is_trial"])
+
+
+def _subscription_state(tenant):
+    """Current subscription snapshot returned to API callers after a change."""
+    return {
+        "subscription_end": tenant.subscription_end.isoformat()
+        if isinstance(tenant.subscription_end, datetime)
+        else None,
+        "subscription_plan": tenant.subscription_plan if isinstance(tenant.subscription_plan, str) else None,
+        "subscription_plan_duration": tenant.subscription_plan_duration
+        if isinstance(tenant.subscription_plan_duration, str)
+        else None,
+        "is_trial": bool(tenant.is_trial),
+    }
+
+
 @owner_bp.route("/tenant-stores")
 @owner_required
 def tenant_stores():
@@ -918,50 +972,45 @@ def tenant_extend_subscription(tenant_id):
     """Manually extend (or shorten) a tenant's subscription duration."""
     tenant = OwnerOpsService.get_tenant_or_404(tenant_id)
 
-    days_raw = str(request.form.get("days", "0") or "0").strip()
-    try:
-        days = int(days_raw)
-    except (ValueError, TypeError):
-        flash(gettext("عدد الأيام غير صالح."), "danger")
+    change, error_key = _parse_subscription_change(
+        days_value=request.form.get("days", "0"),
+        end_value=request.form.get("subscription_end"),
+        plan_value=request.form.get("subscription_plan"),
+        duration_value=(request.form.get("subscription_plan_duration") or "").strip() or None,
+        trial_value=request.form.get("is_trial"),
+    )
+    if error_key is not None:
+        message = (
+            gettext("عدد الأيام غير صالح.") if error_key == "days" else gettext("الباقة أو مدة الاشتراك غير صالحة.")
+        )
+        flash(message, "danger")
         return redirect(url_for("owner.tenant_edit", tenant_id=tenant_id))
-
-    explicit_end = (request.form.get("subscription_end") or "").strip() or None
-    plan_raw = (request.form.get("subscription_plan") or "").strip().lower() or None
-    duration_raw = (request.form.get("subscription_plan_duration") or "").strip() or None
-    duration = _validated_duration(duration_raw)
-    is_trial = _coerce_trial(request.form.get("is_trial"))
-    if (duration_raw and duration is None) or (plan_raw and _plan_is_inactive(plan_raw)):
-        flash(gettext("الباقة أو مدة الاشتراك غير صالحة."), "danger")
-        return redirect(url_for("owner.tenant_edit", tenant_id=tenant_id))
-    # An active Package slug is resolved server-side; a legacy bare label is
-    # kept as a label only (no template is applied to an unknown plan).
-    plan = _validated_plan_slug(plan_raw) or plan_raw
 
     try:
         with atomic_transaction("tenant_extend_subscription"):
-            if explicit_end:
-                tenant.set_subscription_end(explicit_end)
-            elif days != 0:
-                tenant.extend_subscription(days)
-            if plan or duration or is_trial is not None:
-                SaaSProvisioningService.apply_plan_with_template(tenant, plan, duration, is_trial)
+            _apply_subscription_change(tenant, change)
         _invalidate_owner_changes()
         _audit_owner_db_action(
             "tenant_extend_subscription",
             {
                 "tenant_id": tenant_id,
-                "days": days,
-                "subscription_end": explicit_end,
-                "plan": plan,
-                "duration": duration,
-                "is_trial": is_trial,
+                "days": change["days"],
+                "subscription_end": change["subscription_end"],
+                "plan": change["plan"],
+                "duration": change["duration"],
+                "is_trial": change["is_trial"],
             },
         )
         LoggingCore.log_audit(
             "platform_subscription_changed",
             "tenants",
             tenant_id,
-            {"tenant_id": tenant_id, "plan": plan, "duration": duration, "is_trial": is_trial},
+            {
+                "tenant_id": tenant_id,
+                "plan": change["plan"],
+                "duration": change["duration"],
+                "is_trial": change["is_trial"],
+            },
         )
         flash(
             gettext(f'تم تحديث اشتراك التينانت "{tenant.name_ar or tenant.name}" بنجاح.'),
@@ -1014,59 +1063,47 @@ def api_tenant_extend_subscription(tenant_id):
     if not tenant:
         return error_response(message="Tenant not found", status_code=404)
 
-    days_raw = str(data.get("days", "0") or "0").strip()
-    try:
-        days = int(days_raw)
-    except (ValueError, TypeError):
+    change, error_key = _parse_subscription_change(
+        days_value=data.get("days", "0"),
+        end_value=data.get("subscription_end"),
+        plan_value=data.get("subscription_plan"),
+        duration_value=data.get("subscription_plan_duration"),
+        trial_value=data.get("is_trial"),
+    )
+    if error_key == "days":
         return error_response(message="Invalid days value", status_code=400)
-
-    explicit_end = data.get("subscription_end") or None
-    plan_raw = str(data.get("subscription_plan") or "").strip().lower() or None
-    duration_raw = data.get("subscription_plan_duration")
-    duration = _validated_duration(duration_raw)
-    is_trial = _coerce_trial(data.get("is_trial"))
-    if (duration_raw and duration is None) or (plan_raw and _plan_is_inactive(plan_raw)):
+    if error_key == "plan":
         return error_response(message="Invalid plan or duration", status_code=400)
-    plan = _validated_plan_slug(plan_raw) or plan_raw
 
     try:
         with atomic_transaction("api_tenant_extend_subscription"):
-            if explicit_end:
-                tenant.set_subscription_end(explicit_end)
-            elif days != 0:
-                tenant.extend_subscription(days)
-            if plan or duration or is_trial is not None:
-                SaaSProvisioningService.apply_plan_with_template(tenant, plan, duration, is_trial)
+            _apply_subscription_change(tenant, change)
         _invalidate_owner_changes()
         _audit_owner_db_action(
             "api_tenant_extend_subscription",
             {
                 "tenant_id": tenant_id,
-                "days": days,
-                "subscription_end": explicit_end,
-                "plan": plan,
-                "duration": duration,
-                "is_trial": is_trial,
+                "days": change["days"],
+                "subscription_end": change["subscription_end"],
+                "plan": change["plan"],
+                "duration": change["duration"],
+                "is_trial": change["is_trial"],
             },
         )
         LoggingCore.log_audit(
             "platform_subscription_changed_api",
             "tenants",
             tenant_id,
-            {"tenant_id": tenant_id, "plan": plan, "duration": duration, "is_trial": is_trial},
+            {
+                "tenant_id": tenant_id,
+                "plan": change["plan"],
+                "duration": change["duration"],
+                "is_trial": change["is_trial"],
+            },
         )
         return success_response(
             message=gettext(f"تم تحديث اشتراك التينانت '{tenant.name_ar or tenant.name}'"),
-            data={
-                "subscription_end": (
-                    tenant.subscription_end.isoformat() if isinstance(tenant.subscription_end, datetime) else None
-                ),
-                "subscription_plan": (tenant.subscription_plan if isinstance(tenant.subscription_plan, str) else None),
-                "subscription_plan_duration": (
-                    tenant.subscription_plan_duration if isinstance(tenant.subscription_plan_duration, str) else None
-                ),
-                "is_trial": bool(tenant.is_trial),
-            },
+            data=_subscription_state(tenant),
         )
     except Exception as e:
         return error_response(message=safe_error(e, context="owner tenant api", logger=logger), status_code=500)

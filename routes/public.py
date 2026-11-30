@@ -147,8 +147,7 @@ def pricing():
         "developer_whatsapp_link": current_app.config.get("DEVELOPER_WHATSAPP") or "",
         "active_stores": _active_stores(),
     }
-    if lang == "en":
-        return render_template("public/pricing_en.html", **ctx)
+    ctx["is_en"] = lang == "en"
     return render_template("public/pricing.html", **ctx)
 
 
@@ -174,9 +173,7 @@ def user_guide():
 def contact():
     """اتصل بنا"""
     lang = session.get("language", "ar")
-    if lang == "en":
-        return render_template("public/contact_en.html")
-    return render_template("public/contact.html")
+    return render_template("public/contact.html", is_en=lang == "en")
 
 
 @public_bp.route("/donate")

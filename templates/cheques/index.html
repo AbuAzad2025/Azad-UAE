@@ -47,72 +47,7 @@
 }
 /* purgecss end ignore */
 
-@media print {
-  @page {
-    size: A4 landscape;
-    margin: 10mm;
-  }
-
-  body {
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-    font-size: 11pt;
-    direction: rtl;
-  }
-
-  .main-sidebar,
-  .main-header,
-  .main-footer,
-  .content-header,
-  .btn,
-  .card-header,
-  .card-footer,
-  .small-box,
-  .info-box,
-  .btn-group,
-  .dataTables_filter,
-  .dataTables_length,
-  .dataTables_info,
-  .dataTables_paginate,
-  .dt-buttons {
-    display: none !important;
-  }
-
-  .content-wrapper {
-    margin: 0 !important;
-    padding: 0 !important;
-  }
-
-  .card {
-    border: none !important;
-    box-shadow: none !important;
-  }
-
-  .table-responsive {
-    overflow: visible !important;
-  }
-
-  table {
-    width: 100% !important;
-    border-collapse: collapse !important;
-  }
-
-  table th,
-  table td {
-    border: 1px solid #dee2e6 !important;
-    padding: 6px 8px !important;
-    text-align: center !important;
-  }
-
-  table thead th {
-    background: #0d6efd !important;
-    color: #fff !important;
-  }
-
-  table tbody tr:nth-child(even) {
-    background: #f8f9fa !important;
-  }
-}
+{% include 'partials/print_list_styles.html' %}
 </style>
 {% endblock %}
 

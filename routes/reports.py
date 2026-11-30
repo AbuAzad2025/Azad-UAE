@@ -25,6 +25,90 @@ reports_bp = Blueprint("reports", __name__, url_prefix="/reports")
 install_feature_gate(reports_bp, "reports")
 
 
+def _export_allowed():
+    """Shared export-allowed check: 403 if data export is locked."""
+    return deny_if_locked("allow_data_export")
+
+
+def _seller_guard_page():
+    """Return 403 template if current user is a seller, else None."""
+    if current_user.is_seller():
+        return render_template("errors/403.html"), 403
+    return None
+
+
+def _seller_guard_api():
+    """Return 403 JSON if current user is a seller, else None."""
+    if current_user.is_seller():
+        return error_response(message=gettext("غير مصرح"), status_code=403)
+    return None
+
+
+def _resolve_branch_id():
+    """Resolve branch id with tenant scoping guard.
+
+    Returns (branch_id, denial) where denial is a 403 response or None.
+    """
+    branch_id = request.args.get("branch_id", type=int)
+    scoped_branch_id = report_branch_scope_id()
+    if branch_id is None:
+        return scoped_branch_id, None
+    if scoped_branch_id is not None and branch_id != scoped_branch_id:
+        return None, (render_template("errors/403.html"), 403)
+    if scoped_branch_id is None and branch_id is not None:
+        from utils.branching import user_can_access_branch
+
+        if not user_can_access_branch(branch_id, current_user):
+            return None, (render_template("errors/403.html"), 403)
+    return branch_id, None
+
+
+def _send_tabular_export(data, headers, base_prefix, sheet_name, fmt):
+    from flask import send_file
+
+    from services.export_service import ExportService
+
+    base_name = f"{base_prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    if fmt == "xlsx":
+        output = ExportService.export_to_xlsx(data, headers, filename=f"{base_name}.xlsx", sheet_name=sheet_name)
+        return send_file(
+            output,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=f"{base_name}.xlsx",
+        )
+
+    output = ExportService.export_to_csv(data, headers, filename=f"{base_name}.csv")
+    return send_file(
+        output,
+        mimetype="text/csv; charset=utf-8",
+        as_attachment=True,
+        download_name=f"{base_name}.csv",
+    )
+
+
+def _default_date_range(date_from, date_to, days=365):
+    if not date_from and not date_to:
+        from utils.gl_tenant import default_report_date_range
+
+        return default_report_date_range(days)
+    return date_from, date_to
+
+
+def _check_report_export_access():
+    """Shared export guard: deny if locked or user is seller.
+
+    Returns a 403 denial response or None to proceed.
+    """
+    denial = _export_allowed()
+    if denial is not None:
+        return denial
+    _seller_denial = _seller_guard_page()
+    if _seller_denial is not None:
+        return _seller_denial
+    return None
+
+
 @reports_bp.before_request
 def _enforce_report_tenant_scope():
     """Every report answers for one tenant, including for a platform owner.
@@ -75,12 +159,10 @@ def partners():
 @login_required
 @permission_required("view_reports")
 def sales():
-    from utils.gl_tenant import default_report_date_range
 
     date_from = request.args.get("date_from", "", type=str)
     date_to = request.args.get("date_to", "", type=str)
-    if not date_from and not date_to:
-        date_from, date_to = default_report_date_range(365)
+    date_from, date_to = _default_date_range(date_from, date_to, 365)
     customer_id = request.args.get("customer", type=int)
     seller_id = request.args.get("seller", type=int)
 
@@ -149,23 +231,16 @@ def sales():
 @login_required
 @permission_required("view_reports")
 def sales_export():
-    from flask import send_file
 
-    from services.export_service import ExportService
-
-    # The tenant opted out of exporting its data. deny_if_locked is the shared
-    # refusal helper: a translated 403, before any report rows are read.
-    denial = deny_if_locked("allow_data_export")
+    # Shared export guard (deny-if-locked + seller check).
+    denial = _check_report_export_access()
     if denial is not None:
         return denial
 
     fmt = (request.args.get("format") or "csv").strip().lower()
     date_from = request.args.get("date_from", "", type=str)
     date_to = request.args.get("date_to", "", type=str)
-    if not date_from and not date_to:
-        from utils.gl_tenant import default_report_date_range
-
-        date_from, date_to = default_report_date_range(365)
+    date_from, date_to = _default_date_range(date_from, date_to, 365)
     customer_id = request.args.get("customer", type=int)
     seller_id = request.args.get("seller", type=int)
 
@@ -221,40 +296,22 @@ def sales_export():
             ]
         )
 
-    base_name = f"sales_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    if fmt == "xlsx":
-        output = ExportService.export_to_xlsx(data, headers, filename=f"{base_name}.xlsx", sheet_name="Sales")
-        return send_file(
-            output,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            as_attachment=True,
-            download_name=f"{base_name}.xlsx",
-        )
-
-    output = ExportService.export_to_csv(data, headers, filename=f"{base_name}.csv")
-    return send_file(
-        output,
-        mimetype="text/csv; charset=utf-8",
-        as_attachment=True,
-        download_name=f"{base_name}.csv",
-    )
+    return _send_tabular_export(data, headers, "sales_report", "Sales", fmt)
 
 
 @reports_bp.route("/purchases")
 @login_required
 @permission_required("view_reports")
 def purchases():
-    if current_user.is_seller():
-        return render_template("errors/403.html"), 403
+    _seller_denial = _seller_guard_page()
+    if _seller_denial is not None:
+        return _seller_denial
 
     from decimal import Decimal
 
-    from utils.gl_tenant import default_report_date_range
-
     date_from = request.args.get("start_date", "", type=str)
     date_to = request.args.get("end_date", "", type=str)
-    if not date_from and not date_to:
-        date_from, date_to = default_report_date_range(365)
+    date_from, date_to = _default_date_range(date_from, date_to, 365)
     supplier_id = request.args.get("supplier_id", type=int)
 
     scoped_branch_id = report_branch_scope_id()
@@ -314,24 +371,16 @@ def purchases():
 @login_required
 @permission_required("view_reports")
 def purchases_export():
-    from flask import send_file
 
-    from services.export_service import ExportService
-
-    denial = deny_if_locked("allow_data_export")
+    denial = _check_report_export_access()
     if denial is not None:
         return denial
 
-    if current_user.is_seller():
-        return render_template("errors/403.html"), 403
-
     fmt = (request.args.get("format") or "csv").strip().lower()
-    from utils.gl_tenant import default_report_date_range
 
     date_from = request.args.get("start_date", "", type=str)
     date_to = request.args.get("end_date", "", type=str)
-    if not date_from and not date_to:
-        date_from, date_to = default_report_date_range(365)
+    date_from, date_to = _default_date_range(date_from, date_to, 365)
     supplier_id = request.args.get("supplier_id", type=int)
 
     scoped_branch_id = report_branch_scope_id()
@@ -371,23 +420,7 @@ def purchases_export():
             ]
         )
 
-    base_name = f"purchases_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    if fmt == "xlsx":
-        output = ExportService.export_to_xlsx(data, headers, filename=f"{base_name}.xlsx", sheet_name="Purchases")
-        return send_file(
-            output,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            as_attachment=True,
-            download_name=f"{base_name}.xlsx",
-        )
-
-    output = ExportService.export_to_csv(data, headers, filename=f"{base_name}.csv")
-    return send_file(
-        output,
-        mimetype="text/csv; charset=utf-8",
-        as_attachment=True,
-        download_name=f"{base_name}.csv",
-    )
+    return _send_tabular_export(data, headers, "purchases_report", "Purchases", fmt)
 
 
 @reports_bp.route("/ar-reconciliation")
@@ -396,20 +429,11 @@ def purchases_export():
 @require_subscription_feature("gl")
 def ar_reconciliation():
     from services.ar_reconciliation_service import ARReconciliationService
-    from utils.branching import get_accessible_branches, user_can_access_branch
+    from utils.branching import get_accessible_branches
 
-    branch_id = request.args.get("branch_id", type=int)
-    scoped_branch_id = report_branch_scope_id()
-    if branch_id is None:
-        branch_id = scoped_branch_id
-    elif (
-        scoped_branch_id is not None
-        and branch_id != scoped_branch_id
-        or scoped_branch_id is None
-        and branch_id is not None
-        and not user_can_access_branch(branch_id, current_user)
-    ):
-        return render_template("errors/403.html"), 403
+    branch_id, _branch_denial = _resolve_branch_id()
+    if _branch_denial is not None:
+        return _branch_denial
 
     tenant_id = get_active_tenant_id(current_user)
     report = ARReconciliationService.build_report(tenant_id=tenant_id, branch_id=branch_id)
@@ -430,25 +454,15 @@ def inventory_reconciliation():
     from services.inventory_reconciliation_service import InventoryReconciliationService
     from utils.branching import (
         get_accessible_branches,
-        user_can_access_branch,
     )
 
-    branch_id = request.args.get("branch_id", type=int)
     warehouse_id = request.args.get("warehouse_id", type=int)
     date_from = request.args.get("date_from", type=str)
     date_to = request.args.get("date_to", type=str)
-    scoped_branch_id = report_branch_scope_id()
 
-    if branch_id is None:
-        branch_id = scoped_branch_id
-    elif (
-        scoped_branch_id is not None
-        and branch_id != scoped_branch_id
-        or scoped_branch_id is None
-        and branch_id is not None
-        and not user_can_access_branch(branch_id, current_user)
-    ):
-        return render_template("errors/403.html"), 403
+    branch_id, _branch_denial = _resolve_branch_id()
+    if _branch_denial is not None:
+        return _branch_denial
 
     tenant_id = get_active_tenant_id(current_user)
 
@@ -482,34 +496,23 @@ def inventory_reconciliation():
 @permission_required("view_reports")
 @require_subscription_feature("gl")
 def inventory_reconciliation_export():
-    from flask import send_file
 
     from models import Warehouse as WarehouseModel
-    from services.export_service import ExportService
     from services.inventory_reconciliation_service import InventoryReconciliationService
-    from utils.branching import get_accessible_warehouse_ids, user_can_access_branch
+    from utils.branching import get_accessible_warehouse_ids
 
-    denial = deny_if_locked("allow_data_export")
+    denial = _check_report_export_access()
     if denial is not None:
         return denial
 
     fmt = (request.args.get("format") or "xlsx").strip().lower()
-    branch_id = request.args.get("branch_id", type=int)
     warehouse_id = request.args.get("warehouse_id", type=int)
     date_from = request.args.get("date_from", type=str)
     date_to = request.args.get("date_to", type=str)
-    scoped_branch_id = report_branch_scope_id()
 
-    if branch_id is None:
-        branch_id = scoped_branch_id
-    elif (
-        scoped_branch_id is not None
-        and branch_id != scoped_branch_id
-        or scoped_branch_id is None
-        and branch_id is not None
-        and not user_can_access_branch(branch_id, current_user)
-    ):
-        return render_template("errors/403.html"), 403
+    branch_id, _branch_denial = _resolve_branch_id()
+    if _branch_denial is not None:
+        return _branch_denial
 
     tenant_id = get_active_tenant_id(current_user)
     if warehouse_id is not None:
@@ -564,23 +567,7 @@ def inventory_reconciliation_export():
             ]
         )
 
-    base_name = f"inventory_reconciliation_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    if fmt == "xlsx":
-        output = ExportService.export_to_xlsx(data, headers, filename=f"{base_name}.xlsx", sheet_name="Inventory")
-        return send_file(
-            output,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            as_attachment=True,
-            download_name=f"{base_name}.xlsx",
-        )
-
-    output = ExportService.export_to_csv(data, headers, filename=f"{base_name}.csv")
-    return send_file(
-        output,
-        mimetype="text/csv; charset=utf-8",
-        as_attachment=True,
-        download_name=f"{base_name}.csv",
-    )
+    return _send_tabular_export(data, headers, "inventory_reconciliation", "Inventory", fmt)
 
 
 @reports_bp.route("/receivables")
@@ -658,13 +645,12 @@ def receivables():
 @login_required
 @permission_required("view_reports")
 def receivables_export():
-    from flask import send_file
 
-    from services.export_service import ExportService
-
-    denial = deny_if_locked("allow_data_export")
+    denial = _check_report_export_access()
     if denial is not None:
         return denial
+
+    fmt = (request.args.get("format") or "csv").strip().lower()
 
     fmt = (request.args.get("format") or "csv").strip().lower()
     customer_id = request.args.get("customer", type=int)
@@ -722,23 +708,7 @@ def receivables_export():
             ]
         )
 
-    base_name = f"receivables_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    if fmt == "xlsx":
-        output = ExportService.export_to_xlsx(data, headers, filename=f"{base_name}.xlsx", sheet_name="Receivables")
-        return send_file(
-            output,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            as_attachment=True,
-            download_name=f"{base_name}.xlsx",
-        )
-
-    output = ExportService.export_to_csv(data, headers, filename=f"{base_name}.csv")
-    return send_file(
-        output,
-        mimetype="text/csv; charset=utf-8",
-        as_attachment=True,
-        download_name=f"{base_name}.csv",
-    )
+    return _send_tabular_export(data, headers, "receivables_report", "Receivables", fmt)
 
 
 @reports_bp.route("/ap-aging")
@@ -746,8 +716,9 @@ def receivables_export():
 @permission_required("view_reports")
 def ap_aging():
     """تقرير أعمار الذمم الدائنة (AP Aging)."""
-    if current_user.is_seller():
-        return render_template("errors/403.html"), 403
+    _seller_denial = _seller_guard_page()
+    if _seller_denial is not None:
+        return _seller_denial
 
     as_of = request.args.get("as_of", "", type=str)
     supplier_id = request.args.get("supplier", type=int)
@@ -774,8 +745,9 @@ def ap_aging():
 @permission_required("view_reports")
 def api_ap_aging():
     """JSON envelope for the AP aging report."""
-    if current_user.is_seller():
-        return error_response(message=gettext("غير مصرح"), status_code=403)
+    _seller_denial = _seller_guard_api()
+    if _seller_denial is not None:
+        return _seller_denial
 
     as_of = request.args.get("as_of", "", type=str)
     supplier_id = request.args.get("supplier", type=int)
@@ -798,12 +770,9 @@ def ap_aging_export():
 
     from services.print_service import PrintService
 
-    denial = deny_if_locked("allow_data_export")
+    denial = _check_report_export_access()
     if denial is not None:
         return denial
-
-    if current_user.is_seller():
-        return render_template("errors/403.html"), 403
 
     fmt = (request.args.get("format") or "pdf").strip().lower()
     if fmt != "pdf":
@@ -848,7 +817,6 @@ def ap_aging_export():
 def inventory():
     from utils.branching import (
         get_accessible_branches,
-        user_can_access_branch,
     )
 
     category_id = request.args.get("category", type=int)
@@ -864,18 +832,9 @@ def inventory():
     out_date_from = (request.args.get("out_date_from") or "").strip()
     out_date_to = (request.args.get("out_date_to") or "").strip()
 
-    branch_id = request.args.get("branch_id", type=int)
-    scoped_branch_id = report_branch_scope_id()
-    if branch_id is None:
-        branch_id = scoped_branch_id
-    elif (
-        scoped_branch_id is not None
-        and branch_id != scoped_branch_id
-        or scoped_branch_id is None
-        and branch_id is not None
-        and not user_can_access_branch(branch_id, current_user)
-    ):
-        return render_template("errors/403.html"), 403
+    branch_id, _branch_denial = _resolve_branch_id()
+    if _branch_denial is not None:
+        return _branch_denial
 
     tenant_id = get_active_tenant_id(current_user)
 
@@ -965,12 +924,8 @@ def inventory():
 @login_required
 @permission_required("view_reports")
 def inventory_export():
-    from flask import send_file
 
-    from services.export_service import ExportService
-    from utils.branching import user_can_access_branch
-
-    denial = deny_if_locked("allow_data_export")
+    denial = _check_report_export_access()
     if denial is not None:
         return denial
 
@@ -988,18 +943,9 @@ def inventory_export():
     out_date_from = (request.args.get("out_date_from") or "").strip()
     out_date_to = (request.args.get("out_date_to") or "").strip()
 
-    branch_id = request.args.get("branch_id", type=int)
-    scoped_branch_id = report_branch_scope_id()
-    if branch_id is None:
-        branch_id = scoped_branch_id
-    elif (
-        scoped_branch_id is not None
-        and branch_id != scoped_branch_id
-        or scoped_branch_id is None
-        and branch_id is not None
-        and not user_can_access_branch(branch_id, current_user)
-    ):
-        return render_template("errors/403.html"), 403
+    branch_id, _branch_denial = _resolve_branch_id()
+    if _branch_denial is not None:
+        return _branch_denial
 
     tenant_id = get_active_tenant_id(current_user)
 
@@ -1074,23 +1020,7 @@ def inventory_export():
             ]
         )
 
-    base_name = f"inventory_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    if fmt == "xlsx":
-        output = ExportService.export_to_xlsx(data, headers, filename=f"{base_name}.xlsx", sheet_name="Inventory")
-        return send_file(
-            output,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            as_attachment=True,
-            download_name=f"{base_name}.xlsx",
-        )
-
-    output = ExportService.export_to_csv(data, headers, filename=f"{base_name}.csv")
-    return send_file(
-        output,
-        mimetype="text/csv; charset=utf-8",
-        as_attachment=True,
-        download_name=f"{base_name}.csv",
-    )
+    return _send_tabular_export(data, headers, "inventory", "Inventory", fmt)
 
 
 @reports_bp.route("/api/model_fields")

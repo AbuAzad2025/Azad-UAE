@@ -202,7 +202,15 @@ class ErrorAuditService:
         return data
 
     @staticmethod
-    def get_logs_query(category: str, level: str, is_resolved: str):
+    def get_logs_query(
+        category: str = "",
+        level: str = "",
+        is_resolved: str = "",
+        source: str = "",
+        from_date: str = "",
+        to_date: str = "",
+        search: str = "",
+    ):
         query = ErrorAuditLog.query
         if category:
             query = query.filter_by(category=category)
@@ -212,6 +220,36 @@ class ErrorAuditService:
             query = query.filter_by(is_resolved=True)
         elif is_resolved == "0":
             query = query.filter_by(is_resolved=False)
+        if source:
+            query = query.filter(ErrorAuditLog.source.ilike(f"%{source}%"))
+        if from_date:
+            try:
+                fd = datetime.strptime(from_date, "%Y-%m-%d")
+                query = query.filter(ErrorAuditLog.created_at >= fd)
+            except Exception:
+                logger.debug(
+                    "Invalid from_date format '%s' in error audit logs query, ignoring filter",
+                    from_date,
+                    exc_info=True,
+                )
+        if to_date:
+            try:
+                td = datetime.strptime(to_date, "%Y-%m-%d") + timedelta(days=1)
+                query = query.filter(ErrorAuditLog.created_at < td)
+            except Exception:
+                logger.debug(
+                    "Invalid to_date format '%s' in error audit logs query, ignoring filter",
+                    to_date,
+                    exc_info=True,
+                )
+        if search:
+            query = query.filter(
+                db.or_(
+                    ErrorAuditLog.message.ilike(f"%{search}%"),
+                    ErrorAuditLog.exception_type.ilike(f"%{search}%"),
+                    ErrorAuditLog.url.ilike(f"%{search}%"),
+                )
+            )
         return query.order_by(ErrorAuditLog.created_at.desc())
 
     @staticmethod
@@ -231,8 +269,12 @@ class ErrorAuditService:
         }
 
     @staticmethod
-    def get_export_payload(category, level, is_resolved, fmt):
-        query = ErrorAuditService.get_logs_query(category, level, is_resolved)
+    def get_export_payload(
+        category="", level="", is_resolved="", fmt="json", *, source="", from_date="", to_date="", search=""
+    ):
+        query = ErrorAuditService.get_logs_query(
+            category, level, is_resolved, source=source, from_date=from_date, to_date=to_date, search=search
+        )
         logs = query.all()
 
         if fmt == "json":

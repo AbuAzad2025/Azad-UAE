@@ -20,6 +20,7 @@ from utils.branching import (
 )
 from utils.currency_utils import convert_and_quantize_aed
 from utils.helpers import generate_number_and_save
+from utils.numeric_input import parse_decimal_field
 from utils.tenanting import get_active_tenant_id, tenant_query
 
 POS_WALKIN_MARKER = "[POS-WALKIN]"
@@ -31,8 +32,9 @@ _AED_QUANTUM = Decimal("0.001")
 def safe_decimal(value, default: Decimal = Decimal("0")) -> Decimal:
     """Best-effort Decimal coercion — never raises on legacy/odd values."""
     try:
-        return Decimal(str(value or 0))
-    except (InvalidOperation, TypeError, ValueError):
+        parsed = parse_decimal_field(value, default=default, field="value")
+        return default if parsed is None else parsed
+    except (ValueError, InvalidOperation, TypeError):
         return default
 
 

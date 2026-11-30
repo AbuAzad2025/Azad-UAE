@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from lxml import etree
 
 from utils.einvoice_document import resolve_seller_vat_number
+from utils.numeric_input import parse_decimal_field
 from utils.zatca_crypto import (
     ZATCA_INITIAL_PIH,
     ecdsa_sign_sha256,
@@ -47,11 +48,23 @@ ENVELOPED_TRANSFORM = "http://www.w3.org/2000/09/xmldsig#enveloped-signature"
 
 
 def _q2(value) -> Decimal:
-    return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    try:
+        parsed = parse_decimal_field(value, default=Decimal("0"), field="value")
+    except ValueError:
+        parsed = Decimal("0")
+    if parsed is None:
+        parsed = Decimal("0")
+    return parsed.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _q3(value) -> Decimal:
-    return Decimal(str(value or 0)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    try:
+        parsed = parse_decimal_field(value, default=Decimal("0"), field="value")
+    except ValueError:
+        parsed = Decimal("0")
+    if parsed is None:
+        parsed = Decimal("0")
+    return parsed.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
 
 def _sub(parent, tag, text=None, ns="cbc", **attrib):

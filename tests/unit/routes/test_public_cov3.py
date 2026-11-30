@@ -207,4 +207,4 @@ class TestSeoAndVerify:
         with patch("routes.public.render_template", return_value="contact") as render:
             resp = public_cov3_client.get("/contact")
         assert resp.status_code == 200
-        render.assert_called_once_with("public/contact_en.html")
+        render.assert_called_once_with("public/contact.html", is_en=True)

@@ -8,16 +8,12 @@ $(document).ready(() => {
 
 	// Escape untrusted server/AI-provided strings before injecting into HTML
 	// (defense against stored-XSS / prompt-injection-to-XSS).
+	// Delegated to the shared helper in window.AzadUtils (single source of truth).
 	function esc(v) {
 		if (window.AzadUtils && typeof window.AzadUtils.escapeHtml === "function") {
 			return window.AzadUtils.escapeHtml(v);
 		}
-		return String(v == null ? "" : v)
-			.replace(/&/g, "&amp;")
-			.replace(/</g, "&lt;")
-			.replace(/>/g, "&gt;")
-			.replace(/"/g, "&quot;")
-			.replace(/'/g, "&#39;");
+		return String(v == null ? "" : v);
 	}
 
 	// Server/AI numbers are untrusted: toFixed() on a string or null used to

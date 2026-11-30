@@ -99,3 +99,4 @@ class TestIncomingWithoutStatus:
             resp = cheques_cov100_client.get("/cheques/incoming")
         assert resp.status_code == 200
         assert render.call_args[0][0] == "cheques/incoming.html"
+        assert render.call_args.kwargs.get("is_incoming") is True

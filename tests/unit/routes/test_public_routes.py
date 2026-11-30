@@ -93,7 +93,7 @@ class TestPublicPricing:
             resp = public_client.get("/pricing")
         assert resp.status_code == 200
         render.assert_called_once_with(
-            "public/pricing_en.html", packages=ANY, is_en=True, developer_whatsapp_link="", active_stores=ANY
+            "public/pricing.html", packages=ANY, is_en=True, developer_whatsapp_link="", active_stores=ANY
         )
 
 
@@ -134,7 +134,7 @@ class TestPublicContact:
         with patch("routes.public.render_template", return_value="contact") as render:
             resp = public_client.get("/contact")
         assert resp.status_code == 200
-        render.assert_called_once_with("public/contact.html")
+        render.assert_called_once_with("public/contact.html", is_en=False)
 
     def test_contact_english_session(self, public_client):
         with public_client.session_transaction() as sess:
@@ -142,7 +142,7 @@ class TestPublicContact:
         with patch("routes.public.render_template", return_value="contact-en") as render:
             resp = public_client.get("/contact")
         assert resp.status_code == 200
-        render.assert_called_once_with("public/contact_en.html")
+        render.assert_called_once_with("public/contact.html", is_en=True)
 
 
 class TestPublicDonate:
