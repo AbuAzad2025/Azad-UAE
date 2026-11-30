@@ -123,6 +123,24 @@ class TestPostOrFail:
         post_or_fail(lines, description="Fallback currency", tenant_id=1)
         assert create.call_args.kwargs["currency"] == "AED"
 
+    def test_closed_period_is_a_typed_posting_refusal(self, mocker):
+        mocker.patch(
+            "services.gl_posting.assert_period_open",
+            side_effect=ValueError("الفترة المحاسبية 2026-01 مقفلة."),
+        )
+        lines = [
+            {"account_code": "1000", "debit": Decimal("1"), "credit": Decimal("0")},
+            {"account_code": "4000", "debit": Decimal("0"), "credit": Decimal("1")},
+        ]
+        with pytest.raises(GlPostingError, match="مقفلة"):
+            post_or_fail(
+                lines,
+                description="Closed period",
+                tenant_id=1,
+                currency="AED",
+                date=datetime(2026, 1, 15, tzinfo=UTC),
+            )
+
     def test_wraps_gl_service_errors(self, mocker):
         mocker.patch("services.gl_posting.assert_period_open")
         mocker.patch(

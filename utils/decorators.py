@@ -545,14 +545,56 @@ def require_subscription_feature(feature_name: str):
 # with zero duplicated security code.
 
 
+def _api_key_entitlement_denial(api_key):
+    """Return a 403 when the key's tenant has no external-API entitlement."""
+    from flask import jsonify
+
+    from extensions import db
+    from utils.tenanting import without_tenant_scope
+
+    with without_tenant_scope():
+        from models.tenant import Tenant
+
+        tenant = db.session.get(Tenant, int(api_key.tenant_id))
+    if tenant is None or not bool(getattr(tenant, "enable_api", False)):
+        return jsonify({"ok": False, "error": "FEATURE_LOCKED", "feature": "api"}), 403
+    return None
+
+
+def _track_api_key_usage(api_key) -> None:
+    """Increment usage in a savepoint; never end the caller's transaction."""
+    from contextlib import suppress
+    from datetime import datetime
+
+    from extensions import db
+
+    savepoint = None
+    try:
+        savepoint = db.session.begin_nested()
+        api_key.last_used = datetime.now(UTC)
+        api_key.usage_count = (api_key.usage_count or 0) + 1
+        db.session.flush()
+        savepoint.commit()
+        savepoint = None
+    except Exception as exc:
+        if savepoint is not None:
+            with suppress(Exception):
+                savepoint.rollback()
+        with suppress(Exception):
+            db.session.expire(api_key, ["last_used", "usage_count"])
+        logging.getLogger(__name__).warning(
+            "API key usage tracking failed for api_key_id=%s: %s",
+            api_key.id,
+            exc,
+        )
+
+
 def api_key_required(scope="read"):
     """Require a valid tenant-scoped API key for external integrations (POS sync)."""
 
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            from contextlib import suppress
-            from datetime import datetime
 
             from flask import g, jsonify, request
 
@@ -590,50 +632,15 @@ def api_key_required(scope="read"):
                     403,
                 )
 
-            # External API access is a package entitlement (enterprise). This
-            # decorator only guards key-authenticated integrations (stock_sync);
-            # session-authenticated /api/*, /health and UI routes never pass
-            # through it, so they keep working on every plan. Fail closed when
-            # the tenant row is unreadable or the flag is missing/false.
-            with without_tenant_scope():
-                from models.tenant import Tenant
+            # External API access is a package entitlement; this decorator only
+            # guards key-authenticated integrations. Session /api/*, /health and
+            # UI routes never pass through it and work on every plan.
+            denial = _api_key_entitlement_denial(api_key)
+            if denial is not None:
+                return denial
 
-                key_tenant = db.session.get(Tenant, int(api_key.tenant_id))
-            if key_tenant is None or not bool(getattr(key_tenant, "enable_api", False)):
-                return jsonify({"ok": False, "error": "FEATURE_LOCKED", "feature": "api"}), 403
-
-            # Activate tenant for ORM auto-scoping
             g.active_tenant_id = api_key.tenant_id
-
-            # Track usage without owning a commit boundary. An atomic_transaction
-            # here would commit every unrelated write the route (or an earlier
-            # decorator) had pending before the route even ran. A savepoint keeps
-            # the counter inside the caller's business transaction: it is
-            # committed only by the route's own boundary, and rolls back with it.
-            # Failures are visible at WARNING (with the key id) because a silently
-            # unmetered request is an accounting/audit defect, not a debug detail.
-            savepoint = None
-            try:
-                savepoint = db.session.begin_nested()
-                api_key.last_used = datetime.now(UTC)
-                api_key.usage_count = (api_key.usage_count or 0) + 1
-                db.session.flush()
-                savepoint.commit()
-                savepoint = None
-            except Exception as exc:
-                if savepoint is not None:
-                    with suppress(Exception):
-                        savepoint.rollback()
-                # Drop the unflushed increment so a later retry cannot commit a
-                # stale value on top of the fresh one.
-                with suppress(Exception):
-                    db.session.expire(api_key, ["last_used", "usage_count"])
-                logging.getLogger(__name__).warning(
-                    "API key usage tracking failed for api_key_id=%s: %s",
-                    api_key.id,
-                    exc,
-                )
-
+            _track_api_key_usage(api_key)
             return f(*args, **kwargs)
 
         return decorated_function

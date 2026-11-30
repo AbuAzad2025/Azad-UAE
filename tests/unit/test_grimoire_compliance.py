@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 # Warning-level rules are baselined, not xfailed. A count that grows means a
 # new violation slipped in; a count that shrinks means the baseline must be
 # tightened in the same commit, so the ratchet can only move one way.
-BASELINE = {"routes_db_queries": 4, "type_ignore": 20, "function_length": 264}
+BASELINE = {"routes_db_queries": 4, "type_ignore": 20, "function_length": 263}
 
 # Governed G1 rollback exceptions (precise file:line, never a blanket file
 # exemption). Both sites are the webhook routes' except handlers: a statement
@@ -27,14 +27,36 @@ BASELINE = {"routes_db_queries": 4, "type_ignore": 20, "function_length": 264}
 # committed business work is undone, so these are error-handling
 # session-release calls, not atomicity violations. Every other raw
 # db.session.rollback() still fails the gate.
-GOVERNED_ROLLBACK_ALLOWLIST: frozenset[tuple[str, int]] = frozenset(
+GOVERNED_ROLLBACK_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
     {
-        # Line numbers follow the route's current shape; see helper below which
-        # matches by function name as well so a line shift cannot re-break CI.
-        ("routes/payment_vault.py", 2385),  # nowpayments_webhook: clear poisoned session
-        ("routes/payment_vault.py", 2456),  # stripe_webhook: clear poisoned session
+        # Matched by enclosing function, not line: editing the route above these
+        # handlers must not re-break CI with a shifted line number.
+        ("routes/payment_vault.py", "nowpayments_webhook"),  # clear poisoned session
+        ("routes/payment_vault.py", "stripe_webhook"),  # clear poisoned session
     }
 )
+
+_ENCLOSING_FUNCTION_CACHE: dict[tuple[str, int], str | None] = {}
+
+
+def _enclosing_function(file: str, line: int) -> str | None:
+    """Name of the smallest function containing ``line`` in ``file``."""
+    import ast
+
+    key = (file, line)
+    if key in _ENCLOSING_FUNCTION_CACHE:
+        return _ENCLOSING_FUNCTION_CACHE[key]
+    tree = ast.parse((PROJECT_ROOT / file).read_text(encoding="utf-8"))
+    best: ast.FunctionDef | ast.AsyncFunctionDef | None = None
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.lineno <= line <= (node.end_lineno or node.lineno):
+            if best is None or node.lineno > best.lineno:
+                best = node
+    name = best.name if best else None
+    _ENCLOSING_FUNCTION_CACHE[key] = name
+    return name
 
 
 def _is_governed_rollback(violation: Violation) -> bool:
@@ -42,7 +64,7 @@ def _is_governed_rollback(violation: Violation) -> bool:
     return (
         violation.rule == "G1-ATOMICITY"
         and "rollback()" in violation.message
-        and (violation.file, violation.line) in GOVERNED_ROLLBACK_ALLOWLIST
+        and (violation.file, _enclosing_function(violation.file, violation.line)) in GOVERNED_ROLLBACK_ALLOWLIST
     )
 
 

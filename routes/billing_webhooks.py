@@ -61,11 +61,41 @@ def _mark_processed(provider: str, event_id: str | None) -> None:
     _mark_webhook_processed(provider, event_id)
 
 
+def _release_dedup_claim(provider: str, event_id: str | None) -> None:
+    """Release a claim we made but could not honour.
+
+    ``_is_duplicate`` claims the key before any write so two concurrent copies
+    of one event cannot both provision (a replay extends the subscription
+    term). If the write then fails, the claim has to be released: otherwise
+    the gateway's retry is answered ``200 duplicate`` while no tenant was
+    provisioned — a failed provisioning reported as success. A release error
+    is logged, never allowed to mask the original failure.
+    """
+    if not event_id:
+        return
+    try:
+        from extensions import cache
+
+        cache.delete(f"webhook:{provider}:{event_id}")
+    except Exception:
+        logger.exception("Could not release webhook dedup claim for %s %s", provider, event_id)
+
+
 @billing_webhook_bp.route("/stripe", methods=["POST"])
 @csrf.exempt
 @limiter.limit("100 per minute")
 def stripe_webhook():
     """Handle Stripe checkout.session.completed / invoice.payment_succeeded."""
+    # Only a claim we made ourselves may be released: an event someone else
+    # already claimed must keep its marker.
+    claimed_event: tuple[str, str | None] | None = None
+
+    def _drop_claim():
+        nonlocal claimed_event
+        if claimed_event is not None:
+            _release_dedup_claim(*claimed_event)
+            claimed_event = None
+
     try:
         payload = request.data
         sig = request.headers.get("Stripe-Signature", "")
@@ -85,9 +115,11 @@ def stripe_webhook():
         event_id = event.get("id")
         if _is_duplicate("stripe", event_id):
             return success_response(data={"status": "duplicate"})
+        claimed_event = ("stripe", event_id)
 
         stale = _reject_stale_timestamp(event.get("data", {}).get("object", {}))
         if stale:
+            _drop_claim()
             return stale
 
         event_type = event.get("type", "")
@@ -106,6 +138,7 @@ def stripe_webhook():
                     tenant_id,
                     package_id,
                 )
+                _drop_claim()
                 return error_response(message="Missing metadata", status_code=400)
 
             from services.saas_provisioning_service import (
@@ -117,6 +150,7 @@ def stripe_webhook():
                 tenant_pk = int(tenant_id)
                 package_pk = int(package_id)
             except (TypeError, ValueError):
+                _drop_claim()
                 return error_response(message="Invalid metadata ids", status_code=400)
 
             # The signed event may name any tenant; provisioning is only
@@ -124,6 +158,7 @@ def stripe_webhook():
             try:
                 purchase_pk = int(purchase_id) if purchase_id not in (None, "") else None
             except (TypeError, ValueError):
+                _drop_claim()
                 return error_response(message="Invalid purchase id", status_code=400)
             purchase_kwargs = {"purchase_id": purchase_pk} if purchase_pk else {"require_purchase": True}
 
@@ -148,6 +183,7 @@ def stripe_webhook():
                 _mark_processed("stripe", event_id)
                 return success_response(data={"provisioning": result})
             except SaaSProvisioningError as exc:
+                _drop_claim()
                 logger.error("Stripe provisioning failed: %s", exc)
                 return error_response(message="Provisioning failed", status_code=422)
 
@@ -156,9 +192,11 @@ def stripe_webhook():
         return success_response(data={"status": "acknowledged"})
 
     except WebhookDedupUnavailable:
+        # The claim was never made — _is_duplicate itself failed.
         logger.error("Stripe billing webhook dedup backend unavailable")
         return error_response(message="Webhook temporarily unavailable", status_code=503)
     except Exception:
+        _drop_claim()
         logger.exception("Stripe billing webhook failed")
         return error_response(message="Webhook processing failed", status_code=500)
 
@@ -189,6 +227,14 @@ def generic_webhook():
         SaaSProvisioningService,
     )
 
+    claimed_event: tuple[str, str | None] | None = None
+
+    def _drop_claim():
+        nonlocal claimed_event
+        if claimed_event is not None:
+            _release_dedup_claim(*claimed_event)
+            claimed_event = None
+
     try:
         secret = current_app.config.get("BILLING_WEBHOOK_SECRET")
         if not secret:
@@ -213,6 +259,7 @@ def generic_webhook():
 
         if _is_duplicate(provider, transaction_id):
             return success_response(data={"status": "duplicate"})
+        claimed_event = (provider, transaction_id)
 
         if event not in (
             "payment_succeeded",
@@ -229,6 +276,7 @@ def generic_webhook():
         purchase_id = data.get("purchase_id") or data.get("package_purchase_id")
 
         if not tenant_id or not package_id:
+            _drop_claim()
             return error_response(message="tenant_id and package_id required", status_code=400)
 
         try:
@@ -236,6 +284,7 @@ def generic_webhook():
             package_pk = int(package_id)
             purchase_pk = int(purchase_id) if purchase_id not in (None, "") else None
         except (TypeError, ValueError):
+            _drop_claim()
             return error_response(message="Invalid tenant_id or package_id", status_code=400)
 
         purchase_kwargs = {"purchase_id": purchase_pk} if purchase_pk else {"require_purchase": True}
@@ -261,12 +310,15 @@ def generic_webhook():
         return success_response(data={"provisioning": result})
 
     except SaaSProvisioningError as exc:
+        _drop_claim()
         logger.error("Generic webhook provisioning failed: %s", exc)
         return error_response(message="Provisioning failed", status_code=422)
     except WebhookDedupUnavailable:
+        # The claim was never made — _is_duplicate itself failed.
         logger.error("Generic billing webhook dedup backend unavailable")
         return error_response(message="Webhook temporarily unavailable", status_code=503)
     except Exception:
+        _drop_claim()
         logger.exception("Generic billing webhook failed")
         return error_response(message="Webhook processing failed", status_code=500)
 

@@ -910,6 +910,20 @@ def _package_limits_flags_from_form(form, current=None):
     return data
 
 
+def _sync_package_entitlements(package) -> None:
+    """Re-apply an edited package to every tenant on that plan.
+
+    The service only flushes, so this route owns one explicit boundary;
+    a failure rolls all tenant flag changes back together.
+    """
+    from models import Tenant as _Tenant
+    from services.saas_provisioning_service import SaaSProvisioningService
+
+    with atomic_transaction("package_entitlements_sync"):
+        for tenant in _Tenant.query.filter_by(subscription_plan=package.slug).all():
+            SaaSProvisioningService.sync_tenant_package_flags(tenant.id)
+
+
 @payment_vault_bp.route("/package/create", methods=["POST"])
 @owner_only
 def create_package():
@@ -1052,17 +1066,8 @@ def edit_package(package_id):
                     record_id=package.id,
                     changes={"updated": "Package updated"},
                 )
-            # A package edit is an entitlement change: tenants on that plan
-            # pick up the new limits/flags immediately.
-            from models import Tenant as _Tenant
-            from services.saas_provisioning_service import SaaSProvisioningService
-
-            # A package edit is an entitlement change for every tenant on that
-            # plan. sync_tenant_package_flags() only flushes; the request must
-            # own one boundary so the new limits/flags actually persist.
-            with atomic_transaction("package_entitlements_sync"):
-                for _tenant in _Tenant.query.filter_by(subscription_plan=package.slug).all():
-                    SaaSProvisioningService.sync_tenant_package_flags(_tenant.id)
+            # Tenants on this plan pick up the new limits/flags immediately.
+            _sync_package_entitlements(package)
 
             flash(gettext("✅ تم تحديث الباقة بنجاح!"), "success")
             return redirect(url_for("payment_vault.packages_management"))

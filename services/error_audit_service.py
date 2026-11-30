@@ -4,7 +4,12 @@ Design principle: even if db.session is in a broken / rolled-back state,
 this service MUST still be able to persist error records.
 
 It uses db.engine.connect() directly (fresh connection) and performs an
-explicit INSERT / UPDATE, bypassing the ORM session entirely.
+explicit INSERT / UPDATE, bypassing the ORM session entirely. Every commit()
+and rollback() below is issued on that *isolated* connection, never on
+db.session: an error-audit write can therefore neither commit nor abort a
+business write the caller has pending. Failed writes are logged with exc_info
+and reported through ErrorAuditDelivery instead of being raised into a
+successful business operation.
 
 Features:
 - Deduplication: same fingerprint within 10 min → updates occurrence_count.
@@ -143,13 +148,18 @@ class ErrorAuditService:
             return
         _LEASE.set(None)
         # A held lease was never committed by its caller; rolling back is
-        # what releases the transaction-scoped advisory lock.
-        with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
-            lease.conn.rollback()
-        with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
-            lease.ctx.__exit__(None, None, None)
-        with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
-            lease.conn.close()
+        # what releases the transaction-scoped advisory lock. These calls are
+        # on the service's own connection, so a failure here can never end the
+        # caller's transaction — but it is still logged, never swallowed.
+        ErrorAuditService._best_effort_cleanup(
+            lambda: lease.conn.rollback(), "Failed to roll back error-audit dedup connection"
+        )
+        ErrorAuditService._best_effort_cleanup(
+            lambda: lease.ctx.__exit__(None, None, None), "Failed to close error-audit dedup context"
+        )
+        ErrorAuditService._best_effort_cleanup(
+            lambda: lease.conn.close(), "Failed to close error-audit dedup connection"
+        )
 
     @staticmethod
     def _advisory_lock_key(fingerprint: str) -> int:
@@ -163,6 +173,21 @@ class ErrorAuditService:
             _DELIVERY.set(delivery)
         except Exception:  # pragma: no cover - contextvars cannot fail in practice
             logger.warning("Failed to record error-audit delivery status", exc_info=True)
+
+    @staticmethod
+    def _best_effort_cleanup(cleanup, message: str) -> None:
+        """Run a best-effort cleanup on this service's isolated connection.
+
+        Every connection here comes from ``db.engine.connect()``, never from
+        the caller's ``db.session``, so a failure cannot corrupt the business
+        transaction. It must still be logged with ``exc_info``, never silently
+        swallowed, and must never mask the error that brought us here.
+        """
+        try:
+            cleanup()
+        except Exception:
+            with contextlib.suppress(Exception):  # a broken handler cannot mask the DB failure
+                logger.warning(message, exc_info=True)
 
     @staticmethod
     def _safe_message(message: str, exc_type: str | None = None, source: str = "unknown") -> str:
@@ -634,9 +659,12 @@ class ErrorAuditService:
             )
             return row_id
         except Exception as engine_exc:
-            with contextlib.suppress(Exception):  # an aborted transaction must not be committed
-                if conn is not None:
-                    conn.rollback()
+            # Only this service's isolated connection is rolled back; the
+            # caller's db.session transaction is never touched.
+            if conn is not None:
+                ErrorAuditService._best_effort_cleanup(
+                    conn.rollback, "Failed to roll back error-audit insert connection"
+                )
             # exc_info is mandatory: a swallowed error write must never be
             # indistinguishable from a successful one in the request logs.
             with contextlib.suppress(Exception):  # a broken log handler must not mask the DB failure
@@ -652,11 +680,11 @@ class ErrorAuditService:
         finally:
             ErrorAuditService._release_lease()
             if ctx is not None:
-                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
-                    ctx.__exit__(None, None, None)
+                ErrorAuditService._best_effort_cleanup(
+                    lambda: ctx.__exit__(None, None, None), "Failed to close error-audit insert context"
+                )
             if conn is not None:
-                with contextlib.suppress(Exception):  # pragma: no cover - mocked/closed connections
-                    conn.close()
+                ErrorAuditService._best_effort_cleanup(conn.close, "Failed to close error-audit insert connection")
 
     # ── Deduplication helpers ─────────────────────────────────────
 
@@ -713,8 +741,7 @@ class ErrorAuditService:
                 logger.exception("Error-audit occurrence query failed")
             ErrorAuditService._release_lease()
             if conn is not None and _LEASE.get() is None:
-                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
-                    conn.close()
+                ErrorAuditService._best_effort_cleanup(conn.close, "Failed to close error-audit dedup connection")
             return None
 
     @staticmethod
@@ -789,18 +816,21 @@ class ErrorAuditService:
             active_conn.commit()
             return True
         except Exception:
-            with contextlib.suppress(Exception):  # an aborted transaction must not be committed
-                active_conn.rollback()
+            # Aborted transaction on this service's own connection; never the
+            # caller's db.session.
+            ErrorAuditService._best_effort_cleanup(
+                lambda: active_conn.rollback(), "Failed to roll back error-audit bump connection"
+            )
             with contextlib.suppress(Exception):  # pragma: no cover - broken handler
                 logger.exception("Error-audit write failed")
             return False
         finally:
             if ctx is not None:
-                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
-                    ctx.__exit__(None, None, None)
+                ErrorAuditService._best_effort_cleanup(
+                    lambda: ctx.__exit__(None, None, None), "Failed to close error-audit bump context"
+                )
             if conn is not None:
-                with contextlib.suppress(Exception):  # pragma: no cover - mocked connections
-                    conn.close()
+                ErrorAuditService._best_effort_cleanup(conn.close, "Failed to close error-audit bump connection")
 
     # ── Sanitization helpers ──────────────────────────────────────
 

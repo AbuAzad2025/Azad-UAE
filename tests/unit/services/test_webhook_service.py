@@ -10,6 +10,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import text
 
 from extensions import db
 from models import Donation, Package, PackagePurchase, Sale
@@ -47,6 +48,7 @@ def _package(db_session):
 
 def _purchase(db_session, package, payment_id="pay-purchase-1", **kwargs):
     row = PackagePurchase(
+        tenant_id=kwargs.get("tenant_id"),
         package_id=package.id,
         customer_name="Buyer",
         customer_email="buyer@example.com",
@@ -160,9 +162,14 @@ class TestPurchaseWebhook:
         )
         assert "idempotent" in result["message"]
 
-    def test_finished_activates(self, db_session, mocker):
+    def test_finished_activates(self, db_session, sample_tenant, mocker):
         pkg = _package(db_session)
-        purchase = _purchase(db_session, pkg, payment_id=f"pay-{uuid.uuid4().hex[:6]}")
+        purchase = _purchase(
+            db_session,
+            pkg,
+            tenant_id=sample_tenant.id,
+            payment_id=f"pay-{uuid.uuid4().hex[:6]}",
+        )
         notify = mocker.patch("services.webhook_service.NotificationService.notify_purchase_activated")
 
         result = WebhookService._process_purchase_webhook(
@@ -176,6 +183,39 @@ class TestPurchaseWebhook:
         assert purchase.payment_status == "completed"
         assert purchase.activation_status == "activated"
         notify.assert_called_once()
+
+    def test_finished_without_a_tenant_is_not_reported_success(self, db_session, mocker):
+        """A purchase nothing can be provisioned for must not look activated.
+
+        ``_provision_purchase`` used to return False, which the caller ignored
+        before flipping the purchase to completed/activated and answering the
+        signed IPN with success.
+        """
+        pkg = _package(db_session)
+        purchase = _purchase(db_session, pkg, payment_id=f"pay-noprov-{uuid.uuid4().hex[:6]}")
+        notify = mocker.patch("services.webhook_service.NotificationService.notify_purchase_activated")
+
+        with pytest.raises(RuntimeError, match="no tenant/package"):
+            WebhookService._process_purchase_webhook(
+                {"payment_id": purchase.transaction_id, "payment_status": "finished"}
+            )
+        # The boundary rolled the status flip back; the session stays usable.
+        assert db.session.execute(text("SELECT 1")).scalar() == 1
+        notify.assert_not_called()
+
+    def test_dispatch_reports_failed_provisioning_as_failure(self, db_session):
+        pkg = _package(db_session)
+        purchase = _purchase(db_session, pkg, payment_id=f"pay-dispatch-{uuid.uuid4().hex[:6]}")
+
+        result = WebhookService.process_nowpayments_webhook(
+            {
+                "order_id": f"PURCHASE_{purchase.id}",
+                "payment_id": purchase.transaction_id,
+                "payment_status": "finished",
+            }
+        )
+
+        assert result["success"] is False
 
     def test_failed_status(self, db_session):
         pkg = _package(db_session)

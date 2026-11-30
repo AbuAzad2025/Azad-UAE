@@ -61,7 +61,10 @@ class GLTreeBuilder:
             commit: deprecated and ignored — kept so existing call sites keep
                     working without edits; no commit is performed here
         Returns:
-            dict: تقرير بالتغييرات التي تمت
+            dict: تقرير بالتغييرات التي تمت. ``success`` is False when any
+                  account could not be processed; callers must check it
+                  instead of treating a returned report as proof that the
+                  chart is complete.
         """
         audit_report = {
             "tenant_id": tenant_id,
@@ -70,6 +73,7 @@ class GLTreeBuilder:
             "converted": [],
             "deactivated": [],
             "errors": [],
+            "success": True,
         }
 
         existing_accounts = {}
@@ -145,6 +149,12 @@ class GLTreeBuilder:
 
         if has_changes:
             db.session.flush()
+
+        # A caller used to receive a report with a non-empty ``errors`` list
+        # and no signal that the build had actually failed. ``success`` makes
+        # that failure explicit without raising here: boot/provisioning with
+        # no errors still returns success=True and is unaffected.
+        audit_report["success"] = not audit_report["errors"]
 
         # Expose the canonical {code: GLAccount} mapping so callers (and test
         # fixtures) can consume the ensured accounts directly without extra queries.

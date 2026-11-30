@@ -69,6 +69,7 @@ class TestBuildIsFlushOnly:
 
             report = GLTreeBuilder.build(tenant.id, commit=True)
             assert report["created"], "a brand-new chart must create accounts"
+            assert report["success"] is True
 
             # No commit happened, yet the same transaction sees the flushed rows.
             codes = {row.code for row in GLAccount.query.filter_by(tenant_id=tenant.id).all()}

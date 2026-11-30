@@ -412,6 +412,82 @@ class TestCeleryNonRetryableFailure:
         fake.retry.assert_not_called()
 
 
+class TestFailureRecordingNeverMasksTheReason:
+    """A broken audit write must not replace the failure or stop a retry."""
+
+    @staticmethod
+    def _job(job_id):
+        job = MagicMock()
+        job.id = job_id
+        job.tenant_id = 11
+        job.template_id = None
+        return job
+
+    def test_nonretryable_record_error_keeps_reason_and_no_retry(self):
+        fake = _fake_self()
+        job = self._job(12)
+        with (
+            patch("app.create_app", return_value=_fake_app()),
+            patch("utils.db_safety.atomic_transaction", _no_op_transaction),
+            patch("services.import_job_service.ProductImportJob") as job_cls,
+            patch("services.import_job_service.ProductImportService") as svc_cls,
+            patch(
+                "services.import_job_service.ImportJobService.fail_job",
+                side_effect=RuntimeError("audit down"),
+            ),
+        ):
+            _configure_job(job_cls, job)
+            svc_cls.return_value.run_import.side_effect = NonRetryableImportError("too many rows")
+            output = process_product_import_task.run.__func__(fake, 12, base64.b64encode(b"x").decode(), "products.csv")
+
+        assert output == {"status": "failed", "error": "too many rows", "retryable": False}
+        fake.retry.assert_not_called()
+
+    def test_retry_is_still_requested_when_audit_write_fails(self):
+        fake = _fake_self()
+        job = self._job(13)
+        with (
+            patch("app.create_app", return_value=_fake_app()),
+            patch("utils.db_safety.atomic_transaction", _no_op_transaction),
+            patch("services.import_job_service.ProductImportJob") as job_cls,
+            patch("services.import_job_service.ProductImportService") as svc_cls,
+            patch(
+                "services.import_job_service.ImportJobService.record_retry_failure",
+                side_effect=RuntimeError("audit down"),
+            ),
+            pytest.raises(RuntimeError, match="retry requested"),
+        ):
+            _configure_job(job_cls, job)
+            svc_cls.return_value.run_import.side_effect = RuntimeError("boom")
+            process_product_import_task.run.__func__(fake, 13, base64.b64encode(b"x").decode(), "products.csv")
+
+        fake.retry.assert_called_once()
+        assert str(fake.retry.call_args.kwargs["exc"]) == "boom"
+
+    def test_rollback_record_error_keeps_original_reason(self):
+        rollback_job = MagicMock()
+        rollback_job.id = 46
+        rollback_job.status = ProductImportJobStatus.PENDING
+
+        def boundary(name, *_args, **_kwargs):
+            if name == "import_rollback":
+                raise RuntimeError("delete boom")
+            return _no_op_transaction()
+
+        with (
+            patch("app.create_app", return_value=_fake_app()),
+            patch("utils.db_safety.atomic_transaction", side_effect=boundary),
+            patch("services.import_job_service.ProductImportJob") as job_cls,
+            patch("models.product_import_job.ProductImportRollbackLog"),
+            patch("services.import_job_service.ImportJobService.fail_job", side_effect=RuntimeError("audit down")),
+            pytest.raises(NonRetryableImportError, match="delete boom"),
+        ):
+            query = job_cls.query.filter_by.return_value
+            query.first_or_404.return_value = rollback_job
+            query.first.return_value = rollback_job
+            process_product_import_rollback_task.run(46)
+
+
 class TestRollbackTaskBranches:
     def test_already_rolled_back_is_a_no_op(self):
         job = MagicMock()

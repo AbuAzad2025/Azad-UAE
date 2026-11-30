@@ -30,9 +30,9 @@ def _safe_for_update(query, label="row"):
         savepoint = db.session.begin_nested()
         try:
             result = query.with_for_update().first()
-            savepoint.commit()
-            return result
         except OperationalError:
+            # A failed lock attempt aborts the savepoint; release it before
+            # retrying so the caller's transaction stays usable.
             savepoint.rollback()
             if attempt == _MAX_LOCK_RETRIES:
                 current_app.logger.critical(
@@ -47,6 +47,15 @@ def _safe_for_update(query, label="row"):
                 attempt,
                 _MAX_LOCK_RETRIES,
             )
+            continue
+        except Exception:
+            # Any other statement failure must not leave a savepoint open in
+            # the caller's transaction. Never roll back after a failed
+            # release below — that would mask the real error.
+            savepoint.rollback()
+            raise
+        savepoint.commit()
+        return result
     raise RuntimeError(f"Failed to acquire row lock for {label}")
 
 
@@ -122,13 +131,16 @@ class DocumentSequenceService:
         Generate the next document number atomically.
         Uses SELECT FOR UPDATE with retry logic to prevent race conditions.
         """
+        # Resolve the date once, before any fallback, so the no-sequence
+        # fallback is deterministic for a caller-supplied date instead of
+        # silently using the wall clock.
+        date = date or datetime.now(UTC)
+
         seq = DocumentSequenceService.get_or_create(tenant_id, code, prefix=prefix)
         if seq is None:
-            return f"DOC-{datetime.now(UTC).year}-0001"
+            return f"DOC-{date.year}-0001"
         if not seq.is_active:
             raise ValueError(f"Sequence {code} is inactive.")
-
-        date = date or datetime.now(UTC)
 
         # Lock the sequence row with retry logic. ``populate_existing`` is
         # mandatory: the preceding ``get_or_create`` may have loaded a stale
@@ -143,6 +155,11 @@ class DocumentSequenceService:
 
         if not locked:
             raise ValueError(f"Sequence {code} not found after lock.")
+        # The pre-lock object may be stale: another transaction can deactivate
+        # the sequence while we waited for the row lock. The locked row is the
+        # authoritative one and must agree before a number is consumed.
+        if not locked.is_active:
+            raise ValueError(f"Sequence {code} is inactive.")
 
         number = locked.get_next_number(branch_code=branch_code, date=date)
         db.session.flush()

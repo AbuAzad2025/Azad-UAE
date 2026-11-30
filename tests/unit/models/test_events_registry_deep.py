@@ -67,6 +67,23 @@ class TestRegisterAllListenersMatrix:
         assert any("legacy/disabled" in r.message for r in caplog.records)
 
 
+class TestAdvancedSaleListenerIdempotency:
+    def test_double_registration_does_not_stack_the_legacy_listener(self, mocker):
+        """The legacy listener is disabled by default, but when explicitly
+        enabled it must still register at most once per process."""
+        import models.events as ev
+
+        mocker.patch.object(ev, "_ADVANCED_SALE_LISTENER_ALLOWED", True)
+        listens = mocker.patch("sqlalchemy.event.listens_for", return_value=lambda fn: fn)
+        from models.events import register_advanced_sale_listener
+
+        register_advanced_sale_listener()
+        first_count = listens.call_count
+        assert first_count > 0
+        register_advanced_sale_listener()
+        assert listens.call_count == first_count
+
+
 class TestAuditDeleteRowWriter:
     def _connection(self, failing=False):
         conn = MagicMock()

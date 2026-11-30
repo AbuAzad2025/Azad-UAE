@@ -6,6 +6,7 @@ pin both the control flow (which session method is called at which depth) and
 the real PostgreSQL visibility semantics (SAVEPOINT, not a second commit).
 """
 
+import threading
 from unittest.mock import patch
 
 import pytest
@@ -146,6 +147,63 @@ class TestNestedAtomicTransaction:
             # savepoint and silently stopped committing it.
             assert safe_commit("after nesting") is True
             assert mock_db.session.commit.call_count == 3
+            assert mock_db.session.begin_nested.call_count == 2
+
+
+class TestDeepNesting:
+    def test_three_levels_release_two_savepoints_and_commit_once(self):
+        with patch("utils.db_safety.db") as mock_db:
+            with atomic_transaction("outer"):
+                assert _txn_depth.get() == 1
+                with atomic_transaction("middle"):
+                    assert _txn_depth.get() == 2
+                    with atomic_transaction("inner"):
+                        assert _txn_depth.get() == 3
+                    assert _txn_depth.get() == 2
+                assert _txn_depth.get() == 1
+            assert _txn_depth.get() == 0
+
+            mock_db.session.commit.assert_called_once()
+            mock_db.session.rollback.assert_not_called()
+            assert mock_db.session.begin_nested.call_count == 2
+            # Same savepoint mock is returned twice; both must be released.
+            assert mock_db.session.begin_nested.return_value.commit.call_count == 2
+
+    def test_caught_deep_failure_resets_depth_and_outer_still_commits(self):
+        with patch("utils.db_safety.db") as mock_db:
+            with atomic_transaction("outer"):
+                with atomic_transaction("middle"):
+                    with pytest.raises(ValueError, match="deep boom"):
+                        with atomic_transaction("inner"):
+                            raise ValueError("deep boom")
+                    assert _txn_depth.get() == 2
+                assert _txn_depth.get() == 1
+            assert _txn_depth.get() == 0
+
+            mock_db.session.commit.assert_called_once()
+            mock_db.session.rollback.assert_not_called()
+            assert mock_db.session.begin_nested.call_count == 2
+            assert mock_db.session.begin_nested.return_value.rollback.call_count == 1
+
+    def test_depth_is_per_context_not_process_wide(self):
+        with patch("utils.db_safety.db") as mock_db:
+            observed: dict[str, int] = {}
+
+            def worker(name: str):
+                with atomic_transaction(f"outer-{name}"):
+                    observed[name] = _txn_depth.get()
+                    with atomic_transaction(f"inner-{name}"):
+                        pass
+
+            threads = [threading.Thread(target=worker, args=(name,)) for name in ("a", "b")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10)
+                assert not thread.is_alive()
+
+            assert observed == {"a": 1, "b": 1}
+            assert mock_db.session.commit.call_count == 2
             assert mock_db.session.begin_nested.call_count == 2
 
 

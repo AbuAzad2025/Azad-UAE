@@ -11,6 +11,9 @@ external providers. They are not testable in isolation.
 
 from __future__ import annotations
 
+import contextlib
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,7 +37,15 @@ def _task_app_is_stubbed():
     """
     app = MagicMock()
     app.app_context.return_value = MagicMock()
-    with patch("app.create_app", return_value=app):
+    # Keep the task's commit boundary from committing the db_session fixture's
+    # savepoint — a real commit would leak carts into the next test.
+    with (
+        patch("app.create_app", return_value=app),
+        patch(
+            "services.celery_tasks.atomic_transaction",
+            side_effect=lambda _name: contextlib.nullcontext(),
+        ),
+    ):
         yield
 
 
@@ -61,12 +72,10 @@ def test_cleanup_old_cache_success_and_failure():
 
 
 def test_abandoned_cart_no_carts_is_noop(db_session):
-    assert send_abandoned_cart_reminders() is None
+    assert send_abandoned_cart_reminders() == {"sent": 0, "skipped": 0, "failed": 0}
 
 
 def test_abandoned_cart_first_reminder_skips_storeless(db_session, sample_tenant):
-    from datetime import UTC, datetime, timedelta
-
     from models.shop_abandoned_cart import ShopAbandonedCart
 
     cart = ShopAbandonedCart(
@@ -78,16 +87,15 @@ def test_abandoned_cart_first_reminder_skips_storeless(db_session, sample_tenant
     )
     db_session.add(cart)
     db_session.flush()
-    # store lookup: tenant has no store email configured path -> continue branch
+    # No store for the tenant: a clean skip, counted but not a failed reminder.
     with patch("services.store_service.StoreService.get_tenant_store", return_value=None):
-        assert send_abandoned_cart_reminders() is None
+        assert send_abandoned_cart_reminders() == {"sent": 0, "skipped": 1, "failed": 0}
     db_session.refresh(cart)
     assert cart.reminder_sent_at is None
+    assert cart.reminder_count == 0
 
 
-def test_abandoned_cart_second_reminder_and_exception(db_session, sample_tenant):
-    from datetime import UTC, datetime, timedelta
-
+def test_abandoned_cart_second_reminder_updates_count(db_session, sample_tenant):
     from models.shop_abandoned_cart import ShopAbandonedCart
 
     cart = ShopAbandonedCart(
@@ -99,13 +107,52 @@ def test_abandoned_cart_second_reminder_and_exception(db_session, sample_tenant)
     )
     db_session.add(cart)
     db_session.flush()
-    from types import SimpleNamespace
-
     store = SimpleNamespace(email="store@example.com")
     with patch("services.store_service.StoreService.get_tenant_store", return_value=store):
-        assert send_abandoned_cart_reminders() is None
+        assert send_abandoned_cart_reminders() == {"sent": 1, "skipped": 0, "failed": 0}
     db_session.refresh(cart)
     assert cart.reminder_count == 2
-    # exception path: store lookup blows up -> logged, loop continues
-    with patch("services.store_service.StoreService.get_tenant_store", side_effect=RuntimeError("boom")):
-        assert send_abandoned_cart_reminders() is None
+
+
+def test_abandoned_cart_missing_email_skips_cleanly(mocker):
+    """A store with no email skips without mutating the cart or counting a failure."""
+    from models.shop_abandoned_cart import ShopAbandonedCart
+
+    cart = MagicMock(id=5, tenant_id=1, reminder_count=0, reminder_sent_at=None)
+    mock_db = mocker.patch("extensions.db")
+    mock_db.session.query.return_value.filter.return_value.distinct.return_value.all.side_effect = [[(1,)], []]
+    cart_query = MagicMock()
+    cart_query.filter.return_value.all.return_value = [cart]
+    mocker.patch.object(ShopAbandonedCart, "query", cart_query)
+    mocker.patch(
+        "services.store_service.StoreService.get_tenant_store",
+        return_value=SimpleNamespace(email=""),
+    )
+    log = mocker.patch("services.celery_tasks.logger")
+
+    assert send_abandoned_cart_reminders() == {"sent": 0, "skipped": 1, "failed": 0}
+    assert cart.reminder_sent_at is None
+    log.warning.assert_not_called()
+
+
+def test_abandoned_cart_flush_failure_is_logged_and_counted(mocker):
+    """A DB/flush failure is WARNING-logged with detail and counted, never a success."""
+    from models.shop_abandoned_cart import ShopAbandonedCart
+
+    cart = MagicMock(id=6, tenant_id=1, reminder_count=0, reminder_sent_at=None)
+    mock_db = mocker.patch("extensions.db")
+    mock_db.session.query.return_value.filter.return_value.distinct.return_value.all.side_effect = [[(1,)], []]
+    cart_query = MagicMock()
+    cart_query.filter.return_value.all.return_value = [cart]
+    mocker.patch.object(ShopAbandonedCart, "query", cart_query)
+    mocker.patch(
+        "services.store_service.StoreService.get_tenant_store",
+        return_value=SimpleNamespace(email="store@example.com"),
+    )
+    mock_db.session.flush.side_effect = RuntimeError("flush boom")
+    log = mocker.patch("services.celery_tasks.logger")
+
+    assert send_abandoned_cart_reminders() == {"sent": 0, "skipped": 0, "failed": 1}
+    log.warning.assert_called_once()
+    assert log.warning.call_args.kwargs["exc_info"] is True
+    assert any("flush boom" in str(arg) for arg in log.warning.call_args.args)

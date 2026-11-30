@@ -99,3 +99,53 @@ class TestCarrierTrackingService:
         # decides where the commit happens.
         commit.assert_not_called()
         flush.assert_not_called()
+
+    def test_dhl_query_exception_is_logged_at_warning(self, monkeypatch):
+        monkeypatch.setenv("DHL_API_KEY", "test-key")
+        with (
+            patch(
+                "services.carrier_tracking_service.requests.get",
+                side_effect=RuntimeError("dhl network down"),
+            ),
+            patch("services.carrier_tracking_service.logger") as log,
+        ):
+            res = CarrierTrackingService.track("dhl", "TRK-1")
+
+        assert res["success"] is False
+        assert "dhl network down" in res["error"]
+        log.warning.assert_called_once()
+        assert log.warning.call_args.kwargs["exc_info"] is True
+        assert any("dhl network down" in str(arg) for arg in log.warning.call_args.args)
+
+    def test_aramex_query_exception_is_logged_at_warning(self, monkeypatch):
+        for name in ("ARAMEX_USERNAME", "ARAMEX_PASSWORD", "ARAMEX_ACCOUNT_NUMBER"):
+            monkeypatch.setenv(name, "value")
+        with (
+            patch(
+                "services.carrier_tracking_service.requests.post",
+                side_effect=RuntimeError("aramex network down"),
+            ),
+            patch("services.carrier_tracking_service.logger") as log,
+        ):
+            res = CarrierTrackingService.track("aramex", "TRK-2")
+
+        assert res["success"] is False
+        assert "aramex network down" in res["error"]
+        log.warning.assert_called_once()
+        assert log.warning.call_args.kwargs["exc_info"] is True
+
+    def test_fedex_token_exception_is_logged_at_warning(self, monkeypatch):
+        monkeypatch.setenv("FEDEX_CLIENT_ID", "client-id")
+        monkeypatch.setenv("FEDEX_CLIENT_SECRET", "client-secret")
+        with (
+            patch(
+                "services.carrier_tracking_service.requests.post",
+                side_effect=RuntimeError("fedex auth down"),
+            ),
+            patch("services.carrier_tracking_service.logger") as log,
+        ):
+            assert CarrierTrackingService._fedex_token() is None
+
+        log.warning.assert_called_once()
+        assert log.warning.call_args.kwargs["exc_info"] is True
+        assert any("fedex auth down" in str(arg) for arg in log.warning.call_args.args)

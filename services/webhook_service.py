@@ -163,8 +163,12 @@ class WebhookService:
         tenant_id = getattr(purchase, "tenant_id", None)
         package_id = getattr(purchase, "package_id", None)
         if not tenant_id or not package_id:
-            logger.warning("Purchase %s has no tenant/package to provision", getattr(purchase, "id", None))
-            return False
+            # Returning False here used to be ignored by the caller, which went
+            # on to mark the purchase "completed"/"activated" and answer the
+            # signed IPN with success even though nothing was provisioned. That
+            # is a false success: raise inside the caller's boundary instead,
+            # so the status flip rolls back and the dispatcher reports failure.
+            raise RuntimeError(f"Purchase {getattr(purchase, 'id', None)} cannot be provisioned: no tenant/package")
         details = getattr(purchase, "payment_details", None) or {}
         duration_type = details.get("duration_type") or getattr(purchase, "duration_type", None) or "monthly"
         try:

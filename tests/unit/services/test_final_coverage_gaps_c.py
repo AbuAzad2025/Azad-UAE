@@ -55,7 +55,9 @@ class TestCeleryTasksRemaining:
         mocker.patch("services.celery_tasks.atomic_transaction", side_effect=lambda _name: contextlib.nullcontext())
         from services import celery_tasks
 
-        assert celery_tasks.send_abandoned_cart_reminders() is None
+        result = celery_tasks.send_abandoned_cart_reminders()
+        assert result["sent"] == 0
+        assert result["failed"] >= 1  # DB failure is counted, not swallowed
         cart_query.filter.assert_called()
         get_store.assert_called_once()
 
@@ -79,7 +81,12 @@ class TestCeleryTasksRemaining:
         mocker.patch.object(Shipment, "query", query)
         from services.celery_tasks import sync_carrier_tracking
 
-        assert sync_carrier_tracking() == {"synced": 0, "error": "query failed"}
+        result = sync_carrier_tracking()
+        assert result["synced"] == 0
+        assert result["total"] == 0
+        assert result["failed"] == 1
+        assert result["reason"] == "query failed"
+        assert "db down" in result["error"]
 
     def test_sync_carrier_tracking_success_and_sync_failure(self, app, mocker):
         """Lines 422-427, 429 — counted success and swallowed sync exception, per tenant."""
@@ -106,7 +113,7 @@ class TestCeleryTasksRemaining:
         mocker.patch("services.celery_tasks.atomic_transaction", side_effect=lambda _name: contextlib.nullcontext())
         from services.celery_tasks import sync_carrier_tracking
 
-        assert sync_carrier_tracking() == {"synced": 1, "total": 2}
+        assert sync_carrier_tracking() == {"synced": 1, "total": 2, "failed": 1}
         # One tenant predicate per tenant, and each shipment synced with its own tenant id.
         assert shipment_query.filter.call_count == 2
         assert [call.kwargs["tenant_id"] for call in sync.call_args_list] == [1, 2]

@@ -120,8 +120,20 @@ def _claim_idempotency(*, tenant_id, reference_type, reference_id, idempotency_k
             .first()
         )
         if winner is not None:
+            if getattr(winner, "status", None) == IdempotencyKey.STATUS_FAILED:
+                # A failed attempt left no posted entry. Re-open its claim
+                # under the row lock so a retry can post cleanly instead of
+                # being mistaken for a completed write.
+                winner.status = IdempotencyKey.STATUS_IN_PROGRESS
+                winner.response_body = None
+                winner.completed_at = None
+                db.session.flush()
+                return winner, None
             entry = _entry_from_claim(winner)
-            if entry is not None:
+            # Only a genuinely posted entry may be replayed. A claim that was
+            # completed before validation (or a stale row) must never hide a
+            # failure by returning a draft/error entry as if it had posted.
+            if entry is not None and getattr(entry, "status", None) == "posted":
                 return None, entry
         # Either the winner has not stored its entry yet or this is a legacy
         # marker row. The caller handles both without posting a duplicate.
@@ -134,6 +146,26 @@ class GlPostingError(Exception):
 
 class UnbalancedJournalEntryError(GlPostingError):
     """Raised when Sum(debit) != Sum(credit) in a journal entry."""
+
+
+def _mark_claim_failed(claim):
+    """Record a failed posting attempt on its claim, flush-only.
+
+    A failed attempt must not leave a claim that looks completed: a later
+    retry would replay the draft/error entry and hide the real failure. This
+    helper never commits and never masks the original exception.
+    """
+    if claim is None:
+        return
+    try:
+        from models import IdempotencyKey
+
+        claim.status = IdempotencyKey.STATUS_FAILED
+        claim.response_body = None
+        claim.completed_at = None
+        db.session.flush()
+    except Exception:
+        logger.warning("Could not mark GL posting idempotency claim as failed", exc_info=True)
 
 
 def _normalize_lines_to_base(lines, *, currency, exchange_rate, base_currency, tenant_id):
@@ -255,7 +287,15 @@ def post_or_fail(
     assert_balanced_lines(lines, currency=currency)
 
     entry_date = date or datetime.now(UTC)
-    assert_period_open(entry_date, tenant_id, allow_closed_period=allow_closed_period)
+    try:
+        assert_period_open(entry_date, tenant_id, allow_closed_period=allow_closed_period)
+    except GlPostingError:
+        raise
+    except Exception as exc:
+        # A closed accounting period is a posting refusal, not an unexpected
+        # system error. Callers get the same typed gateway failure as for an
+        # unbalanced entry.
+        raise GlPostingError(str(exc)) from exc
 
     # The GL is stored in the tenant base currency only: convert and quantize
     # every line at this final gateway before anything is persisted.
@@ -325,16 +365,6 @@ def post_or_fail(
             notes=(_idempotency_marker(idempotency_key) if idempotency_key else None),
         )
 
-        if claim is not None:
-            # Store the entry id on the claim inside the caller's transaction,
-            # so a concurrent loser can replay it after the caller commits.
-            from models import IdempotencyKey
-
-            claim.status = IdempotencyKey.STATUS_COMPLETED
-            claim.response_body = str(entry.id)
-            claim.completed_at = datetime.now(UTC)
-            db.session.flush()
-
         # Validate the entry (sets status to 'validated' or 'error')
         from services.advanced_journal_manager import AdvancedJournalEntryManager
 
@@ -357,14 +387,26 @@ def post_or_fail(
             tenant_id=entry.tenant_id,
         )
 
+        if claim is not None:
+            # Mark completion only now that the entry is actually posted.
+            # A concurrent loser can then safely replay it.
+            from models import IdempotencyKey
+
+            claim.status = IdempotencyKey.STATUS_COMPLETED
+            claim.response_body = str(posted_entry.id)
+            claim.completed_at = datetime.now(UTC)
+            db.session.flush()
+
         return posted_entry
     except (GlPostingError, GLMappingError, FieldValidationError):
         # Typed domain failures must reach callers unchanged: a mapping
         # refusal, an unbalanced entry or a field-validation error is not the
         # same as an unexpected system failure. Generic ValueErrors (e.g. a
         # closed-period refusal from GLService) are still wrapped below.
+        _mark_claim_failed(claim)
         raise
     except Exception as exc:
+        _mark_claim_failed(claim)
         raise GlPostingError(str(exc)) from exc
 
 

@@ -80,9 +80,14 @@ def register_sale_listeners():
     @event.listens_for(Sale, "after_delete")
     def _h2(mapper, connection, target):
         try:
-            logger.info(f"Sale {target.sale_number} deleted")
-        except Exception as e:
-            logger.warning(f"Failed to log sale deletion: {e}")
+            logger.info("Sale %s deleted", getattr(target, "sale_number", None))
+        except Exception:
+            # A listener must never hide the traceback of a genuine failure.
+            logger.warning(
+                "Failed to log sale deletion for %s",
+                getattr(target, "sale_number", None),
+                exc_info=True,
+            )
 
 
 def register_receipt_listeners():
@@ -99,8 +104,12 @@ def register_receipt_listeners():
                 target.amount_aed,
                 target.customer_id,
             )
-        except Exception as e:
-            logger.warning(f"Failed to log receipt: {e}")
+        except Exception:
+            logger.warning(
+                "Failed to log receipt %s",
+                getattr(target, "receipt_number", None),
+                exc_info=True,
+            )
 
     @event.listens_for(Receipt, "before_delete")
     def _h2(mapper, connection, target):
@@ -134,8 +143,12 @@ def register_payment_listeners():
             if hasattr(target, "supplier_id") and target.supplier_id:
                 pn = getattr(target, "payment_number", target.id)
                 logger.info(f"Payment {pn} created - amount: {target.amount_aed} AED to supplier {target.supplier_id}")
-        except Exception as e:
-            logger.warning(f"Failed to log payment: {e}")
+        except Exception:
+            logger.warning(
+                "Failed to log payment %s",
+                getattr(target, "payment_number", None),
+                exc_info=True,
+            )
 
 
 def register_branch_listeners():
@@ -172,8 +185,8 @@ def register_stock_movement_listeners():
                 target.reference_type,
                 target.reference_id,
             )
-        except Exception as e:
-            logger.error(f"Failed to log stock movement: {e}")
+        except Exception:
+            logger.error("Failed to log stock movement", exc_info=True)
 
 
 def register_cheque_listeners():
@@ -194,8 +207,12 @@ def register_product_return_listeners():
         try:
             if target.status == "approved":
                 logger.info(f"Product return {target.return_number} approved - stock will be updated via StockMovement")
-        except Exception as e:
-            logger.error(f"Failed to process product return: {e}")
+        except Exception:
+            logger.error(
+                "Failed to process product return %s",
+                getattr(target, "return_number", None),
+                exc_info=True,
+            )
 
 
 def register_expense_listeners():
@@ -209,8 +226,8 @@ def register_expense_listeners():
         try:
             if target.is_active:
                 logger.info(f"Expense recorded: {target.amount_aed} AED - Category: {target.category_id}")
-        except Exception as e:
-            logger.error(f"Failed to log expense: {e}")
+        except Exception:
+            logger.error("Failed to log expense", exc_info=True)
 
 
 def register_gl_listeners():
@@ -259,10 +276,12 @@ def _write_audit_delete_row(connection, target, table_name: str, label=None) -> 
     """Insert an ``audit_logs`` row for a hard delete on the SAME transaction.
 
     Uses the mapper-event connection (session operations are unsafe mid-flush)
-    wrapped in a savepoint. A failure is never swallowed: the row is queued to
-    the durable audit outbox used by ``LoggingCore.log_audit`` and, if that
-    queue is unavailable too, the original error is re-raised so the whole
-    delete rolls back. A hard delete without an audit record cannot commit.
+    wrapped in a savepoint, so a failed insert can only undo that savepoint and
+    never aborts the caller's outer transaction. A failed audit insert is
+    logged with ``exc_info`` and skipped when the durable audit outbox accepts
+    the row: the business delete then commits normally. Only when neither sink
+    accepts the row is the original error re-raised — the documented fail-closed
+    contract for a hard delete, which must never commit without an audit trail.
     """
     from models.audit import AuditLog
 
@@ -282,6 +301,8 @@ def _write_audit_delete_row(connection, target, table_name: str, label=None) -> 
 
             queued = LoggingCore._append_outbox(_AUDIT_OUTBOX_KIND, _audit_outbox_payload(target, table_name, label))
         except Exception:
+            # The outbox itself is broken — record why before failing closed.
+            logger.error("Failed to queue %s delete audit to the durable outbox", table_name, exc_info=True)
             queued = False
         if queued:
             logger.warning(
@@ -353,6 +374,8 @@ def register_advanced_sale_listener():
             "use sale_service / payment_service for balance updates."
         )
         return
+    if not _mark("advanced_sale"):
+        return
     from datetime import datetime
     from decimal import Decimal
 
@@ -380,5 +403,9 @@ def register_advanced_sale_listener():
                 .values(balance=new_balance, updated_at=datetime.now(UTC))
             )
             logger.info("Auto-updated customer %s balance to %s AED", target.customer_id, new_balance)
-        except Exception as e:
-            logger.error(f"Failed to auto-update customer balance: {e}")
+        except Exception:
+            logger.error(
+                "Failed to auto-update customer %s balance",
+                getattr(target, "customer_id", None),
+                exc_info=True,
+            )

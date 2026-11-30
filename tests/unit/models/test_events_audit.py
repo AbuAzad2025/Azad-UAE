@@ -184,6 +184,38 @@ class TestListenerFailureIsolation:
                     handler(None, connection, target)
 
 
+class TestFailedAuditInsertDoesNotRollBackBusinessWrite:
+    def test_delete_commits_when_audit_insert_fails_but_outbox_accepts_it(self, db_session, sample_sale, mocker):
+        """A failed audit savepoint is logged and skipped; the business
+        delete still commits because the durable outbox owns the trail.
+        """
+        from sqlalchemy import text
+
+        from models import AuditLog, Sale
+        from services.logging_core import LoggingCore
+
+        sale_id = sample_sale.id
+
+        class _BrokenInsert:
+            def values(self, **_kwargs):
+                return text("INSERT INTO audit_logs (definitely_missing_column) VALUES (1)")
+
+        mocker.patch.object(AuditLog.__table__, "insert", side_effect=lambda: _BrokenInsert())
+        queued = mocker.patch.object(LoggingCore, "_append_outbox", return_value=True)
+        mocker.patch("models.events.logger.warning")
+
+        db_session.delete(sample_sale)
+        db_session.flush()
+
+        assert db_session.get(Sale, sale_id) is None
+        queued.assert_called_once()
+        kind, payload = queued.call_args.args
+        assert kind == "audit"
+        assert payload["action"] == "delete"
+        assert payload["table_name"] == "sales"
+        assert payload["record_id"] == sale_id
+
+
 class TestHardDeleteRequiresAudit:
     def test_delete_rolls_back_when_audit_and_outbox_both_fail(self, db_session, sample_sale, mocker):
         """A hard delete cannot commit when neither audit sink accepts the row."""

@@ -111,6 +111,42 @@ class TestExportPayloadTextBranch:
         assert name == "error_audit_logs.txt"
 
 
+class TestCallerTransactionIsolation:
+    def test_log_never_ends_the_callers_db_session(self, db_session):
+        """Error-audit writes live on their own engine connection; they must
+        never commit or roll back the business transaction in db.session.
+        """
+        from unittest.mock import patch
+
+        from extensions import db
+
+        with (
+            patch.object(db.session, "commit") as commit,
+            patch.object(db.session, "rollback") as rollback,
+        ):
+            row_id = ErrorAuditService.log("txn-isolation", category="TXN", source="test")
+
+        assert row_id is not None
+        commit.assert_not_called()
+        rollback.assert_not_called()
+
+    def test_cleanup_failures_are_logged_with_traceback(self, mocker):
+        """A broken cleanup on the isolated connection is visible, not silent."""
+        eas._LEASE.set(None)
+        conn = MagicMock()
+        conn.rollback.side_effect = RuntimeError("rollback down")
+        ctx = _FakeConnCtx(conn)
+        lease = eas._DedupLease(conn=conn, ctx=ctx, fingerprint="fp", dup_id=None)
+        eas._LEASE.set(lease)
+        warning = mocker.patch.object(eas.logger, "warning")
+
+        ErrorAuditService._release_lease()
+
+        assert eas._LEASE.get() is None
+        assert warning.called
+        assert any(call.kwargs.get("exc_info") is True for call in warning.call_args_list)
+
+
 class TestPersistenceFailurePaths:
     def test_failed_insert_rolls_back_and_reports_failed(self, mocker):
         eas._LEASE.set(None)

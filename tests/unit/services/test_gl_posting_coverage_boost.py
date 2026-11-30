@@ -7,7 +7,6 @@ are mocked; the gateway itself is executed.
 
 from __future__ import annotations
 
-from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -96,7 +95,7 @@ class TestHelpers:
             patch("models.IdempotencyKey") as key_cls,
             patch(f"{MODULE}.db.session.begin_nested", side_effect=IntegrityError("i", "p", "s")),
             patch.object(key_cls, "query", q),
-            patch(f"{MODULE}.db.session.get", return_value=MagicMock(id=55)) as get,
+            patch(f"{MODULE}.db.session.get", return_value=MagicMock(id=55, status="posted")) as get,
         ):
             claim, replayed = _claim_idempotency(
                 tenant_id=1, reference_type="Sale", reference_id=2, idempotency_key="K", user_id=None
@@ -132,6 +131,46 @@ class TestHelpers:
             assert _claim_idempotency(
                 tenant_id=1, reference_type="Sale", reference_id=2, idempotency_key="K", user_id=None
             ) == (None, None)
+
+    def test_unposted_winner_entry_is_never_replayed(self):
+        """A claim pointing at a draft/error entry must not hide that failure."""
+        from services.gl_posting import _claim_idempotency
+
+        q = _chain(SimpleNamespace(response_body="55"))
+        with (
+            patch("models.IdempotencyKey") as key_cls,
+            patch(f"{MODULE}.db.session.begin_nested", side_effect=IntegrityError("i", "p", "s")),
+            patch.object(key_cls, "query", q),
+            patch(f"{MODULE}.db.session.get", return_value=SimpleNamespace(id=55, status="error")),
+        ):
+            claim, replayed = _claim_idempotency(
+                tenant_id=1, reference_type="Sale", reference_id=2, idempotency_key="K", user_id=None
+            )
+        assert claim is None and replayed is None
+
+    def test_failed_claim_is_reopened_for_retry(self):
+        from models import IdempotencyKey
+        from services.gl_posting import _claim_idempotency
+
+        winner = SimpleNamespace(status=IdempotencyKey.STATUS_FAILED, response_body="55", completed_at="old")
+        failed_status = IdempotencyKey.STATUS_FAILED
+        in_progress_status = IdempotencyKey.STATUS_IN_PROGRESS
+        q = _chain(winner)
+        with (
+            patch("models.IdempotencyKey") as key_cls,
+            patch(f"{MODULE}.db.session.begin_nested", side_effect=IntegrityError("i", "p", "s")),
+            patch.object(key_cls, "query", q),
+            patch(f"{MODULE}.db.session.flush") as flush,
+        ):
+            key_cls.STATUS_FAILED = failed_status
+            key_cls.STATUS_IN_PROGRESS = in_progress_status
+            claim, replayed = _claim_idempotency(
+                tenant_id=1, reference_type="Sale", reference_id=2, idempotency_key="K", user_id=None
+            )
+        assert claim is winner and replayed is None
+        assert winner.status == in_progress_status
+        assert winner.response_body is None and winner.completed_at is None
+        flush.assert_called_once()
 
 
 class TestNormalization:
@@ -303,6 +342,38 @@ class TestPostOrFail:
             with pytest.raises(GlPostingError):
                 self._post(idempotency_key="K")
 
+    def test_claim_is_completed_only_after_entry_is_posted(self):
+        from models import IdempotencyKey
+
+        entry = SimpleNamespace(id=5, tenant_id=1, status="draft")
+        claim = MagicMock(status=IdempotencyKey.STATUS_IN_PROGRESS)
+        observed_status_at_post: list[str] = []
+
+        def _post_entry(**kwargs):
+            observed_status_at_post.append(claim.status)
+            return SimpleNamespace(id=5, tenant_id=1, status="posted")
+
+        with (
+            patch(f"{MODULE}.assert_caller_tenant"),
+            patch(f"{MODULE}.assert_balanced_lines"),
+            patch(f"{MODULE}.assert_period_open"),
+            patch(f"{MODULE}.resolve_tenant_base_currency", return_value="AED"),
+            patch(f"{MODULE}._claim_idempotency", return_value=(claim, None)),
+            patch(f"{MODULE}.GLService.create_journal_entry", return_value=entry),
+            patch("services.advanced_journal_manager.AdvancedJournalEntryManager.validate_entry") as validate,
+            patch(
+                "services.advanced_journal_manager.AdvancedJournalEntryManager.post_entry",
+                side_effect=_post_entry,
+            ),
+        ):
+            validate.return_value = SimpleNamespace(status="validated")
+            result = self._post(idempotency_key="K")
+
+        assert result.status == "posted"
+        assert observed_status_at_post == [IdempotencyKey.STATUS_IN_PROGRESS]
+        assert claim.status == IdempotencyKey.STATUS_COMPLETED
+        assert claim.response_body == "5"
+
     def test_invalid_rate_only_refused_for_foreign_currency(self):
         from services.gl_posting import GlPostingError
 
@@ -349,9 +420,11 @@ class TestPostOrFail:
 
         from models import IdempotencyKey
 
-        assert claim.status == IdempotencyKey.STATUS_COMPLETED
-        assert claim.response_body == "314"
-        assert isinstance(claim.completed_at, datetime)
+        # The claim must not look completed after a failed validation: a
+        # retry must never replay the draft/error entry as a posted one.
+        assert claim.status == IdempotencyKey.STATUS_FAILED
+        assert claim.response_body is None
+        assert claim.completed_at is None
         flush.assert_called_once()
 
     def test_typed_domain_failures_pass_through_unchanged(self):

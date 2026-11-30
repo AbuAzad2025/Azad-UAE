@@ -1029,7 +1029,12 @@ def process_product_import_task(
         except NonRetryableImportError as exc:
             logger.warning("Import %s rejected permanently: %s", job_id, exc)
             with atomic_transaction("import_task_nonretryable"):
-                ImportJobService.fail_job(job_id, str(exc))
+                try:
+                    ImportJobService.fail_job(job_id, str(exc))
+                except Exception as record_error:
+                    # A missing/deleted job must not turn a permanent rejection
+                    # into a success or hide why the task failed.
+                    logger.warning("Could not record failure for import job %s: %s", job_id, record_error)
             return {"status": "failed", "error": str(exc), "retryable": False}
 
         except Exception as exc:
@@ -1040,10 +1045,15 @@ def process_product_import_task(
             # terminal FAILED marker is deferred until the last attempt, so a
             # redelivered retry still passes the skip guard above.
             with atomic_transaction("import_task_fail"):
-                if _retries_exhausted(self):
-                    ImportJobService.fail_job(job_id, str(exc), retry_exhausted=True)
-                else:
-                    ImportJobService.record_retry_failure(job_id, str(exc), tenant_id)
+                try:
+                    if _retries_exhausted(self):
+                        ImportJobService.fail_job(job_id, str(exc), retry_exhausted=True)
+                    else:
+                        ImportJobService.record_retry_failure(job_id, str(exc), tenant_id)
+                except Exception as record_error:
+                    # Keep the original reason (already logged above) and the
+                    # retry: a failed audit write must not replace it.
+                    logger.warning("Could not record failure for import job %s: %s", job_id, record_error)
             raise self.retry(exc=exc)
 
 
@@ -1182,7 +1192,12 @@ def process_product_import_rollback_task(rollback_job_id: int):
             }
         except Exception as exc:
             with atomic_transaction("import_rollback_fail"):
-                failed = ProductImportJob.query.filter_by(id=rollback_job_id).first()
-                if failed and failed.status not in _TERMINAL_JOB_STATUSES:
-                    ImportJobService.fail_job(rollback_job_id, str(exc))
+                try:
+                    failed = ProductImportJob.query.filter_by(id=rollback_job_id).first()
+                    if failed and failed.status not in _TERMINAL_JOB_STATUSES:
+                        ImportJobService.fail_job(rollback_job_id, str(exc))
+                except Exception as record_error:
+                    # The rollback genuinely failed; never answer success and
+                    # never let a broken audit write overwrite that reason.
+                    logger.warning("Could not record rollback failure for job %s: %s", rollback_job_id, record_error)
             raise NonRetryableImportError(str(exc)) from exc

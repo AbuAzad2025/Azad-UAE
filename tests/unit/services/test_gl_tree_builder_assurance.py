@@ -43,7 +43,10 @@ class TestGLTreeBuilderBuild:
     def test_build_creates_core_accounts(self, app, db_session):
         from tests.factories import TenantFactory
 
-        tenant = TenantFactory()
+        # A unique name keeps this test independent of any tenant left behind
+        # by an earlier run against a persistent test database.
+        suffix = uuid.uuid4().hex[:8]
+        tenant = TenantFactory(name=f"Factory Tree {suffix}", email=f"factory-tree-{suffix}@example.com")
         db_session.commit()
 
         with app.app_context():
@@ -67,6 +70,29 @@ class TestGLTreeBuilderBuild:
         with app.app_context():
             report = GLTreeBuilder.build(sample_tenant.id, commit=False)
             assert report["tenant_id"] == sample_tenant.id
+
+    def test_build_reports_success_when_no_account_errors(self, app, db_session, sample_tenant, sample_gl_accounts):
+        """A legitimate boot/provisioning build reports success explicitly."""
+        with app.app_context():
+            report = GLTreeBuilder.build(sample_tenant.id, commit=False)
+            assert report["errors"] == []
+            assert report["success"] is True
+
+    def test_build_reports_failure_when_account_errors_are_captured(self, app, db_session, sample_tenant, mocker):
+        """A captured per-account error must no longer look like a success."""
+        mocker.patch.object(GLTreeBuilder, "_process_account", side_effect=RuntimeError("boom"))
+        with app.app_context():
+            report = GLTreeBuilder.build(sample_tenant.id, commit=False)
+            assert report["errors"]
+            assert report["success"] is False
+
+    def test_industry_lookup_failure_alone_is_not_a_build_failure(self, app, db_session, sample_tenant, mocker):
+        """Soft degradation of the optional industry tree stays non-fatal."""
+        mocker.patch("services.gl_tree_builder.db.session.get", side_effect=RuntimeError("db down"))
+        with app.app_context():
+            report = GLTreeBuilder.build(sample_tenant.id, commit=False)
+            assert report["errors"] == []
+            assert report["success"] is True
 
     def test_build_process_account_error_captured(self, app, db_session, sample_tenant, mocker):
         mocker.patch(

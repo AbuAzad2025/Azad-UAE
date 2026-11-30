@@ -353,6 +353,117 @@ class TestAiAndAutomaticListeners:
         info.assert_called()
 
 
+class TestFlushListenerSafety:
+    """Listeners read only the flush's connection/target — never db.session."""
+
+    @staticmethod
+    def _register_embedded_groups():
+        from models.events import (
+            register_audit_listeners,
+            register_expense_listeners,
+            register_payment_listeners,
+            register_product_return_listeners,
+            register_purchase_listeners,
+            register_receipt_listeners,
+            register_sale_listeners,
+            register_stock_movement_listeners,
+        )
+
+        for register in (
+            register_sale_listeners,
+            register_receipt_listeners,
+            register_purchase_listeners,
+            register_payment_listeners,
+            register_stock_movement_listeners,
+            register_product_return_listeners,
+            register_expense_listeners,
+            register_audit_listeners,
+        ):
+            register()
+
+    @staticmethod
+    def _targets():
+        return {
+            "Sale": SimpleNamespace(
+                id=1,
+                tenant_id=1,
+                sale_number="S-FLUSH",
+                amount_aed=Decimal("1"),
+                is_active=True,
+                status="confirmed",
+                customer_id=1,
+            ),
+            "Receipt": SimpleNamespace(
+                id=2,
+                tenant_id=1,
+                receipt_number="R-FLUSH",
+                amount_aed=Decimal("1"),
+                customer_id=1,
+            ),
+            "Purchase": SimpleNamespace(
+                id=3,
+                tenant_id=1,
+                purchase_number="P-FLUSH",
+                amount_aed=Decimal("1"),
+                supplier_id=1,
+                status="confirmed",
+            ),
+            "Payment": SimpleNamespace(
+                id=4,
+                tenant_id=1,
+                payment_number="PAY-FLUSH",
+                amount_aed=Decimal("1"),
+                supplier_id=1,
+            ),
+            "StockMovement": SimpleNamespace(
+                movement_type="sale",
+                product_id=5,
+                quantity=Decimal("1"),
+                reference_type="sale",
+                reference_id=1,
+            ),
+            "ProductReturn": SimpleNamespace(return_number="RET-FLUSH", status="approved"),
+            "Expense": SimpleNamespace(amount_aed=Decimal("1"), category_id=1, is_active=True),
+        }
+
+    def test_no_listener_queries_db_session_during_flush(self, mocker):
+        handlers = _capture_handlers(mocker)
+        from extensions import db
+
+        # Any fresh session read/write mid-flush would be recorded here.
+        query = mocker.patch.object(db.session, "query")
+        session_execute = mocker.patch.object(db.session, "execute")
+        mocker.patch("models.events.logger")
+        self._register_embedded_groups()
+
+        connection = MagicMock()
+        targets = self._targets()
+        invoked = 0
+        for model, model_handlers in handlers.items():
+            for fn in model_handlers:
+                fn(None, connection, targets[model])
+                invoked += 1
+
+        assert invoked > 0
+        query.assert_not_called()
+        session_execute.assert_not_called()
+
+    def test_listener_failures_are_logged_with_traceback(self, mocker):
+        handlers = _capture_handlers(mocker)
+        error = mocker.patch("models.events.logger.error")
+        mocker.patch("models.events.logger.info", side_effect=RuntimeError("log failed"))
+        self._register_embedded_groups()
+
+        connection = MagicMock()
+        targets = self._targets()
+        for model in ("StockMovement", "Expense"):
+            for fn in handlers[model]:
+                fn(None, connection, targets[model])
+
+        assert error.call_count >= 1
+        assert all(call.kwargs.get("exc_info") is True for call in error.call_args_list)
+
+
 class TestAdvancedSaleListener:
     def test_legacy_listener_disabled(self, mocker):
         warn = mocker.patch("models.events.logger.warning")

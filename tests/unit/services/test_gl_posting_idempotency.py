@@ -222,14 +222,16 @@ class TestIdempotentPosting:
             == 0
         )
 
-    def test_posting_and_replay_never_commit(self, db_session, sample_tenant, mocker):
+    def test_posting_and_replay_never_commit_or_rollback(self, db_session, sample_tenant, mocker):
         commit = mocker.patch("services.gl_posting.db.session.commit")
+        rollback = mocker.patch("services.gl_posting.db.session.rollback")
         ref_id = _ref_id()
         first = _post(db_session, sample_tenant, ref_id)
         replayed = _post(db_session, sample_tenant, ref_id)
 
         assert replayed.id == first.id
         commit.assert_not_called()
+        rollback.assert_not_called()
 
 
 class TestSharedBalanceTolerance:

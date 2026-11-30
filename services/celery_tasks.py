@@ -2,16 +2,18 @@
 # create_app() + app.app_context() is required to bind db/mail/extensions and
 # make tenant helpers usable; the import is call-time so importing this module
 # does not build the Flask app at worker boot.
+import logging
 import os
 from datetime import UTC
 from typing import Any
 
 from celery import Celery
 from celery.schedules import crontab
-from flask import current_app
 from flask_babel import gettext
 
 from utils.db_safety import atomic_transaction
+
+logger = logging.getLogger(__name__)
 
 celery = Celery(
     "azad_tasks",
@@ -300,86 +302,80 @@ def send_payment_reminders():
         return {"sent": sent, "total_checked": len(customers)}
 
 
+def _send_cart_reminder_batch(now, *, second: bool):
+    """One reminder wave; returns (sent, skipped, failed) without fake success."""
+    from datetime import timedelta
+
+    from extensions import db
+    from models.shop_abandoned_cart import ShopAbandonedCart
+    from services.store_service import StoreService
+
+    label = "second" if second else "first"
+    sent = skipped = failed = 0
+    marked_filter = (
+        ShopAbandonedCart.reminder_sent_at.isnot(None) if second else ShopAbandonedCart.reminder_sent_at.is_(None)
+    )
+    tenant_ids = [
+        row[0] for row in db.session.query(ShopAbandonedCart.tenant_id).filter(marked_filter).distinct().all()
+    ]
+    carts = []
+    for tid in tenant_ids:
+        filters = [
+            ShopAbandonedCart.tenant_id == tid,
+            ShopAbandonedCart.recovered.is_(False),
+            ShopAbandonedCart.created_at <= now - timedelta(hours=24 if second else 1),
+            marked_filter,
+        ]
+        if second:
+            filters.append(ShopAbandonedCart.reminder_count == 1)
+        carts.extend(ShopAbandonedCart.query.filter(*filters).all())
+
+    for ac in carts:
+        try:
+            with atomic_transaction(f"abandoned_cart_{label}_reminder"):
+                store = StoreService.get_tenant_store(ac.tenant_id)
+                if not store or not store.email:
+                    skipped += 1
+                    continue
+                ac.reminder_sent_at = now
+                ac.reminder_count = (ac.reminder_count or 0) + 1
+                db.session.flush()
+            sent += 1
+        except Exception as exc:
+            logger.warning(
+                "Abandoned cart %s reminder failed for cart %s (tenant %s): %s",
+                label,
+                getattr(ac, "id", None),
+                getattr(ac, "tenant_id", None),
+                exc,
+                exc_info=True,
+            )
+            failed += 1
+    return sent, skipped, failed
+
+
 @celery.task
 def send_abandoned_cart_reminders():
-    """Send reminders for abandoned carts (1h and 24h after creation)."""
+    """Send reminders for abandoned carts (1h and 24h after creation).
+
+    A missing store or email is a clean skip (counted in ``skipped``). A DB or
+    flush failure is logged at WARNING with the exception detail and counted in
+    ``failed`` — it must never be reported as a successful reminder.
+    """
     from app import create_app
 
     app = create_app()
     with app.app_context():
-        from datetime import datetime, timedelta
-
-        from extensions import db
-        from models.shop_abandoned_cart import ShopAbandonedCart
-        from services.store_service import StoreService
+        from datetime import datetime
 
         now = datetime.now(UTC)
-
-        # The reminder marks rows of the tenant that owns them. Without a
-        # request context the ORM tenant guard is off, so the carts are read
-        # ONE TENANT AT A TIME and every read carries its own tenant predicate.
-        tenant_ids = [
-            row[0]
-            for row in db.session.query(ShopAbandonedCart.tenant_id)
-            .filter(ShopAbandonedCart.reminder_sent_at.is_(None))
-            .distinct()
-            .all()
-        ]
-
-        first_reminder = []
-        for tid in tenant_ids:
-            first_reminder.extend(
-                ShopAbandonedCart.query.filter(
-                    ShopAbandonedCart.tenant_id == tid,
-                    ShopAbandonedCart.reminder_sent_at.is_(None),
-                    ShopAbandonedCart.created_at <= now - timedelta(hours=1),
-                    ShopAbandonedCart.recovered.is_(False),
-                ).all()
-            )
-
-        for ac in first_reminder:
-            try:
-                with atomic_transaction("abandoned_cart_first_reminder"):
-                    store = StoreService.get_tenant_store(ac.tenant_id)
-                    if not store or not store.email:
-                        continue
-                    ac.reminder_sent_at = now
-                    ac.reminder_count = (ac.reminder_count or 0) + 1
-                    db.session.flush()
-            except Exception:
-                current_app.logger.exception("Abandoned cart first reminder failed")
-
-        second_tenant_ids = [
-            row[0]
-            for row in db.session.query(ShopAbandonedCart.tenant_id)
-            .filter(ShopAbandonedCart.reminder_sent_at.isnot(None))
-            .distinct()
-            .all()
-        ]
-
-        second_reminder = []
-        for tid in second_tenant_ids:
-            second_reminder.extend(
-                ShopAbandonedCart.query.filter(
-                    ShopAbandonedCart.tenant_id == tid,
-                    ShopAbandonedCart.reminder_sent_at.isnot(None),
-                    ShopAbandonedCart.created_at <= now - timedelta(hours=24),
-                    ShopAbandonedCart.recovered.is_(False),
-                    ShopAbandonedCart.reminder_count == 1,
-                ).all()
-            )
-
-        for ac in second_reminder:
-            try:
-                with atomic_transaction("abandoned_cart_second_reminder"):
-                    store = StoreService.get_tenant_store(ac.tenant_id)
-                    if not store or not store.email:
-                        continue
-                    ac.reminder_sent_at = now
-                    ac.reminder_count = (ac.reminder_count or 0) + 1
-                    db.session.flush()
-            except Exception:
-                current_app.logger.exception("Abandoned cart second reminder failed")
+        first = _send_cart_reminder_batch(now, second=False)
+        second = _send_cart_reminder_batch(now, second=True)
+        return {
+            "sent": first[0] + second[0],
+            "skipped": first[1] + second[1],
+            "failed": first[2] + second[2],
+        }
 
 
 @celery.task
@@ -413,6 +409,13 @@ def cleanup_old_cache():
 
 @celery.task(name="services.celery_tasks.sync_carrier_tracking")
 def sync_carrier_tracking():
+    """Sync carrier status for tracked shipments and persist the changes.
+
+    ``sync_shipment`` only mutates the ORM entity (flush-only), so this worker
+    owns the real commit boundary: one ``atomic_transaction`` per run. Query
+    and per-shipment failures are logged at WARNING with the exception detail
+    and reported as structured failure counts instead of a silent success.
+    """
     from app import create_app
 
     app = create_app()
@@ -439,17 +442,33 @@ def sync_carrier_tracking():
                         Shipment.tracking_number.isnot(None),
                     ).all()
                 )
-        except Exception:
-            return {"synced": 0, "error": "query failed"}
+        except Exception as exc:
+            logger.warning("Carrier tracking shipment query failed: %s", exc, exc_info=True)
+            return {
+                "synced": 0,
+                "total": 0,
+                "failed": 1,
+                "reason": "query failed",
+                "error": str(exc),
+            }
 
         synced = 0
-        for sh in shipments:
-            try:
-                result = CarrierTrackingService.sync_shipment(sh, tenant_id=getattr(sh, "tenant_id", None))
-                if result.get("success"):
-                    synced += 1
-            except Exception:
-                import logging
-
-                logging.getLogger(__name__).debug("carrier sync failed", exc_info=True)
-        return {"synced": synced, "total": len(shipments)}
+        failed = 0
+        with atomic_transaction("sync_carrier_tracking"):
+            for sh in shipments:
+                try:
+                    result = CarrierTrackingService.sync_shipment(sh, tenant_id=getattr(sh, "tenant_id", None))
+                    if result.get("success"):
+                        synced += 1
+                    else:
+                        failed += 1
+                except Exception as exc:
+                    logger.warning(
+                        "Carrier sync failed for shipment %s (tenant %s): %s",
+                        getattr(sh, "id", None),
+                        getattr(sh, "tenant_id", None),
+                        exc,
+                        exc_info=True,
+                    )
+                    failed += 1
+        return {"synced": synced, "total": len(shipments), "failed": failed}

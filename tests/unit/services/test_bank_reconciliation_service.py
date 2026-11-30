@@ -912,3 +912,28 @@ class TestSuspensePostingSafety:
         assert calls == [failed.id, good.id]
         assert failed.status == "imported"
         assert good.status == "suggested_match"
+
+    def test_retry_after_a_failed_post_clears_the_stale_error_note(
+        self, mocker, db_session, sample_tenant, bank_gl_account
+    ):
+        """A failed post is recorded, and a later success clears that note.
+
+        The line keeps its retryable status after a failure; the UI must not
+        keep showing the old error once the suspense entry actually exists.
+        """
+        stmt = self._orphan(db_session, sample_tenant.id, bank_gl_account.id, "275", "RETRY-AFTER-FAIL")
+        mocker.patch("services.gl_posting.post_or_fail", side_effect=RuntimeError("gl down"))
+
+        failed = self._route(sample_tenant.id, bank_gl_account.id)
+        assert failed[0]["status"] == "post_failed"
+        assert stmt.status == "imported"
+        assert BankReconciliationService._SUSPENSE_ERROR_MARKER in stmt.raw_data
+
+        mocker.patch("services.gl_posting.post_or_fail", return_value=MagicMock(id=999))
+        recovered = self._route(sample_tenant.id, bank_gl_account.id)
+
+        assert recovered[0]["status"] == "posted"
+        assert recovered[0]["suspense_entry_id"] == 999
+        assert stmt.status == "suggested_match"
+        assert BankReconciliationService._SUSPENSE_ERROR_MARKER not in (stmt.raw_data or "")
+        assert "{'source': 'csv'}" in stmt.raw_data

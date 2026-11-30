@@ -13,6 +13,7 @@ Environment variables:
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import UTC
 from typing import Any
@@ -20,6 +21,8 @@ from typing import Any
 import requests
 
 from services.shipping_config_service import ShippingConfigService
+
+logger = logging.getLogger(__name__)
 
 
 class CarrierTrackingService:
@@ -117,6 +120,7 @@ class CarrierTrackingService:
                 "events": events,
             }
         except Exception as e:
+            logger.warning("DHL tracking failed for %s: %s", tracking_number, e, exc_info=True)
             return {
                 "success": False,
                 "error": str(e),
@@ -145,10 +149,8 @@ class CarrierTrackingService:
             )
             if resp.status_code == 200:
                 return resp.json().get("access_token")
-        except Exception:
-            import logging
-
-            logging.getLogger(__name__).debug("fedex token fetch failed", exc_info=True)
+        except Exception as exc:
+            logger.warning("FedEx token fetch failed: %s", exc, exc_info=True)
         return None
 
     @staticmethod
@@ -214,6 +216,7 @@ class CarrierTrackingService:
                 "events": events,
             }
         except Exception as e:
+            logger.warning("FedEx tracking failed for %s: %s", tracking_number, e, exc_info=True)
             return {
                 "success": False,
                 "error": str(e),
@@ -286,6 +289,7 @@ class CarrierTrackingService:
                 "events": events,
             }
         except Exception as e:
+            logger.warning("Aramex tracking failed for %s: %s", tracking_number, e, exc_info=True)
             return {
                 "success": False,
                 "error": str(e),
