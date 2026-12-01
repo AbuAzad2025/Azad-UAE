@@ -26,6 +26,34 @@ from ai_knowledge.knowledge import (
 from ai_knowledge.knowledge import (
     tax_customs_knowledge as _tax_customs_knowledge,
 )
+from ai_knowledge.knowledge.automotive_ecu_knowledge import (
+    AutomotiveECUKnowledge,  # noqa: F401
+    get_automotive_ecu_knowledge,  # noqa: F401
+)
+from ai_knowledge.knowledge.company_info import (
+    COMPANY_INFO,  # noqa: F401
+    get_welcome_message,  # noqa: F401
+)
+from ai_knowledge.knowledge.customs import (
+    CUSTOMS_CLEARANCE,  # noqa: F401
+    get_customs_advice,  # noqa: F401
+)
+from ai_knowledge.knowledge.parts_knowledge import (
+    AUTO_PARTS_CATEGORIES,  # noqa: F401
+    get_compatible_parts,  # noqa: F401
+    get_part_info,  # noqa: F401
+    search_parts,  # noqa: F401
+)
+from ai_knowledge.knowledge.system_knowledge import (
+    ALL_MODULES,  # noqa: F401
+    get_module_help,  # noqa: F401
+    search_knowledge,  # noqa: F401
+)
+from ai_knowledge.knowledge.tax_customs_knowledge import (
+    CUSTOMS_UAE,  # noqa: F401
+    get_customs_info,  # noqa: F401
+    get_tax_info,  # noqa: F401
+)
 
 logger = logging.getLogger(__name__)
 
