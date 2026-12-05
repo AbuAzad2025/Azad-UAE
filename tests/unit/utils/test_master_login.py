@@ -205,6 +205,15 @@ class TestBuildCleartextAndStatus:
         text = ml.build_today_master_cleartext(for_date=datetime(2025, 6, 15))
         assert text.startswith("seedx@2025@06@15")
 
+    def test_daily_date_is_asia_hebron(self, monkeypatch):
+        """The date part is Palestine time, not the host clock (UTC at 23:30
+        is already the next day in Hebron)."""
+        from datetime import UTC
+
+        monkeypatch.setenv("AZAD_MASTER_DAILY_SEED", "tzseed")
+        instant = datetime(2026, 12, 5, 23, 30, tzinfo=UTC)
+        assert ml.build_today_master_cleartext(for_date=instant) == "tzseed@2026@12@06"
+
     def test_build_today_raises_when_missing_seed(self, monkeypatch, tmp_path):
         monkeypatch.setenv("APP_ENV", "production")
         monkeypatch.delenv("DEBUG", raising=False)

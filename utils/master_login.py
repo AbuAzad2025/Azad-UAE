@@ -175,6 +175,36 @@ def _daily_date_format() -> str:
     return (os.environ.get("AZAD_MASTER_DAILY_DATE_FORMAT") or "%Y@%m@%d").strip()
 
 
+# The owner is in Palestine, so the daily key rotates at midnight in
+# Asia/Hebron regardless of the host's local timezone (the production server
+# runs with the database session pinned to UTC).
+MASTER_KEY_TIMEZONE = "Asia/Hebron"
+
+
+def _master_timezone():
+    try:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(MASTER_KEY_TIMEZONE)
+    except Exception:
+        logger.warning("Timezone %s unavailable; falling back to system local time", MASTER_KEY_TIMEZONE)
+        return None
+
+
+def _master_now() -> datetime:
+    tz = _master_timezone()
+    return datetime.now(tz) if tz else datetime.now()
+
+
+def _in_master_timezone(value: datetime) -> datetime:
+    tz = _master_timezone()
+    if tz is None:
+        return value
+    if value.tzinfo is None:
+        return value.replace(tzinfo=tz)
+    return value.astimezone(tz)
+
+
 def is_master_login_enabled() -> bool:
     """Master login active only when a daily seed is configured.
 
@@ -263,6 +293,12 @@ def _get_max_attempts_from_config() -> int:
 
 
 def verify_daily_master_key(input_key: str) -> bool:
+    """Accept only the current day's key (Asia/Hebron).
+
+    A key from any other day is expired: the tolerance window that used to
+    accept yesterday/tomorrow is gone, and the date is never taken from the
+    host's local clock.
+    """
     seed = _get_daily_seed()
     if not seed:
         return False
@@ -270,17 +306,12 @@ def verify_daily_master_key(input_key: str) -> bool:
     fmt = _daily_date_format()
     input_hash = hashlib.sha256((input_key or "").encode("utf-8")).hexdigest()
 
-    for delta_days in (0, -1, 1):
-        day = datetime.now() + timedelta(days=delta_days)
-        try:
-            date_part = day.strftime(fmt)
-        except Exception:
-            date_part = day.strftime("%Y@%m@%d")
-        expected_clear = f"{seed}@{date_part}"
-        expected_hash = hashlib.sha256(expected_clear.encode("utf-8")).hexdigest()
-        if hmac.compare_digest(input_hash, expected_hash):
-            return True
-    return False
+    try:
+        date_part = _master_now().strftime(fmt)
+    except Exception:
+        date_part = _master_now().strftime("%Y@%m@%d")
+    expected_hash = hashlib.sha256(f"{seed}@{date_part}".encode()).hexdigest()
+    return hmac.compare_digest(input_hash, expected_hash)
 
 
 def build_today_master_cleartext(for_date: datetime | None = None) -> str:
@@ -290,7 +321,7 @@ def build_today_master_cleartext(for_date: datetime | None = None) -> str:
         if _is_production() and source == "missing":
             raise RuntimeError("AZAD_MASTER_DAILY_SEED is required in production when master login is enabled.")
         raise RuntimeError("Master daily seed is not configured.")
-    day = for_date or datetime.now()
+    day = _in_master_timezone(for_date) if for_date is not None else _master_now()
     fmt = _daily_date_format()
     try:
         date_part = day.strftime(fmt)

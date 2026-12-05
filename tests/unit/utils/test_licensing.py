@@ -38,15 +38,16 @@ class TestDailyKeyVerification:
 
         assert verify_license_signature(build_today_master_cleartext()) is True
 
-    def test_adjacent_day_tolerance(self, monkeypatch):
+    def test_adjacent_day_rejected(self, monkeypatch):
+        """The daily key is valid for the current Asia/Hebron day only."""
         monkeypatch.setenv("AZAD_MASTER_DAILY_SEED", "batch2-test-seed")
         from utils.licensing import verify_license_signature
         from utils.master_login import build_today_master_cleartext
 
         yesterday = build_today_master_cleartext(datetime.now() - timedelta(days=1))
         tomorrow = build_today_master_cleartext(datetime.now() + timedelta(days=1))
-        assert verify_license_signature(yesterday) is True
-        assert verify_license_signature(tomorrow) is True
+        assert verify_license_signature(yesterday) is False
+        assert verify_license_signature(tomorrow) is False
 
     def test_two_days_away_rejected(self, monkeypatch):
         monkeypatch.setenv("AZAD_MASTER_DAILY_SEED", "batch2-test-seed")
