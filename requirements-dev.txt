@@ -1,0 +1,32 @@
+# =============================================================================
+# DEVELOPMENT + TESTING + CI dependencies (NOT for production runtime).
+# References the production source of truth and adds dev-only tooling.
+# Install: pip install -r requirements-dev.txt
+# Do NOT duplicate any package already in requirements.txt.
+# Production installs use requirements.txt only (see scripts/render.yaml).
+# =============================================================================
+-r requirements.txt
+
+# Testing (dev/CI)
+pytest>=9.1.1
+pytest-cov>=7.1.0
+pytest-flask>=1.3.0
+pytest-mock>=3.15.1
+# Surfaces test failures as GitHub Actions check annotations (CI-only, no-op locally)
+pytest-github-actions-annotate-failures>=0.4.2
+factory-boy>=3.3.3
+hypothesis>=6.165.10
+fakeredis==2.40.0
+
+# Coverage reporting (used by scripts/coverage_report.py + pytest-cov; not runtime)
+coverage>=7.16.0
+
+# Lint / security / CI tooling (not runtime)
+ruff==0.15.22
+mypy
+yamllint
+pip-audit
+bandit>=1.9.4
+
+# Development convenience
+pre-commit

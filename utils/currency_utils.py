@@ -1,10 +1,32 @@
 import logging
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from extensions import db
 from utils.regional_defaults import FALLBACK_CURRENCY
 
 logger = logging.getLogger(__name__)
+
+
+def require_positive_finite_rate(value, field: str = "exchange_rate") -> Decimal:
+    """Canonical exchange-rate validation.
+
+    Reject None, blank, malformed, zero, negative, NaN, infinity -> ValueError
+    (domain error), never silently parity/1. Legitimate same-currency parity is
+    handled by callers (currency == base -> rate 1); this only validates a
+    provided recorded/transaction rate. Conversion exceptions are caught.
+    """
+    if value is None:
+        raise ValueError(f"Missing {field}.")
+    text = str(value).strip()
+    if not text:
+        raise ValueError(f"Blank {field}.")
+    try:
+        rate = Decimal(text)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid {field}: {value!r}") from exc
+    if not rate.is_finite() or rate <= 0:
+        raise ValueError(f"Invalid {field}: {value!r}")
+    return rate
 
 
 def get_system_default_currency() -> str:
@@ -133,13 +155,42 @@ def convert_and_quantize_aed(amount, currency, exchange_rate, base_currency=None
     tenant_id : int, optional
         Used to resolve *base_currency* when it is not passed explicitly.
     """
-    amt = Decimal(str(amount)) if amount is not None else Decimal("0")
-    rate = Decimal(str(exchange_rate)) if exchange_rate is not None else Decimal("1")
+    if amount is None:
+        raise ValueError("Amount is required; invalid financial input is not silently zero.")
+    try:
+        amt = Decimal(str(amount))
+    except Exception as exc:  # noqa: BLE001 - re-raise as a domain error
+        raise ValueError(f"Invalid amount: {amount!r}") from exc
+    if not amt.is_finite():
+        raise ValueError(f"Invalid amount (non-finite): {amount!r}")
 
     if base_currency is None:
         base_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
-    if (currency or "").upper() == (base_currency or "").upper():
+
+    base_code = (base_currency or "").upper()
+    txn_code = (currency or "").upper()
+
+    # Validate a provided rate whenever we received one.
+    if exchange_rate is not None and str(exchange_rate).strip() != "":
+        try:
+            rate = Decimal(str(exchange_rate))
+        except Exception as exc:  # noqa: BLE001 - re-raise as a domain error
+            raise ValueError(f"Invalid exchange rate: {exchange_rate!r}") from exc
+        if not rate.is_finite():
+            raise ValueError(f"Invalid exchange rate (non-finite): {exchange_rate!r}")
+        if rate <= 0:
+            raise ValueError(f"Invalid exchange rate: {exchange_rate!r}")
+    else:
+        rate = None
+
+    # No conversion needed for the base currency.
+    if txn_code == base_code:
         return amt.quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
+
+    # Converting a non-base amount requires an explicit/resolved rate; a
+    # missing rate may NOT silently become 1 for a non-base currency.
+    if rate is None:
+        raise ValueError(f"Exchange rate required to convert {txn_code or 'unknown'} -> {base_code or 'unknown'}")
     return (amt * rate).quantize(_BASE_QUANTUM, rounding=ROUND_HALF_UP)
 
 

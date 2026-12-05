@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import Mapped, relationship
@@ -227,7 +227,6 @@ class Sale(db.Model):
             Decimal(str(self.promotion_discount_amount)) if self.promotion_discount_amount else Decimal("0")
         )
         shipping = Decimal(str(self.shipping_cost)) if self.shipping_cost else Decimal("0")
-        exchange_rate_decimal = Decimal(str(self.exchange_rate)) if self.exchange_rate else Decimal("1")
 
         # Per-line VAT categories (standard / zero / exempt) — the single
         # implementation is shared with the basket preview, so the buyer and
@@ -265,7 +264,7 @@ class Sale(db.Model):
         self.amount_aed = convert_and_quantize_aed(
             self.total_amount,
             self.currency,
-            exchange_rate_decimal,
+            self.exchange_rate,
             base_currency=base_currency,
             tenant_id=self.tenant_id,
         )
@@ -275,7 +274,7 @@ class Sale(db.Model):
         self.paid_amount_aed = convert_and_quantize_aed(
             paid_foreign,
             self.currency,
-            exchange_rate_decimal,
+            self.exchange_rate,
             base_currency=base_currency,
             tenant_id=self.tenant_id,
         )
@@ -355,6 +354,50 @@ class Sale(db.Model):
             )
             db.session.flush()
 
+    @staticmethod
+    def _require_finite_decimal(value, field: str) -> Decimal:
+        """Convert to Decimal and require a finite value; never silently zero."""
+        try:
+            d = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise ValueError(f"Invalid financial value for {field}: {value!r}") from exc
+        if not d.is_finite():
+            raise ValueError(f"Non-finite financial value for {field}: {value!r}")
+        return d
+
+    def _resolve_paid_amount_rate(self) -> Decimal:
+        """Return the positive, finite FX rate for `paid_amount` reconstruction.
+
+        `paid_amount_aed` is in base; `paid_amount` in transaction currency.
+        For a base-currency sale no conversion is needed but a provided rate,
+        if any, must still be valid. A missing rate may default to parity
+        ONLY when transaction currency == base. An invalid/non-positive/
+        non-finite rate raises ValueError (never silently becomes 1).
+        """
+        base_code = (self.base_currency or "").strip().upper()
+        txn_code = (self.currency or "").strip().upper()
+
+        raw = self.exchange_rate
+        same_currency = txn_code == base_code
+
+        if raw is None or str(raw).strip() == "":
+            if same_currency:
+                return Decimal("1")
+            raise ValueError(
+                "Missing exchange rate for foreign-currency sale; "
+                "cannot reconstruct paid_amount without a positive rate."
+            )
+
+        try:
+            ex = Decimal(str(raw))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise ValueError(f"Invalid exchange rate for sale: {raw!r}") from exc
+        if not ex.is_finite():
+            raise ValueError(f"Invalid exchange rate for sale (non-finite): {raw!r}")
+        if ex <= Decimal("0"):
+            raise ValueError(f"Invalid exchange rate for sale (non-positive): {raw!r}")
+        return ex
+
     def recalculate_payment_status(self):
         """
         Recalculate payment status based on CONFIRMED payments, PENDING CHEQUES, and APPROVED returns
@@ -374,38 +417,42 @@ class Sale(db.Model):
         if hasattr(self, "returns"):
             for ret in self.returns:
                 if getattr(ret, "status", "approved") in ["approved", "completed"]:
-                    returns_total_aed += Decimal(str(ret.amount_aed))
+                    returns_total_aed += Sale._require_finite_decimal(ret.amount_aed, "return.amount_aed")
 
         # 2. Calculate Confirmed Payments
         total_confirmed_paid_aed = Decimal("0")
         total_pending_cheque_aed = Decimal("0")
         for p in self.payments:
             is_confirmed = getattr(p, "payment_confirmed", True)
-            amount = Decimal(str(p.amount_aed))
+            amount = Sale._require_finite_decimal(p.amount_aed, "payment.amount_aed")
             if is_confirmed:
                 total_confirmed_paid_aed += amount
-            elif p.payment_method == "cheque":
+            elif p.payment_method == "cheque" and not getattr(p, "rejection_reason", None):
+                # A bounced/rejected cheque is no longer pending money: it
+                # must not keep the invoice open after the reversal.
                 total_pending_cheque_aed += amount
 
         # Update paid amounts (confirmed only) - use stored base_currency
         self.paid_amount_aed = total_confirmed_paid_aed
-        try:
-            ex = Decimal(str(self.exchange_rate)) if self.exchange_rate else Decimal("1")
-            # D22: guard zero/negative exchange_rate — never divide by zero
-            if ex <= Decimal("0"):
-                ex = Decimal("1")
-            if self.currency == self.base_currency:
-                self.paid_amount = total_confirmed_paid_aed.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-            else:
-                # Inverse of convert_and_quantize_aed (base → foreign); guarded ex > 0
-                self.paid_amount = (total_confirmed_paid_aed / ex).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-        except Exception:
-            self.paid_amount = self.paid_amount or Decimal("0")
+
+        # Resolve the FX rate needed to express base-currency payments back in
+        # the transaction currency. A missing rate is parity ONLY when the
+        # transaction currency IS the base; for a foreign-currency invoice a
+        # missing/invalid/non-positive/non-finite rate is a financial error
+        # that must propagate (no silent ex=1, no broad exception swallowing).
+        # No broad ``except Exception`` here: a bad rate must trigger rollback.
+        ex = Sale._resolve_paid_amount_rate(self)
+
+        if (self.currency or "").strip().upper() == (self.base_currency or "").strip().upper():
+            self.paid_amount = total_confirmed_paid_aed.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        else:
+            # Inverse of convert_and_quantize_aed (base -> foreign); ex > 0.
+            self.paid_amount = (total_confirmed_paid_aed / ex).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
         # 3. Calculate Balance Due (Smart Calculation)
         # Balance = Total - Confirmed Paid - Returns
         # (Pending cheques do NOT reduce balance due until cleared)
-        total_aed = Decimal(str(self.amount_aed))
+        total_aed = Sale._require_finite_decimal(self.amount_aed, "sale.amount_aed")
         self.balance_due = (total_aed - total_confirmed_paid_aed - returns_total_aed).quantize(
             Decimal("0.001"), rounding=ROUND_HALF_UP
         )
@@ -444,27 +491,21 @@ class Sale(db.Model):
     @property
     def pending_cheques_amount(self):
         """مبلغ الشيكات المعلقة (غير المؤكدة)"""
-        try:
-            total = Decimal("0")
-            for p in self.payments:
-                is_confirmed = getattr(p, "payment_confirmed", True)
-                if not is_confirmed and p.payment_method == "cheque":
-                    total += Decimal(str(p.amount_aed))
-            return total
-        except Exception:
-            return Decimal("0")
+        total = Decimal("0")
+        for p in self.payments:
+            is_confirmed = getattr(p, "payment_confirmed", True)
+            if not is_confirmed and p.payment_method == "cheque" and not getattr(p, "rejection_reason", None):
+                total += Sale._require_finite_decimal(p.amount_aed, "payment.amount_aed")
+        return total
 
     @property
     def confirmed_payments_amount(self):
         """المدفوع الفعلي المؤكد فقط"""
-        try:
-            total = Decimal("0")
-            for p in self.payments:
-                if getattr(p, "payment_confirmed", True):
-                    total += Decimal(str(p.amount_aed))
-            return total
-        except Exception:
-            return Decimal("0")
+        total = Decimal("0")
+        for p in self.payments:
+            if getattr(p, "payment_confirmed", True):
+                total += Sale._require_finite_decimal(p.amount_aed, "payment.amount_aed")
+        return total
 
     def get_profit(self):
         """Calculate total profit with proper decimal precision"""

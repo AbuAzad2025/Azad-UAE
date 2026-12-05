@@ -537,7 +537,8 @@ class TestReceiptPaths:
             )
         assert receipt.notes == notes
 
-    def test_allocation_with_broken_sale_rate_uses_receipt_rate(self):
+    def test_allocation_with_broken_sale_rate_rejected(self):
+        # Broken invoice rate must NOT silently fall back to receipt rate / parity.
         from services.payment_service import PaymentService
 
         customer = _customer()
@@ -566,16 +567,16 @@ class TestReceiptPaths:
             gl.get_payment_debit_concept.return_value = "CASH"
             gl.get_customer_credit_account.return_value = "1130"
             gl.get_customer_credit_concept.return_value = "AR"
-            PaymentService.create_receipt(
-                {
-                    "customer_id": 4,
-                    "amount": Decimal("10"),
-                    "currency": "AED",
-                    "payment_method": "cash",
-                    "allocate_to_sales": {14: Decimal("10")},
-                }
-            )
-        sale.recalculate_payment_status.assert_called_once()
+            with pytest.raises(ValueError):
+                PaymentService.create_receipt(
+                    {
+                        "customer_id": 4,
+                        "amount": Decimal("10"),
+                        "currency": "AED",
+                        "payment_method": "cash",
+                        "allocate_to_sales": {14: Decimal("10")},
+                    }
+                )
 
     def test_cheque_receipt_uses_cheque_service(self):
         from services.payment_service import PaymentService

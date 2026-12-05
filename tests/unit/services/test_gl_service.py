@@ -191,6 +191,9 @@ class TestCreateJournalEntry:
                 lines,
                 tenant_id=sample_tenant.id,
                 currency="JOD",
+                # A missing rate for a foreign currency is itself invalid; this
+                # test is about balance tolerance, so supply a valid rate.
+                exchange_rate=Decimal("1"),
             )
 
     def test_wrong_branch_tenant_raises(self, db_session, sample_tenant, sample_branch, sample_gl_accounts, mocker):

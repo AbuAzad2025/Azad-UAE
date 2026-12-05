@@ -203,6 +203,18 @@ const evaluateUpsell = async () => {
 		renderUpsellMessages(bar, []);
 		return;
 	}
+	// Don't call a feature-gated endpoint the tenant doesn't have; it would
+	// 403 and emit a console error. A disabled feature simply shows no upsells.
+	let promotionsEnabled = true;
+	try {
+		const cfgEl = document.querySelector('meta[name="pos-config"]');
+		const cfg = JSON.parse(cfgEl?.content || "{}");
+		if (cfg.enable_pos_promotions === false) promotionsEnabled = false;
+	} catch (_) {}
+	if (!promotionsEnabled) {
+		renderUpsellMessages(bar, []);
+		return;
+	}
 	try {
 		const r = await fetch("/pos/api/promotions/evaluate", {
 			method: "POST",

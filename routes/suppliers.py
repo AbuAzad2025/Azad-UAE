@@ -689,3 +689,80 @@ def api_search():
     except Exception as e:
         print(f"Error in supplier search API: {e}")
         return success_response(data=[])
+
+
+# ── Optional identity linking to a separate, independent Customer ─────
+# This is NOT a financial link: it creates no journal, balance, payment,
+# commission or distribution. Customer.partner_id (commission) is untouched.
+
+
+def _supplier_for_link(id):
+    supplier = tenant_get_or_404(Supplier, id)
+    if not _supplier_in_scope(id):
+        return None
+    return supplier
+
+
+@suppliers_bp.route("/<int:id>/link-customer", methods=["POST"])
+@login_required
+@permission_required("manage_suppliers")
+def link_customer(id):
+    """ربط بعميل موجود"""
+    from services import customer_linking_service
+
+    supplier = _supplier_for_link(id)
+    if supplier is None:
+        return render_template("errors/403.html"), 403
+    raw = request.form.get("customer_id")
+    if raw is None and request.is_json:
+        raw = (request.get_json(silent=True) or {}).get("customer_id")
+    try:
+        with atomic_transaction("supplier_link_customer"):
+            customer_linking_service.link_existing_customer(supplier, raw)
+        flash(gettext("تم ربط العميل بنجاح."), "success")
+    except customer_linking_service.CustomerLinkingError as exc:
+        flash(gettext("تعذّر ربط العميل: %(error)s", error=str(exc)), "danger")
+    return redirect(url_for("suppliers.view", id=id))
+
+
+@suppliers_bp.route("/<int:id>/create-linked-customer", methods=["POST"])
+@login_required
+@permission_required("manage_suppliers")
+def create_linked_customer(id):
+    """إنشاء عميل مرتبط"""
+    from services import customer_linking_service
+
+    supplier = _supplier_for_link(id)
+    if supplier is None:
+        return render_template("errors/403.html"), 403
+    name = (request.form.get("name") or "").strip()
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        name = (body.get("name") or name or "").strip()
+    try:
+        with atomic_transaction("supplier_create_linked_customer"):
+            customer_linking_service.create_linked_customer(supplier, name=name)
+        flash(gettext("تم إنشاء عميل مرتبط بنجاح."), "success")
+    except customer_linking_service.CustomerLinkingError as exc:
+        flash(gettext("تعذّر إنشاء العميل المرتبط: %(error)s", error=str(exc)), "danger")
+    return redirect(url_for("suppliers.view", id=id))
+
+
+@suppliers_bp.route("/<int:id>/unlink-customer", methods=["POST"])
+@login_required
+@permission_required("manage_suppliers")
+def unlink_customer(id):
+    """إلغاء ربط العميل (يتطلب تأكيداً صريحاً)."""
+    from services import customer_linking_service
+
+    supplier = _supplier_for_link(id)
+    if supplier is None:
+        return render_template("errors/403.html"), 403
+    confirm = (request.form.get("confirm") or "").strip() == "1"
+    if not confirm:
+        flash(gettext("تأكيد فك الربط مطلوب."), "warning")
+        return redirect(url_for("suppliers.view", id=id))
+    with atomic_transaction("supplier_unlink_customer"):
+        customer_linking_service.unlink_customer(supplier)
+    flash(gettext("تم إلغاء ربط العميل."), "success")
+    return redirect(url_for("suppliers.view", id=id))

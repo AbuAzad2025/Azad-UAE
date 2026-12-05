@@ -357,13 +357,16 @@ class TestPostingLegs:
         post.assert_not_called()
 
     def test_ar_same_or_invalid_rate_and_tiny_balance_are_skipped(self):
+        # Same rate -> skipped; tiny open balance -> skipped.
         summary, post = self._post_ar(_sale(), rate=Decimal("3.5"))
         assert summary["ar_count"] == 0 and post.call_count == 0
 
-        summary, post = self._post_ar(
-            _sale(exchange_rate=Decimal("0"), balance_due=Decimal("0.001")), rate=Decimal("3.6")
-        )
+        summary, post = self._post_ar(_sale(balance_due=Decimal("0.001")), rate=Decimal("3.6"))
         assert summary["ar_count"] == 0 and post.call_count == 0
+
+        # Invalid recorded original rate is rejected, not silently treated as 1.
+        with pytest.raises(ValueError, match="original exchange rate"):
+            self._post_ar(_sale(exchange_rate=Decimal("0"), balance_due=Decimal("0.001")), rate=Decimal("3.6"))
 
     def test_ar_gain_posting_tags_notes_and_branch(self):
         summary, post = self._post_ar(_sale())
@@ -417,8 +420,9 @@ class TestPostingLegs:
         summary, post = self._post_ap(_purchase(exchange_rate=Decimal("3.5")), rate=Decimal("3.5"))
         assert summary["ap_count"] == 0 and post.call_count == 0
 
-        summary, post = self._post_ap(_purchase(exchange_rate=Decimal("0")), balance=Decimal("0.001"))
-        assert summary["ap_count"] == 0 and post.call_count == 0
+        # Invalid recorded original rate is rejected, not silently treated as 1.
+        with pytest.raises(ValueError, match="original exchange rate"):
+            self._post_ap(_purchase(exchange_rate=Decimal("0")), balance=Decimal("0.001"))
 
     def test_ap_loss_and_gain_legs(self):
         summary, post = self._post_ap(_purchase())

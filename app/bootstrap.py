@@ -24,6 +24,21 @@ from flask import current_app
 
 from app.integrity import _is_migration_command
 
+try:
+    from config import _is_production
+except Exception:  # pragma: no cover - config always importable in app
+
+    def _is_production(env_value=None) -> bool:
+        import os as _os
+
+        return (
+            env_value or _os.environ.get("APP_ENV") or _os.environ.get("FLASK_ENV") or "production"
+        ).strip().lower() in {
+            "production",
+            "prod",
+        }
+
+
 # Tables whose absence means the database is unusable rather than merely
 # incomplete. Checked by name through the SQLAlchemy inspector so no model import
 # or live query is needed.
@@ -127,7 +142,7 @@ def verify_schema() -> bool:
         "bootstrap: SCHEMA INCOMPLETE - missing %d core table(s): %s", len(missing), ", ".join(missing)
     )
 
-    if not _truthy(os.environ.get("AUTO_MIGRATE")):
+    if not _truthy(os.environ.get("AUTO_MIGRATE")) or _is_production():
         current_app.logger.error(
             "bootstrap: refusing to start against an incomplete schema. Run 'flask db upgrade', "
             "or set AUTO_MIGRATE=1 to let the boot apply migrations automatically."
@@ -151,6 +166,71 @@ def verify_schema() -> bool:
     except Exception as exc:
         current_app.logger.error("bootstrap: AUTO_MIGRATE failed: %s", exc, exc_info=True)
         return False
+
+
+_RUNTIME_ROLE_ATTRS = ("superuser", "createdb", "createrole", "replication", "bypassrls")
+
+
+def _runtime_role_violations(role, owns_database: bool, owns_public_schema: bool) -> list[str]:
+    """Return the privileges the web runtime role must never hold."""
+    if role is None:
+        return ["runtime role not found in pg_roles"]
+    violations = [name for name, value in zip(_RUNTIME_ROLE_ATTRS, role, strict=False) if value]
+    if owns_database:
+        violations.append("database owner")
+    if owns_public_schema:
+        violations.append("public schema owner")
+    return violations
+
+
+def assert_runtime_role_least_privilege() -> None:
+    """Fail closed when the production web runtime role is over-privileged.
+
+    The web runtime uses azad_app: DML only, no superuser/createdb/createrole/
+    replication/bypassrls, and it must not own the database or the public
+    schema. The separate migration role (MIGRATION_DATABASE_URL, azad_migrate)
+    is exempt because it legitimately needs DDL. Development and tests are not
+    affected.
+    """
+    if not _is_production() or _is_migration_command():
+        return
+
+    from sqlalchemy import text
+
+    from extensions import db
+
+    try:
+        with db.engine.connect() as conn:
+            role = conn.execute(
+                text(
+                    "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls "
+                    "FROM pg_roles WHERE rolname = current_user"
+                )
+            ).fetchone()
+            owns_database = bool(
+                conn.execute(
+                    text(
+                        "SELECT pg_get_userbyid(datdba) = current_user "
+                        "FROM pg_database WHERE datname = current_database()"
+                    )
+                ).scalar()
+            )
+            owns_public_schema = bool(
+                conn.execute(
+                    text("SELECT pg_get_userbyid(nspowner) = current_user FROM pg_namespace WHERE nspname = 'public'")
+                ).scalar()
+            )
+    except Exception as exc:
+        raise RuntimeError(f"Production runtime role check failed: {exc}") from exc
+
+    violations = _runtime_role_violations(role, owns_database, owns_public_schema)
+    if violations:
+        raise RuntimeError(
+            "Production runtime role is over-privileged ("
+            + ", ".join(violations)
+            + "). Use azad_app with DML only; run migrations with azad_migrate."
+        )
+    current_app.logger.info("bootstrap: runtime role is DML-only (least privilege verified)")
 
 
 def check_credential_state() -> None:

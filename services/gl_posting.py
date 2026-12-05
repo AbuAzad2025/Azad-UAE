@@ -183,8 +183,12 @@ def _normalize_lines_to_base(lines, *, currency, exchange_rate, base_currency, t
     """
     converted = []
     for line in lines:
-        orig_debit = Decimal(str(line.get("debit", 0) or 0))
-        orig_credit = Decimal(str(line.get("credit", 0) or 0))
+        # Missing leg means no amount; a present-but-invalid value is not
+        # silently converted to zero.
+        orig_debit = Decimal(str(line.get("debit", 0)))
+        orig_credit = Decimal(str(line.get("credit", 0)))
+        if not orig_debit.is_finite() or not orig_credit.is_finite():
+            raise ValueError("non-finite journal line amount")
         new_line = dict(line)
         new_line["debit"] = convert_and_quantize_aed(
             orig_debit, currency, exchange_rate, base_currency=base_currency, tenant_id=tenant_id
@@ -215,7 +219,7 @@ def post_or_fail(
     reference_id=None,
     date=None,
     currency=None,
-    exchange_rate=1.0,
+    exchange_rate=None,
     branch_id=None,
     user_id=None,
     tenant_id=None,
@@ -300,10 +304,23 @@ def post_or_fail(
     # The GL is stored in the tenant base currency only: convert and quantize
     # every line at this final gateway before anything is persisted.
     base_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
-    rate = Decimal("1") if exchange_rate is None else Decimal(str(exchange_rate))
-    if rate <= 0:
-        if (currency or "").upper() != (base_currency or "").upper():
-            raise GlPostingError(gettext(f'سعر صرف غير صالح للقيد "{description}": {exchange_rate}'))
+    same_currency = (currency or "").upper() == (base_currency or "").upper()
+    try:
+        if exchange_rate is None:
+            if not same_currency:
+                # A missing rate may default to parity only for a
+                # base-currency entry; foreign-currency entries require a
+                # positive, finite rate.
+                raise ValueError("missing exchange rate")
+            rate = Decimal("1")
+        else:
+            rate = Decimal(str(exchange_rate))
+            if not rate.is_finite() or rate <= Decimal("0"):
+                raise ValueError("non-positive or non-finite rate")
+    except (ValueError, TypeError, ArithmeticError) as exc:
+        raise GlPostingError(gettext(f'سعر صرف غير صالح للقيد "{description}": {exchange_rate}')) from exc
+    # For a base-currency entry no conversion should happen at all.
+    if same_currency:
         rate = Decimal("1")
     lines = _normalize_lines_to_base(
         lines,
@@ -415,7 +432,7 @@ def assert_balanced_lines(lines, *, currency=None, tolerance=None):
         # Canonical per-currency value from utils.balance_tolerance; no local
         # copy or fallback remains in this gateway.
         tolerance = balance_tolerance(currency)
-    total_debit = sum(Decimal(str(line.get("debit", 0) or 0)) for line in lines)
-    total_credit = sum(Decimal(str(line.get("credit", 0) or 0)) for line in lines)
+    total_debit = sum(Decimal(str(line.get("debit", 0))) for line in lines)
+    total_credit = sum(Decimal(str(line.get("credit", 0))) for line in lines)
     if abs(total_debit - total_credit) > tolerance:
         raise UnbalancedJournalEntryError(gettext(f"القيد غير متوازن: مدين={total_debit} دائن={total_credit}"))

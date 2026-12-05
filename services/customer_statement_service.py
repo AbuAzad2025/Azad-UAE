@@ -35,12 +35,17 @@ def _to_base_amount(amount, currency, exchange_rate, default_currency) -> Decima
     source = (currency or default_currency or "").strip().upper()
     if not source or source == (default_currency or "").strip().upper():
         return value
+    # Foreign-currency document: a missing/invalid/zero/negative/NaN/inf rate
+    # must NOT be silently converted at parity (rate=1). Reject; do not emit a
+    # wrong statement balance. Same-currency docs returned above need no rate.
+    if exchange_rate is None:
+        raise ValueError("Missing exchange rate for foreign-currency statement entry.")
     try:
-        rate = Decimal(str(exchange_rate or 1))
-    except (InvalidOperation, TypeError, ValueError):
-        rate = Decimal("1")
+        rate = Decimal(str(exchange_rate))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid exchange rate for foreign-currency statement entry: {exchange_rate!r}") from exc
     if not rate.is_finite() or rate <= 0:
-        rate = Decimal("1")
+        raise ValueError(f"Invalid exchange rate for foreign-currency statement entry: {exchange_rate!r}")
     return (value * rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
 
@@ -64,6 +69,7 @@ class CustomerStatementService:
         All data access is scoped to ``tenant_id`` and optional ``branch_id``.
         """
         from models import Payment
+        from services.payment_service import PaymentService
 
         sales_query = Sale.query.filter_by(customer_id=record_id, status="confirmed", tenant_id=tenant_id)
         payments_query = Payment.query.filter_by(customer_id=record_id, tenant_id=tenant_id)
@@ -161,34 +167,22 @@ class CustomerStatementService:
             pre_sales_total = _scalar_to_decimal(
                 pre_sales_q.with_entities(func.coalesce(func.sum(Sale.amount_aed), 0)).scalar()
             )
-            pre_pay_rows = pre_payments_q.with_entities(
-                Payment.direction,
-                Payment.amount_aed,
-                Payment.payment_confirmed,
-                Payment.payment_method,
-                Payment.rejection_reason,
-                Payment.reference_number,
-            ).all()
+            pre_payments = pre_payments_q.all()
             pre_payments_net = sum(
-                (Decimal(str(amount or 0)) if direction == "incoming" else -Decimal(str(amount or 0)))
-                for direction, amount, confirmed, method, rejection, _ref in pre_pay_rows
-                if confirmed or (method == "cheque" and not rejection)
+                (Decimal(str(p.amount_aed or 0)) if p.direction == "incoming" else -Decimal(str(p.amount_aed or 0)))
+                for p in pre_payments
+                if p.payment_confirmed or (p.payment_method == "cheque" and not p.rejection_reason)
             )
             # A receipt and its allocated payments share a reference number.
-            # Subtract only the amount actually allocated: dropping the whole
-            # receipt used to lose the unallocated remainder (100 received,
-            # 60 allocated => only 60 counted). Rejected/unconfirmed payments
-            # never affected the balance, so they cannot suppress a receipt.
-            pre_allocated: dict[str, Decimal] = {}
-            for direction, amount, confirmed, method, rejection, ref in pre_pay_rows:
-                if ref and (confirmed or (method == "cheque" and not rejection)):
-                    pre_allocated[ref] = pre_allocated.get(ref, Decimal("0")) + _scalar_to_decimal(amount)
+            # Count only the genuinely unallocated remainder in the receipt's
+            # own currency: an FX difference is company gain/loss, not
+            # customer credit. Rejected/unconfirmed payments never affected
+            # the balance, so they cannot suppress a receipt.
             pre_receipts_total = Decimal("0")
             for r in pre_receipts_q.all():
                 if not (r.payment_confirmed or (r.payment_method == "cheque" and not r.rejection_reason)):
                     continue
-                unallocated = _scalar_to_decimal(r.amount_aed) - pre_allocated.get(r.receipt_number or "", Decimal("0"))
-                pre_receipts_total += max(unallocated, Decimal("0"))
+                pre_receipts_total += PaymentService.receipt_unallocated_base(r, pre_payments, tenant_id=tenant_id)
             pre_returns_total = _scalar_to_decimal(
                 pre_returns_q.with_entities(func.coalesce(func.sum(ProductReturn.amount_aed), 0)).scalar()
             )
@@ -469,28 +463,14 @@ class CustomerStatementService:
                 }
             )
 
-        allocated_receipt_amounts: dict[str, Decimal] = {}
-        for t in transactions:
-            if t["type"] == "payment":
-                ref = t.get("reference", "") or t.get("payment", {}).get("reference_number", "")
-                source = t.get("payment") or {}
-                confirmed = bool(source.get("payment_confirmed")) or (
-                    source.get("payment_method") == "cheque" and not source.get("rejection_reason")
-                )
-                if ref and confirmed:
-                    allocated_receipt_amounts[ref] = allocated_receipt_amounts.get(
-                        ref, Decimal("0")
-                    ) + _scalar_to_decimal(source.get("amount_aed") or 0)
-
         for receipt in receipts:
             receipt_ref = receipt.receipt_number or gettext(f"قبض #{receipt.id}")
             # A receipt larger than the invoices it was allocated to still
             # credits the whole amount in Customer.balance. Show only the
-            # unallocated remainder here, otherwise the closing balance
-            # understates the customer's payment.
-            unallocated = _scalar_to_decimal(receipt.amount_aed) - allocated_receipt_amounts.get(
-                receipt_ref, Decimal("0")
-            )
+            # genuinely unallocated remainder here: realized FX belongs to
+            # the company, so subtracting it here would overstate the
+            # customer's credit and break the closing balance.
+            unallocated = PaymentService.receipt_unallocated_base(receipt, payments, tenant_id=tenant_id)
             if unallocated <= Decimal("0"):
                 continue
             transactions.append(

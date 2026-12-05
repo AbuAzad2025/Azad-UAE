@@ -6,6 +6,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 import utils.currency_utils as cu
 
 
@@ -58,7 +60,9 @@ def test_resolve_tenant_base_variants():
 def test_convert_quantize_both():
     assert cu.convert_and_quantize_aed("10", "AED", 1, base_currency="aed") == Decimal("10.000")  # 141-142
     assert cu.convert_and_quantize_aed(10, "USD", 3.67, base_currency="AED") == Decimal("36.700")  # 143
-    assert cu.convert_and_quantize_aed(None, "USD", None, base_currency="AED") == Decimal("0.000")
+    # Invalid financial input must not be silently converted to zero.
+    with pytest.raises(ValueError):
+        cu.convert_and_quantize_aed(None, "USD", None, base_currency="AED")
 
 
 def test_symbols_fallback():

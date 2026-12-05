@@ -13,6 +13,8 @@ from __future__ import annotations
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 MODULE = "services.fx_revaluation_service"
 
 
@@ -160,14 +162,14 @@ class TestArFallbackBranches:
         assert summary["ar_count"] == 0
         assert any("USD" in e for e in summary["errors"])
 
-    def test_zero_original_rate_treated_as_one(self):
-        summary, post = _revaluate(open_sales=[_sale(exchange_rate=Decimal("0"))])
-        post.assert_called_once()
-        assert summary["ar_count"] == 1
+    def test_zero_original_rate_rejected(self):
+        # Invalid recorded original rate must NOT be silently treated as 1.
+        with pytest.raises(ValueError, match="original exchange rate"):
+            _revaluate(open_sales=[_sale(exchange_rate=Decimal("0"))])
 
-    def test_negative_original_rate_treated_as_one(self):
-        summary, post = _revaluate(open_sales=[_sale(exchange_rate=Decimal("-2"))])
-        post.assert_called_once()
+    def test_negative_original_rate_rejected(self):
+        with pytest.raises(ValueError, match="original exchange rate"):
+            _revaluate(open_sales=[_sale(exchange_rate=Decimal("-2"))])
 
     def test_tiny_open_balance_skipped(self):
         summary, post = _revaluate(open_sales=[_sale(balance_due=Decimal("0.005"))])
@@ -193,12 +195,11 @@ class TestApFallbackBranches:
         assert summary["ap_count"] == 0
         assert any("EUR" in e for e in summary["errors"])
 
-    def test_negative_original_rate_treated_as_one(self):
+    def test_negative_original_rate_rejected(self):
         purchase, bal = _purchase()
         purchase.exchange_rate = Decimal("-2")
-        summary, post = _revaluate(open_purchases=[(purchase, bal)])
-        post.assert_called_once()
-        assert summary["ap_count"] == 1
+        with pytest.raises(ValueError, match="original exchange rate"):
+            _revaluate(open_purchases=[(purchase, bal)])
 
     def test_skips_when_rate_unchanged(self):
         purchase, bal = _purchase()

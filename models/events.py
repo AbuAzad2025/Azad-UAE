@@ -409,3 +409,6 @@ def register_advanced_sale_listener():
                 getattr(target, "customer_id", None),
                 exc_info=True,
             )
+            # A financial event listener must not silently swallow a failure;
+            # propagate so the surrounding transaction can roll back.
+            raise

@@ -112,8 +112,10 @@ class TestCalculateAmountAed:
         incoming_cheque.currency = "USD"
         incoming_cheque.amount = Decimal("200")
         incoming_cheque.exchange_rate = None
-        calculate_amount_aed(incoming_cheque)
-        assert incoming_cheque.amount_aed == Decimal("200")
+        # A missing rate for a foreign-currency amount is not silently parity;
+        # it must be rejected (fail-closed).
+        with pytest.raises(ValueError):
+            calculate_amount_aed(incoming_cheque)
 
 
 class TestDeposit:
@@ -230,8 +232,10 @@ class TestClearCheque:
             "services.cheque_service.gl_resolve_exchange_rate",
             side_effect=RuntimeError("no rate"),
         )
-        process_cheque_clear(incoming_cheque)
-        assert incoming_cheque.clearance_exchange_rate == Decimal("3.67")
+        # A clearance rate that cannot be resolved must NOT fall back to the
+        # issue rate; it must propagate so the transaction rolls back.
+        with pytest.raises(RuntimeError, match="no rate"):
+            process_cheque_clear(incoming_cheque)
 
     def test_clear_fx_gain_incoming(self, mocker, db_session, incoming_cheque):
         incoming_cheque.status = "deposited"
@@ -620,7 +624,7 @@ class TestChequeEdgePaths:
         db_session.flush()
         mocker.patch(
             "services.cheque_service.gl_resolve_exchange_rate",
-            return_value={"rate": "4.10"},
+            return_value={"ok": True, "rate": "4.10"},
         )
         process_cheque_clear(incoming_cheque)
         assert incoming_cheque.clearance_exchange_rate == Decimal("4.10")

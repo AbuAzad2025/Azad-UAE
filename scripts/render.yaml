@@ -2,19 +2,39 @@ services:
   - type: web
     name: azad-uae
     runtime: python
-    buildCommand: pip install -r requirements.txt && npm ci && npm run build:assets
+    # Production runtime only: prod requirements, built assets, then prune
+    # tests/fixtures/demo seeds/dev scripts/audit reports from the deployed copy.
+    buildCommand: pip install -r requirements.txt && npm ci && npm run build:assets && python scripts/ops/prune_production_runtime.py --root .
     startCommand: gunicorn -w 2 --bind 0.0.0.0:$PORT 'app.factory:create_app()'
     envVars:
+      # Dedicated production database (UTF8), separate from development/test.
+      # This is the azad_app runtime role: DML only, no DDL, no CREATE/DROP DB.
       - key: DATABASE_URL
         sync: false
+      # MIGRATION_DATABASE_URL is deliberately NOT set on the web service:
+      # migration credentials are available only to the separate authorized
+      # migration operation (a one-off Render job), never to the web runtime.
       - key: SECRET_KEY
         generateValue: true
       - key: APP_ENV
         value: production
       - key: FLASK_ENV
         value: production
+      # Required production secrets — provided by owner, never hardcoded.
+      - key: CARD_ENCRYPTION_KEY
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: BASE_URL
+        sync: false
       - key: CACHE_TYPE
         value: redis
+      # No memory:// fallback in production. Provide a redis (or shared
+      # persistent) rate-limit store; assert_production_sanity refuses memory://.
       - key: RATELIMIT_STORAGE_URI
-        value: memory://
+        sync: false
     healthCheckPath: /health

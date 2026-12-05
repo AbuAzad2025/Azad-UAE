@@ -106,16 +106,19 @@ class PurchaseReturn(db.Model):
         # If recalculate_tax is False, preserve existing tax_amount and total_amount
         # (service already set total = inventory_credit (VAT-exclusive) + tax)
 
-        exchange_rate_decimal = Decimal(str(self.exchange_rate)) if self.exchange_rate else Decimal("1")
         from utils.currency_utils import resolve_tenant_base_currency
 
-        base_currency = resolve_tenant_base_currency(tenant_id=self.tenant_id)
+        base_currency = (resolve_tenant_base_currency(tenant_id=self.tenant_id) or "").strip().upper()
         self.base_currency = base_currency
-        # Centralized FX conversion — single source of truth (D08)
+        # A return always has a transaction currency. A missing rate is parity
+        # only when transaction currency == base; invalid rate is rejected.
+        txn_currency = (self.currency or "").strip().upper()
+        # Centralized FX conversion — single source of truth (D08). Use the
+        # original recorded rate; a missing/invalid rate is not silently 1.
         self.amount_aed = convert_and_quantize_aed(
             self.total_amount,
-            self.currency,
-            exchange_rate_decimal,
+            txn_currency,
+            self.exchange_rate,
             base_currency=base_currency,
             tenant_id=self.tenant_id,
         )

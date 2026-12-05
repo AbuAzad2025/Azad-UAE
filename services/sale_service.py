@@ -14,7 +14,12 @@ from services.gl_service import GLService
 from services.promotion_service import PromotionService
 from services.stock_service import StockService
 from utils.branching import ensure_warehouse_access
-from utils.currency_utils import convert_and_quantize_aed, get_system_default_currency, resolve_default_currency
+from utils.currency_utils import (
+    convert_and_quantize_aed,
+    get_system_default_currency,
+    resolve_default_currency,
+    resolve_tenant_base_currency,
+)
 from utils.field_validators import (
     canonical_payment_type,
     validate_currency_code,
@@ -36,6 +41,46 @@ class SaleService:
             raise ValueError(
                 gettext(f"⚠️ قيمة الخصم تتجاوز إجمالي الفاتورة.\n💡 الحد الأقصى المسموح للخصم هو {subtotal}")
             )
+
+    @staticmethod
+    def _resolve_missing_exchange_rate(exchange_rate, currency, tenant_id):
+        """Return a positive FX rate.
+
+        A missing/blank rate may default to parity (1) ONLY when the
+        transaction currency is the tenant's base currency. For a non-base
+        currency we must resolve a known/admin/online rate or reject; an
+        invalid (non-numeric or <=0) provided rate is always rejected.
+        """
+        base = (resolve_tenant_base_currency(tenant_id=tenant_id) or "").strip().upper()
+        txn = (currency or "").strip().upper()
+        raw = exchange_rate
+        if raw is not None and str(raw).strip() != "":
+            try:
+                rate = Decimal(str(raw))
+            except Exception as exc:  # noqa: BLE001 - re-raise as a domain error
+                raise ValueError(f"Invalid exchange rate: {raw!r}") from exc
+            if not rate.is_finite():
+                raise ValueError(f"Invalid exchange rate (non-finite): {raw!r}")
+            if rate <= 0:
+                raise ValueError(f"Invalid exchange rate: {raw!r}")
+            return rate
+        # Missing rate:
+        if txn == base or (not txn and base == ""):
+            return Decimal("1")
+        from services.exchange_rate_service import ExchangeRateService
+
+        info = ExchangeRateService.resolve_exchange_rate_for_transaction(txn or base, base, tenant_id=tenant_id)
+        if not info.get("ok") or not info.get("rate"):
+            raise ValueError(f"Exchange rate required to convert {txn or 'unknown'} -> {base or 'unknown'}")
+        try:
+            rate = Decimal(str(info["rate"]))
+        except Exception as exc:  # noqa: BLE001 - re-raise as a domain error
+            raise ValueError(f"Invalid exchange rate resolved: {info.get('rate')!r}") from exc
+        if not rate.is_finite():
+            raise ValueError(f"Invalid exchange rate resolved (non-finite): {info.get('rate')!r}")
+        if rate <= 0:
+            raise ValueError(f"Invalid exchange rate resolved: {info.get('rate')!r}")
+        return rate
 
     @staticmethod
     def _commission_margin(revenue_excl_vat, cost_basis_base, exchange_rate):
@@ -249,6 +294,20 @@ class SaleService:
             raise ValueError("⚠️ لا يوجد مستودع متاح لهذا الفرع.\n💡 أنشئ مستودعاً للفرع أو اختر مستودعاً صحيحاً.")
 
         sale_branch_id = warehouse.branch_id or seller.branch_id
+        if sale_branch_id is None and tenant_id is not None:
+            # A branchless warehouse (and a poster with no branch) otherwise
+            # leaves the document in no branch dimension while the cash lands
+            # in the tenant's single branch drawer. The trial balance then
+            # shows the same account twice (None + branch) and cannot be
+            # reconciled per branch. Fall back to the tenant's main branch.
+            from models import Branch
+
+            main_branch = (
+                Branch.query.filter_by(tenant_id=int(tenant_id), is_main=True, is_active=True).first()
+                or Branch.query.filter_by(tenant_id=int(tenant_id), is_active=True).first()
+            )
+            if main_branch is not None:
+                sale_branch_id = main_branch.id
         tax_rate_decimal = normalize_tax_rate(raw_tax_rate, tenant_id)
 
         from utils.tax_settings import get_prices_include_vat
@@ -574,12 +633,19 @@ class SaleService:
                 sale.paid_amount_aed = paid_amount_aed
             elif payment_data:
                 paid_amount = Decimal(str(payment_data.get("amount", 0)))
-                payment_currency = payment_data.get("currency", get_system_default_currency())
-                payment_exchange_rate = payment_data.get("exchange_rate", 1.0)
+                payment_currency = (
+                    (payment_data.get("currency") or "").strip()
+                    or (sale.currency if sale is not None else "")
+                    or resolve_tenant_base_currency(tenant_id=(sale.tenant_id if sale is not None else None))
+                )
+                payment_exchange_rate = payment_data.get("exchange_rate")
 
-                # Convert payment to AED
-                payment_exchange_decimal = (
-                    Decimal(str(payment_exchange_rate)) if payment_exchange_rate else Decimal("1")
+                # Convert payment to base. A missing rate is parity only for a
+                # base-currency payment; otherwise resolve or reject.
+                payment_exchange_decimal = SaleService._resolve_missing_exchange_rate(
+                    payment_exchange_rate,
+                    payment_currency,
+                    (sale.tenant_id if sale is not None else None),
                 )
                 paid_amount_aed = convert_and_quantize_aed(
                     paid_amount,
@@ -611,7 +677,7 @@ class SaleService:
                     sale.notes = (sale.notes or "") + payment_note
 
                 # Add payment currency info to notes if not default
-                default_curr = get_system_default_currency()
+                default_curr = resolve_tenant_base_currency(tenant_id=(sale.tenant_id if sale is not None else None))
                 if payment_currency.upper() != default_curr.upper():
                     payment_note = f"\n[دفعة] {paid_amount} {payment_currency} = {paid_amount_aed} {default_curr} (سعر: {payment_exchange_rate})"
                     sale.notes = (sale.notes or "") + payment_note
@@ -697,9 +763,15 @@ class SaleService:
             SaleService._create_split_payments(sale, prepared)
         elif payment_data and payment_data.get("amount", 0) > 0:
             paid_amount = Decimal(str(payment_data.get("amount", 0)))
-            payment_currency = payment_data.get("currency", get_system_default_currency())
-            payment_exchange_rate = payment_data.get("exchange_rate", 1.0)
-            payment_exchange_decimal = Decimal(str(payment_exchange_rate)) if payment_exchange_rate else Decimal("1")
+            payment_currency = (
+                (payment_data.get("currency") or "").strip()
+                or (sale.currency if sale is not None else "")
+                or resolve_tenant_base_currency(tenant_id=tenant_id)
+            )
+            payment_exchange_rate = payment_data.get("exchange_rate")
+            payment_exchange_decimal = SaleService._resolve_missing_exchange_rate(
+                payment_exchange_rate, payment_currency, tenant_id
+            )
             paid_aed = convert_and_quantize_aed(
                 paid_amount, payment_currency, payment_exchange_decimal, tenant_id=tenant_id
             )
@@ -714,11 +786,10 @@ class SaleService:
                 payment_note = f"\n[دفع زائد] مبلغ {overpayment_aed} AED سُجّل كرصيد للزبون"
                 sale.notes = (sale.notes or "") + payment_note
 
-            payment_currency = payment_data.get("currency", get_system_default_currency())
-            if payment_currency.upper() != get_system_default_currency().upper():
+            base_curr = resolve_tenant_base_currency(tenant_id=tenant_id)
+            if payment_currency.upper() != base_curr.upper():
                 payment_note = (
-                    f"\n[دفعة] {paid_amount} {payment_currency} = {paid_aed} {get_system_default_currency()} "
-                    f"(سعر: {payment_exchange_rate})"
+                    f"\n[دفعة] {paid_amount} {payment_currency} = {paid_aed} {base_curr} (سعر: {payment_exchange_rate})"
                 )
                 sale.notes = (sale.notes or "") + payment_note
 
@@ -737,7 +808,7 @@ class SaleService:
                     amount=sale_payment_amount,
                     payment_method=payment_data["payment_method"],
                     currency=payment_currency,
-                    exchange_rate=payment_data.get("exchange_rate", 1.0),
+                    exchange_rate=payment_data.get("exchange_rate"),
                     reference_number=payment_data.get("reference_number"),
                     cheque_number=payment_data.get("cheque_number"),
                     cheque_date=payment_data.get("cheque_date"),
@@ -766,8 +837,8 @@ class SaleService:
                     sale=sale,
                     amount=payment_data["amount"],
                     payment_method=payment_data["payment_method"],
-                    currency=payment_data.get("currency", get_system_default_currency()),
-                    exchange_rate=payment_data.get("exchange_rate", 1.0),
+                    currency=payment_currency,
+                    exchange_rate=payment_data.get("exchange_rate"),
                     reference_number=payment_data.get("reference_number"),
                     cheque_number=payment_data.get("cheque_number"),
                     cheque_date=payment_data.get("cheque_date"),
@@ -1106,10 +1177,12 @@ class SaleService:
             if amount <= Decimal("0"):
                 raise ValueError(gettext("مبلغ الدفعة يجب أن يكون أكبر من صفر"))
             method = validate_payment_method(chunk.get("payment_method") or chunk.get("method"))
-            currency = validate_currency_code(chunk.get("currency") or get_system_default_currency())
-            rate = Decimal(str(chunk.get("exchange_rate") or "1"))
-            if rate <= Decimal("0"):
-                raise ValueError(gettext("سعر الصرف غير صالح"))
+            currency = validate_currency_code(
+                chunk.get("currency") or resolve_tenant_base_currency(tenant_id=tenant_id)
+            )
+            # A missing rate is parity only for a base-currency chunk;
+            # otherwise resolve or reject. An invalid rate is rejected.
+            rate = SaleService._resolve_missing_exchange_rate(chunk.get("exchange_rate"), currency, tenant_id)
             amount_aed = convert_and_quantize_aed(amount, currency, rate, tenant_id=tenant_id)
             prepared.append(
                 {
@@ -1356,8 +1429,9 @@ class SaleService:
             raise ValueError("مبلغ الدفع يجب أن يكون أكبر من صفر")
 
         payment_method = validate_payment_method(payment_method)
+        _payment_tenant_id = sale.tenant_id if sale is not None else None
         if not currency:
-            currency = get_system_default_currency()
+            currency = resolve_tenant_base_currency(tenant_id=_payment_tenant_id)
         currency = validate_currency_code(currency)
 
         # Validate cheque details if payment method is cheque
@@ -1384,11 +1458,30 @@ class SaleService:
             tenant_id=(sale.tenant_id if sale is not None else None),
         )
 
-        # Calculate AED amount using centralized utility
-        exchange_rate_decimal = Decimal(str(exchange_rate))
+        # Calculate base amount using centralized utility. A missing rate is
+        # parity ONLY for a base-currency payment; for a non-base payment it
+        # must be resolved or rejected, never silently treated as 1.
+        exchange_rate_decimal = SaleService._resolve_missing_exchange_rate(exchange_rate, currency, _payment_tenant_id)
         amount_aed = convert_and_quantize_aed(
-            amount_decimal, currency, exchange_rate_decimal, tenant_id=(sale.tenant_id if sale is not None else None)
+            amount_decimal, currency, exchange_rate_decimal, tenant_id=_payment_tenant_id
         )
+
+        # A tenant-wide poster (no branch on the document) still hits a drawer
+        # that exists under exactly one branch. The posting validator requires
+        # the entry's branch to match the account's, so stamp the money's own
+        # branch on the payment and the entry - the same rule the
+        # receipt/payment voucher paths already apply. With more than one
+        # candidate drawer the helper returns None and the resolver refuses
+        # loudly instead of guessing.
+        payment_tenant_id = sale.tenant_id if sale is not None else None
+        effective_branch_id = sale.branch_id
+        if payment_method != "cheque":
+            _concept = GLService.get_payment_debit_concept(payment_method)
+            _kind = "cash" if _concept == "CASH" else "bank"
+            effective_branch_id = (
+                GLService.resolve_liquidity_branch(_kind, branch_id=sale.branch_id, tenant_id=payment_tenant_id)
+                or sale.branch_id
+            )
 
         payment = Payment(
             tenant_id=(sale.tenant_id if sale is not None else None),
@@ -1425,7 +1518,7 @@ class SaleService:
             bank_name=bank_name,
             notes=notes,
             user_id=sale.seller_id,
-            branch_id=sale.branch_id,
+            branch_id=effective_branch_id,
         )
 
         db.session.add(payment)
@@ -1472,13 +1565,13 @@ class SaleService:
             else:
                 debit_account = GLService.get_payment_debit_account(
                     payment_method,
-                    branch_id=sale.branch_id,
+                    branch_id=effective_branch_id,
                     tenant_id=(sale.tenant_id if sale is not None else None),
                 )
                 debit_concept = GLService.get_payment_debit_concept(payment_method)
             credit_account = GLService.get_customer_credit_account(
                 sale.customer,
-                branch_id=sale.branch_id,
+                branch_id=effective_branch_id,
                 tenant_id=(sale.tenant_id if sale is not None else None),
             )
 
@@ -1502,7 +1595,7 @@ class SaleService:
                 reference_id=payment.id,
                 currency=currency,
                 exchange_rate=exchange_rate_decimal,
-                branch_id=sale.branch_id,
+                branch_id=effective_branch_id,
                 tenant_id=(sale.tenant_id if sale is not None else None),
             )
         except Exception as e:

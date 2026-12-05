@@ -367,6 +367,11 @@ def tenant_create():
                 commercial_register=_inv_text("commercial_register"),
                 license_number=_inv_text("license_number"),
                 default_currency=default_currency,
+                # The create form has no separate base-currency field. Without
+                # this the column default (ILS) becomes the tenant's base while
+                # the operator chose AED/USD/etc., so every amount, FX base and
+                # currency symbol in the tenant was silently the platform base.
+                base_currency=default_currency,
                 vat_country=vat_country,
                 default_tax_rate=vat_rate_for_country(vat_country),
                 enable_tax=(request.form.get("enable_tax") == "on"),
@@ -478,6 +483,24 @@ def tenant_create():
                 # and therefore unable to post anything.
                 with without_tenant_scope():
                     GLService.ensure_core_accounts(tenant_id=tenant.id, cleanup_extra=False)
+
+                # A tenant must open with one operating branch. The branch
+                # listener derives the branch-scoped cash/bank drawers
+                # (1110-B<id>/1120-B<id>) from it, and without any branch a
+                # cash sale has no liquidity account to post against and fails
+                # with "No default cash account configured". Same cross-tenant
+                # condition as the chart above: this row belongs to the new
+                # tenant while the session is still the platform owner's.
+                from services.branch_service import BranchService
+
+                with without_tenant_scope():
+                    BranchService.create_branch(
+                        name=name_en or name_ar,
+                        code="MAIN",
+                        is_main=True,
+                        tenant_id=tenant.id,
+                    )
+                    db.session.flush()
                 # Explicitly ensure GL concept -> account mappings exist.
                 # This guarantees that OPENING_BALANCE_EQUITY->3130 (and all
                 # other required mappings) are persisted immediately, preventing
@@ -784,6 +807,13 @@ def tenant_edit(tenant_id):
                     or tenant.default_currency
                     or get_system_default_currency()
                 )
+                # `default_currency` (future transaction default) is editable;
+                # `base_currency` (the accounting base for already-posted
+                # history) is NOT rewritten here. Re-pointing the base of an
+                # established company would reinterpret historical journal
+                # entries, opening balances, receivables/payables and inventory
+                # valuation. Changing base currency requires a dedicated,
+                # authorized conversion procedure, not an unchecked form edit.
                 tenant.max_users = _form_int("max_users", tenant.max_users or 5)
                 tenant.max_products = _form_int("max_products", tenant.max_products or 1000)
                 tenant.max_customers = _form_int("max_customers", tenant.max_customers or 500)

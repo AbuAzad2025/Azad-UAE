@@ -24,7 +24,7 @@ from flask import (
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
-from app.bootstrap import _truthy, run_boot_provisioning
+from app.bootstrap import _truthy, assert_runtime_role_least_privilege, run_boot_provisioning
 from app.context import register_context_processors
 from app.handlers import register_error_handlers
 from app.integrity import _is_migration_command, run_system_integrity_check
@@ -188,6 +188,15 @@ def create_app(config_class=Config) -> Flask:
     # engine exists, and before the integrity/seed steps below so an incomplete
     # schema is reported before anything tries to write to it.
     run_boot_provisioning(app, phase="pre")
+
+    # Production fail-closed: the web runtime must be the DML-only azad_app
+    # role, never a superuser/createdb/createrole or the database/schema owner.
+    # Migration commands are exempt (they use the separate azad_migrate role).
+    # MANDATORY: this is a security check, not optional provisioning, so
+    # SKIP_BOOT_PROVISIONING must never bypass it. A connection or privilege
+    # check failure raises and prevents production startup.
+    with app.app_context():
+        assert_runtime_role_least_privilege()
 
     # Opt-in N+1 profiler (QUERY_PROFILE=1). Off by default and inert when off.
     if os.environ.get("QUERY_PROFILE", "").strip().lower() in {"1", "true", "yes", "on"}:

@@ -1,6 +1,8 @@
 import logging
+import os
 from logging.config import fileConfig
 
+import sqlalchemy as sa
 from alembic import context
 from flask import current_app
 
@@ -41,11 +43,30 @@ def get_engine_url():
         return str(get_engine().url).replace("%", "%%")
 
 
+def get_migration_url():
+    """URL used for migrations, distinct from the runtime app engine.
+
+    Production separates the migration role from the runtime role. Set
+    ``MIGRATION_DATABASE_URL`` to a connection with DDL privileges; when unset
+    (development/test) migrations reuse the application engine. The runtime
+    role never needs schema-altering privileges.
+    """
+    explicit = (os.environ.get("MIGRATION_DATABASE_URL") or "").strip()
+    if explicit:
+        url = explicit.replace("%", "%%")
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql+psycopg2://", 1)
+        if url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
+        return url
+    return get_engine_url()
+
+
 # add your model's MetaData object here
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-config.set_main_option("sqlalchemy.url", get_engine_url())
+config.set_main_option("sqlalchemy.url", get_migration_url())
 target_db = current_app.extensions["migrate"].db
 
 # other values from the config, defined by the needs of env.py,
@@ -101,7 +122,16 @@ def run_migrations_online():
     if conf_args.get("process_revision_directives") is None:
         conf_args["process_revision_directives"] = process_revision_directives
 
-    connectable = get_engine()
+    migration_url = (os.environ.get("MIGRATION_DATABASE_URL") or "").strip()
+    if migration_url:
+        url = migration_url
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql+psycopg2://", 1)
+        if url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
+        connectable = sa.create_engine(url)
+    else:
+        connectable = get_engine()
 
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=get_metadata(), **conf_args)

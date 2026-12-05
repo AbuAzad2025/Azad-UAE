@@ -416,7 +416,24 @@ class GLService:
             except Exception:
                 logger.debug("Tenant-scoped currency resolution failed; retrying by tenant id", exc_info=True)
                 currency = resolve_tenant_base_currency(tenant_id=tenant_id)
+        # A missing rate may be parity only for a base-currency entry; for a
+        # foreign-currency entry a missing/invalid/non-positive/non-finite
+        # rate is a financial error, not silently 1.
+        base_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
+        same_currency = (currency or "").upper() == (base_currency or "").upper()
         if exchange_rate is None:
+            if not same_currency:
+                raise ValueError(f'Exchange rate required for foreign-currency entry "{description}".')
+            exchange_rate = Decimal("1")
+        else:
+            try:
+                exchange_rate = Decimal(str(exchange_rate))
+            except (ValueError, TypeError, ArithmeticError) as exc:
+                raise ValueError(f"Invalid exchange rate: {exchange_rate!r}") from exc
+            if not exchange_rate.is_finite() or exchange_rate <= Decimal("0"):
+                raise ValueError(f"Invalid exchange rate: {exchange_rate!r}")
+        # For a base-currency entry no conversion should happen at all.
+        if same_currency:
             exchange_rate = Decimal("1")
 
         # Validate line branch_id belongs to same tenant if provided (for lines with explicit branch_id)
@@ -612,7 +629,7 @@ class GLService:
         reference_id=None,
         date=None,
         currency=None,
-        exchange_rate=1.0,
+        exchange_rate=None,
         branch_id=None,
         user_id=None,
         tenant_id=None,
@@ -625,23 +642,39 @@ class GLService:
             assert_caller_tenant(tenant_id)
         if not currency:
             currency = resolve_tenant_base_currency(tenant_id=tenant_id)
-        # Keep an explicit zero: a foreign-currency entry with rate 0 must be
+        # Keep an explicit value: a foreign-currency entry with rate 0 must be
         # refused below. Truthiness coercion used to turn 0 into 1 and let it
         # through at parity.
-        rate = Decimal(str(exchange_rate)) if exchange_rate is not None else Decimal("1")
         base_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
-        if currency and currency.upper() != base_currency.upper() and rate <= 0:
-            # A foreign-currency entry with a missing/invalid rate must be
-            # refused, not silently converted at parity: the entry would stay
-            # balanced while every amount_aed was wrong. post_or_fail already
-            # does this for auto-postings; manual entries must behave the same.
+        same_currency = bool(currency) and currency.upper() == base_currency.upper()
+        try:
+            if exchange_rate is None:
+                if not same_currency:
+                    # A missing rate may default to parity only for a
+                    # base-currency entry; foreign-currency entries require a
+                    # positive, finite rate.
+                    raise ValueError("missing exchange rate")
+                rate = Decimal("1")
+            else:
+                rate = Decimal(str(exchange_rate))
+                if not rate.is_finite() or rate <= 0:
+                    raise ValueError("non-positive or non-finite rate")
+        except (ValueError, TypeError, ArithmeticError) as exc:
             raise ValueError(
                 gettext(f'سعر صرف غير صالح للقيد "{lines[0].get("description", "") if lines else ""}": {exchange_rate}')
-            )
+            ) from exc
+        # For a base-currency entry no conversion should happen at all; a
+        # caller-supplied non-1 rate must not distort amounts.
+        if same_currency:
+            rate = Decimal("1")
         adapted_lines = []
         for line in lines:
-            orig_debit = Decimal(str(line.get("debit", 0) or 0))
-            orig_credit = Decimal(str(line.get("credit", 0) or 0))
+            # Missing leg means no amount; a present-but-invalid value is not
+            # silently converted to zero.
+            orig_debit = Decimal(str(line.get("debit", 0)))
+            orig_credit = Decimal(str(line.get("credit", 0)))
+            if not orig_debit.is_finite() or not orig_credit.is_finite():
+                raise ValueError("non-finite journal line amount")
             debit = (orig_debit * rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
             credit = (orig_credit * rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
             adapted_lines.append(

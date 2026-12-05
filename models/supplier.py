@@ -83,6 +83,22 @@ class Supplier(db.Model):
     is_active = db.Column(db.Boolean, default=True, nullable=False, index=True)
     is_verified = db.Column(db.Boolean, default=False)  # مورد موثوق
 
+    # Optional identity link to a separate Customer for this same verified
+    # party. NOT a financial link and NOT automatic: setting it creates no
+    # balance, journal or payment; the Customer keeps its own independent
+    # accounting. It is deliberately separate from Customer.partner_id (the
+    # commission dual-role link to a company-level Partner) and is not
+    # auto-synchronised in either direction. Same-tenant is enforced in
+    # services.customer_linking_service. ondelete SET NULL so removing the
+    # Customer can never silently delete the Supplier; historical documents
+    # still reference supplier_id.
+    customer_id = db.Column(
+        db.Integer,
+        db.ForeignKey("customers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

@@ -237,6 +237,8 @@ def register_context_processors(app):
                 tenant_logo_url = (tenant.logo_url or "").strip()
                 tenant_logo_dark_url = (tenant.logo_dark_url or "").strip()
                 tenant_favicon_url = (tenant.favicon_url or "").strip()
+                # get_base_currency is a property on Tenant (models/tenant.py),
+                # so it is read, not called.
                 tenant_default_currency = tenant.get_base_currency if tenant else ""
                 tenant_enable_tax = bool(getattr(tenant, "enable_tax", True))
                 stored_rate = getattr(tenant, "default_tax_rate", None)

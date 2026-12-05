@@ -409,6 +409,10 @@ class TestCreateFromSaleAndPaymentAssurance:
                     "amount": "25",
                     "payment_method": "cash",
                     "currency": "AED",
+                    # A missing rate may default to parity only when txn
+                    # currency matches base; this test is about currency
+                    # resolution falling back, so supply a valid rate.
+                    "exchange_rate": "1",
                 },
             )
         assert resp.status_code == 200

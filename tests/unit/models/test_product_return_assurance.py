@@ -40,6 +40,8 @@ class TestProductReturnModel:
         pr.exchange_rate = None
         pr.refund_amount = Decimal("5")
         pr.lines = []
+        pr.currency = "AED"
+        pr.base_currency = "AED"
         pr.calculate_totals()
         assert pr.total_amount == Decimal("0")
         assert pr.amount_aed == Decimal("5.000")

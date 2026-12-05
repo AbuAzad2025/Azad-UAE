@@ -17,6 +17,7 @@ from utils.branching import branch_scope_id_for
 from utils.currency_utils import (
     convert_and_quantize_aed,
     get_system_default_currency,
+    require_positive_finite_rate,
     resolve_tenant_base_currency,
 )
 from utils.field_validators import (
@@ -56,6 +57,23 @@ def generate_number(
         branch_code=branch_code,
         prefix=prefix,
     )
+
+
+def _lock_sale_for_allocation(sale_id):
+    """Lock one invoice row for a receipt allocation (blocking FOR UPDATE).
+
+    Two concurrent receipts that both read ``balance_due`` before either
+    commits settle the same invoice twice - CA-01/CA-03/CA-12 measured a
+    360.000 invoice carrying 720.000 of allocations. Locking the row before
+    the balance is read serializes the allocations: the loser waits, then
+    re-reads the winner's committed balance through ``populate_existing``
+    and settles only what is actually left. The lock is blocking (not
+    NOWAIT+retry) because the winner holds it until its transaction commits,
+    a window that already exceeds a NOWAIT retry budget; callers acquire
+    their targets in deterministic id order so two multi-invoice
+    allocations can never deadlock.
+    """
+    return db.session.query(Sale).filter(Sale.id == sale_id).populate_existing().with_for_update(of=Sale).first()
 
 
 class PaymentService:
@@ -176,8 +194,12 @@ class PaymentService:
             return
         if not getattr(payment, "payment_confirmed", True):
             return
-        purchase_rate = Decimal(str(getattr(purchase, "exchange_rate", None) or 1))
-        payment_rate = Decimal(str(payment.exchange_rate or 1))
+        # Invalid/None purchase or payment rate must NOT be silently parity (1);
+        # reject. convert_and_quantize_aed also rejects invalid rates.
+        purchase_rate = require_positive_finite_rate(
+            getattr(purchase, "exchange_rate", None), field="purchase exchange rate"
+        )
+        payment_rate = require_positive_finite_rate(payment.exchange_rate, field="payment exchange rate")
         if not payment.amount or payment.amount <= 0:
             return
         purchase_currency = getattr(purchase, "currency", None) or ""
@@ -718,6 +740,13 @@ class PaymentService:
         payment_method = validate_payment_method(payment_data.get("payment_method", "cash"))
         notes = payment_data.get("notes")
         user_exchange_rate = payment_data.get("user_exchange_rate")
+        if user_exchange_rate is not None:
+            try:
+                user_exchange_rate = Decimal(str(user_exchange_rate))
+                if not user_exchange_rate.is_finite() or user_exchange_rate <= 0:
+                    raise ValueError(gettext("سعر الصرف غير صالح"))
+            except Exception:
+                raise ValueError(gettext("سعر الصرف غير صالح"))
         reference_number = (
             payment_data.get("reference_number")
             or payment_data.get("reference_number_transfer")
@@ -840,6 +869,7 @@ class PaymentService:
                     cheque_bank_number=cheque_number,  # نفس رقم الشيك
                     cheque_type="incoming",
                     customer_id=customer.id,
+                    receipt_id=receipt.id,
                     amount=Decimal(str(amount)),
                     currency=currency,
                     exchange_rate=exchange_rate,
@@ -861,10 +891,8 @@ class PaymentService:
                 gl_entry = process_cheque_receive(cheque)
                 if gl_entry is None:
                     raise GlPostingError(gettext("فشل ترحيل الشيك محاسبياً"))
-                # تحديث رصيد العميل فوراً لأن قيد الاستلام (Dr CUC / Cr AR) يخفض الذمم
-                from decimal import Decimal as _D
-
-                customer.apply_receipt(_D(str(receipt.amount_aed or 0)))
+                # The customer balance is updated once, after allocations, with
+                # the settlement effect - not here with the cash base amount.
 
             else:
                 # GL Entry for Standard Receipt (Cash/Bank)
@@ -908,101 +936,40 @@ class PaymentService:
                         idempotency_key=f"receipt-{receipt.id}",
                     )
 
-                    # FX Gain/Loss auto-posting for direct receipt (same currency, different rate vs original invoice)
-                    if allocate_to_sales and source_sale and source_sale.currency == receipt.currency:
-                        sale_rate = Decimal(str(source_sale.exchange_rate or 1))
-                        receipt_rate = Decimal(str(receipt.exchange_rate or 1))
-                        if sale_rate != receipt_rate and receipt.amount > 0:
-                            expected_aed = convert_and_quantize_aed(
-                                receipt.amount, receipt.currency, sale_rate, tenant_id=tenant_id
-                            )
-                            actual_aed = convert_and_quantize_aed(
-                                receipt.amount, receipt.currency, receipt_rate, tenant_id=tenant_id
-                            )
-                            fx_diff = (actual_aed - expected_aed).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-                            if abs(fx_diff) > Decimal("0.01"):
-                                try:
-                                    fx_lines = []
-                                    receivable_concept = GLService.get_customer_credit_concept(customer)
-                                    receivable_account = GLService.get_customer_credit_account(
-                                        customer, branch_id=receipt.branch_id, tenant_id=tenant_id
-                                    )
-                                    if fx_diff > 0:
-                                        fx_lines = [
-                                            {
-                                                "account": receivable_account,
-                                                "concept_code": receivable_concept,
-                                                "debit": fx_diff,
-                                                "description": f"FX Gain Adjustment - Receipt {receipt.receipt_number}",
-                                            },
-                                            {
-                                                "account": GLService.get_account_code_for_concept(
-                                                    "FX_GAIN",
-                                                    branch_id=receipt.branch_id,
-                                                    tenant_id=tenant_id,
-                                                ),
-                                                "concept_code": "FX_GAIN",
-                                                "credit": fx_diff,
-                                                "description": f"FX Gain - Receipt {receipt.receipt_number}",
-                                            },
-                                        ]
-                                    else:
-                                        fx_lines = [
-                                            {
-                                                "account": GLService.get_account_code_for_concept(
-                                                    "FX_LOSS",
-                                                    branch_id=receipt.branch_id,
-                                                    tenant_id=tenant_id,
-                                                ),
-                                                "concept_code": "FX_LOSS",
-                                                "debit": abs(fx_diff),
-                                                "description": f"FX Loss - Receipt {receipt.receipt_number}",
-                                            },
-                                            {
-                                                "account": receivable_account,
-                                                "concept_code": receivable_concept,
-                                                "credit": abs(fx_diff),
-                                                "description": f"FX Loss Adjustment - Receipt {receipt.receipt_number}",
-                                            },
-                                        ]
-                                    post_or_fail(
-                                        fx_lines,
-                                        description=f"FX Gain/Loss - Receipt {receipt.receipt_number}",
-                                        reference_type=GLRef.FX_GAIN_LOSS,
-                                        reference_id=receipt.id,
-                                        currency=resolve_tenant_base_currency(tenant_id=tenant_id),
-                                        exchange_rate=1.0,
-                                        branch_id=receipt.branch_id,
-                                        tenant_id=tenant_id,
-                                        idempotency_key="realized-fx",
-                                    )
-                                    # The sub-ledger credits the FULL base
-                                    # amount actually received, matching the
-                                    # customer statement. The FX leg is a
-                                    # separate P&L entry; do not remove part of
-                                    # the customer's credit here.
-                                except Exception as fx_err:
-                                    current_app.logger.exception(
-                                        "FX auto-posting failed for receipt %s: %s",
-                                        receipt.receipt_number,
-                                        fx_err,
-                                    )
-                                    raise
+                    # Realized FX is posted after allocations, from the same
+                    # allocation records that settle the invoices.
                 except Exception as _e:
                     current_app.logger.exception("GL posting failed for receipt: %s", _e)
                     raise ValueError(gettext(f"فشل الترحيل المحاسبي لسند القبض: {_e}")) from _e
 
-                # تحديث رصيد العميل التراكمي (ما دُفع منه)
-                from decimal import Decimal as _D
-
-                customer.apply_receipt(_D(str(receipt.amount_aed or 0)))
-
             # Allocation Logic (Restored & Improved)
+            # One calculation feeds the persisted allocation, the invoice
+            # balance and the realized-FX posting. An allocation records the
+            # historical receivable settled at the invoice's frozen rate;
+            # the cash actually received belongs to the receipt document.
+            allocated_invoice_base = Decimal("0")
+            remaining_receipt_currency = Decimal(str(receipt.amount or 0))
+            realized_fx = Decimal("0")
             if allocate_to_sales:
                 remaining_amount_aed = Decimal(str(receipt.amount_aed or 0))
+                receipt_rate = require_positive_finite_rate(receipt.exchange_rate, field="receipt exchange rate")
+
+                # Serialize concurrent allocations on the same invoices before
+                # any balance is read. Lock every target invoice up front, in
+                # deterministic id order (mixed int/str keys from routes and
+                # tests sort the same way), so two multi-invoice allocations
+                # can never deadlock; the lock's populate_existing re-read is
+                # what keeps the settlement loop off stale ORM state.
+                def _allocation_lock_order(target_id):
+                    text = str(target_id)
+                    return (0, int(text)) if text.isdigit() else (1, text)
+
+                for target_sale_id in sorted(allocate_to_sales, key=_allocation_lock_order):
+                    if _lock_sale_for_allocation(target_sale_id) is None:
+                        continue  # unknown invoice: the settlement loop skips it too
 
                 for sale_id, allocated in allocate_to_sales.items():
-                    if remaining_amount_aed <= 0:
+                    if remaining_receipt_currency <= Decimal("0"):
                         break
 
                     sale = db.session.get(Sale, sale_id)
@@ -1018,22 +985,43 @@ class PaymentService:
                     # silently changes how much of the invoice is paid when a
                     # receipt collects invoices in different currencies.
                     sale_currency = sale.currency or currency
-                    sale_rate = Decimal(str(sale.exchange_rate or 1))
-                    if sale_rate <= 0:
-                        # A broken/absent invoice rate cannot convert the
-                        # allocation; keep the receipt's valid rate instead.
-                        sale_currency, sale_rate = currency, exchange_rate
+                    # Invoice rate must be finite/positive; do NOT silently
+                    # substitute parity (or1) or fall back to the receipt rate.
+                    sale_rate = require_positive_finite_rate(sale.exchange_rate, field="invoice exchange rate")
                     requested_amount_aed = convert_and_quantize_aed(
                         requested_amount, sale_currency, sale_rate, tenant_id=tenant_id
                     )
-                    allocated_amount_aed = min(requested_amount_aed, remaining_amount_aed, sale_balance_aed)
-                    if allocated_amount_aed <= 0:
+                    if sale_currency == receipt.currency:
+                        # The receipt's own currency is the spending limit:
+                        # neither an FX gain nor an FX loss may change how
+                        # much of the invoice the customer can settle.
+                        settled_historical = min(
+                            requested_amount_aed,
+                            sale_balance_aed,
+                            (remaining_receipt_currency * sale_rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP),
+                        )
+                        consumed_receipt_currency = (settled_historical / sale_rate).quantize(
+                            Decimal("0.001"), rounding=ROUND_HALF_UP
+                        )
+                        realized_fx += (consumed_receipt_currency * (receipt_rate - sale_rate)).quantize(
+                            Decimal("0.001"), rounding=ROUND_HALF_UP
+                        )
+                    else:
+                        # With two different currencies the base amount is the
+                        # only common measure of what the receipt paid.
+                        settled_historical = min(requested_amount_aed, sale_balance_aed, remaining_amount_aed)
+                        consumed_receipt_currency = (settled_historical / receipt_rate).quantize(
+                            Decimal("0.001"), rounding=ROUND_HALF_UP
+                        )
+                    if settled_historical <= Decimal("0"):
                         continue
-                    allocated_amount = (allocated_amount_aed / sale_rate).quantize(
+                    settled_foreign = (settled_historical / sale_rate).quantize(
                         Decimal("0.001"), rounding=ROUND_HALF_UP
                     )
 
-                    # Create Payment record linked to Sale (Crucial for recalculation)
+                    # Create Payment record linked to Sale (Crucial for
+                    # recalculation). Its base amount is the historical
+                    # receivable settled, not the cash the receipt carried.
                     from models import Payment
 
                     sale_payment = Payment(
@@ -1051,8 +1039,8 @@ class PaymentService:
                         direction="incoming",
                         sale_id=sale.id,
                         customer_id=customer.id,
-                        amount=allocated_amount,
-                        amount_aed=allocated_amount_aed,
+                        amount=settled_foreign,
+                        amount_aed=settled_historical,
                         currency=sale_currency,
                         exchange_rate=sale_rate,
                         payment_method=payment_method,
@@ -1066,17 +1054,88 @@ class PaymentService:
                     db.session.add(sale_payment)
                     db.session.flush()
 
-                    # Direct update (will be overwritten by recalculate, but good for immediate state)
-                    sale.paid_amount_aed += allocated_amount_aed
-                    if sale_rate > 0:
-                        sale.paid_amount += (allocated_amount_aed / sale_rate).quantize(
-                            Decimal("0.001"), rounding=ROUND_HALF_UP
-                        )
-                    # sale.balance_due -= allocated_amount # Let recalculate handle this
-
+                    # Direct update (will be overwritten by recalculate, but
+                    # good for immediate state).
+                    sale.paid_amount_aed += settled_historical
+                    sale.paid_amount += settled_foreign
                     sale.recalculate_payment_status()
 
-                    remaining_amount_aed -= allocated_amount_aed
+                    allocated_invoice_base += settled_historical
+                    remaining_receipt_currency = max(
+                        Decimal("0"), remaining_receipt_currency - consumed_receipt_currency
+                    )
+                    remaining_amount_aed = max(Decimal("0"), remaining_amount_aed - settled_historical)
+
+            # Realized FX belongs to the company, never to the customer. It is
+            # measured on the allocated part only; an unallocated remainder
+            # stays a customer credit at the rate the money actually arrived.
+            # A cheque realizes its exchange difference on clearance, handled
+            # by the cheque service; only cash/bank receipts realize here.
+            if payment_method != "cheque" and abs(realized_fx) > Decimal("0.01"):
+                try:
+                    receivable_account = GLService.get_customer_credit_account(
+                        customer, branch_id=receipt.branch_id, tenant_id=tenant_id
+                    )
+                    receivable_concept = GLService.get_customer_credit_concept(customer)
+                    if realized_fx > 0:
+                        fx_lines = [
+                            {
+                                "account": receivable_account,
+                                "concept_code": receivable_concept,
+                                "debit": realized_fx,
+                                "description": f"FX Gain Adjustment - Receipt {receipt.receipt_number}",
+                            },
+                            {
+                                "account": GLService.get_account_code_for_concept(
+                                    "FX_GAIN", branch_id=receipt.branch_id, tenant_id=tenant_id
+                                ),
+                                "concept_code": "FX_GAIN",
+                                "credit": realized_fx,
+                                "description": f"FX Gain - Receipt {receipt.receipt_number}",
+                            },
+                        ]
+                    else:
+                        fx_lines = [
+                            {
+                                "account": GLService.get_account_code_for_concept(
+                                    "FX_LOSS", branch_id=receipt.branch_id, tenant_id=tenant_id
+                                ),
+                                "concept_code": "FX_LOSS",
+                                "debit": abs(realized_fx),
+                                "description": f"FX Loss - Receipt {receipt.receipt_number}",
+                            },
+                            {
+                                "account": receivable_account,
+                                "concept_code": receivable_concept,
+                                "credit": abs(realized_fx),
+                                "description": f"FX Loss Adjustment - Receipt {receipt.receipt_number}",
+                            },
+                        ]
+                    post_or_fail(
+                        fx_lines,
+                        description=f"FX Gain/Loss - Receipt {receipt.receipt_number}",
+                        reference_type=GLRef.FX_GAIN_LOSS,
+                        reference_id=receipt.id,
+                        currency=resolve_tenant_base_currency(tenant_id=tenant_id),
+                        exchange_rate=1.0,
+                        branch_id=receipt.branch_id,
+                        tenant_id=tenant_id,
+                        idempotency_key="realized-fx",
+                    )
+                except Exception as fx_err:
+                    current_app.logger.exception(
+                        "FX auto-posting failed for receipt %s: %s", receipt.receipt_number, fx_err
+                    )
+                    raise ValueError(gettext(f"فشل الترحيل المحاسبي لسند القبض: {fx_err}")) from fx_err
+
+            # The customer is credited with the historical receivables settled
+            # by the allocations plus any genuine unallocated remainder of the
+            # receipt, valued at the rate the money actually arrived at. A
+            # realized FX gain or loss stays out of the customer balance.
+            unallocated_base = convert_and_quantize_aed(
+                remaining_receipt_currency, receipt.currency, receipt.exchange_rate, tenant_id=tenant_id
+            )
+            customer.apply_receipt(allocated_invoice_base + unallocated_base)
 
             try:
                 db.session.flush()
@@ -1216,6 +1275,40 @@ class PaymentService:
         return payment
 
     @staticmethod
+    def receipt_unallocated_base(receipt, payments, *, tenant_id=None) -> Decimal:
+        """Base-currency value of the part of a receipt never allocated to an invoice.
+
+        Allocation records carry the historical receivable at the invoice's
+        frozen rate. The part of the receipt they consumed is measured in the
+        receipt's own currency (or through base for a cross-currency
+        allocation), so a realized FX difference is never reported as customer
+        credit. The remainder is valued at the rate the money arrived at.
+        """
+        receipt_number = receipt.receipt_number or ""
+        receipt_currency = (receipt.currency or "").strip().upper()
+        receipt_amount = Decimal(str(receipt.amount or 0))
+        receipt_rate = require_positive_finite_rate(receipt.exchange_rate, field="receipt exchange rate")
+        consumed_currency = Decimal("0")
+        for payment in payments:
+            if (payment.reference_number or "") != receipt_number:
+                continue
+            confirmed = bool(getattr(payment, "payment_confirmed", True)) or (
+                getattr(payment, "payment_method", None) == "cheque" and not getattr(payment, "rejection_reason", None)
+            )
+            if not confirmed:
+                continue
+            if (payment.currency or "").strip().upper() == receipt_currency:
+                consumed_currency += Decimal(str(payment.amount or 0))
+            else:
+                consumed_currency += (Decimal(str(payment.amount_aed or 0)) / receipt_rate).quantize(
+                    Decimal("0.001"), rounding=ROUND_HALF_UP
+                )
+        unallocated_currency = max(Decimal("0"), receipt_amount - consumed_currency)
+        return convert_and_quantize_aed(
+            unallocated_currency, receipt.currency, receipt.exchange_rate, tenant_id=tenant_id
+        )
+
+    @staticmethod
     def get_customer_balance_aed(customer):
         """مصدر واحد لرصيد العميل بالدرهم - يستخدم نموذج العميل."""
         return Decimal(str(customer.get_balance_aed() or 0))
@@ -1241,7 +1334,7 @@ class PaymentService:
             PaymentModel.direction == "outgoing",
             payment_affects_balance(PaymentModel),
         )
-        incoming_rows = db.session.query(PaymentModel.amount_aed, PaymentModel.reference_number).filter(
+        incoming_rows = db.session.query(PaymentModel).filter(
             PaymentModel.customer_id == customer_id,
             PaymentModel.direction == "incoming",
             payment_affects_balance(PaymentModel),
@@ -1256,16 +1349,11 @@ class PaymentService:
             incoming_rows = incoming_rows.filter(PaymentModel.branch_id == branch_id)
 
         incoming_payments = incoming_rows.all()
-        incoming_total = sum((Decimal(str(row.amount_aed or 0)) for row in incoming_payments), Decimal("0"))
-        # A receipt and its allocated payments share a reference_number. Count
-        # the collection once by subtracting the allocated amount from the
-        # receipt, so a partially allocated receipt keeps its remainder.
-        allocated_amounts: dict[str, Decimal] = {}
-        for row in incoming_payments:
-            if row.reference_number:
-                allocated_amounts[row.reference_number] = allocated_amounts.get(
-                    row.reference_number, Decimal("0")
-                ) + Decimal(str(row.amount_aed or 0))
+        incoming_total = sum((Decimal(str(p.amount_aed or 0)) for p in incoming_payments), Decimal("0"))
+        # A receipt and its allocations share a reference_number. Count the
+        # receipt's genuinely unallocated part only: an FX difference is not
+        # customer credit, and the allocations themselves are already counted
+        # in incoming_total at the historical receivables they settled.
         receipts_q = db.session.query(Receipt).filter(
             Receipt.customer_id == customer_id,
             payment_affects_balance(Receipt),
@@ -1276,10 +1364,7 @@ class PaymentService:
             receipts_q = receipts_q.filter(Receipt.branch_id == branch_id)
         receipts_total = sum(
             (
-                max(
-                    Decimal(str(r.amount_aed or 0)) - allocated_amounts.get(r.receipt_number or "", Decimal("0")),
-                    Decimal("0"),
-                )
+                PaymentService.receipt_unallocated_base(r, incoming_payments, tenant_id=tenant_id)
                 for r in receipts_q.all()
             ),
             Decimal("0"),
@@ -1373,9 +1458,20 @@ class PaymentService:
     def allocate_receipt_to_oldest_sales(receipt, customer):
         try:
             remaining_amount_aed = Decimal(str(receipt.amount_aed or 0))
-            customer.apply_receipt(remaining_amount_aed)
 
             unpaid_sales = PaymentService.get_unpaid_sales(customer)
+
+            # The same rail create_receipt uses: lock the invoices this loop
+            # is about to settle, in deterministic id order, so a concurrent
+            # receipt cannot settle an invoice this loop has already measured.
+            # Acquire every invoice lock BEFORE locking the customer row, and
+            # always invoice-then-customer, so two competing writers holding
+            # different invoices cannot deadlock on the shared customer.
+            for unpaid in sorted(unpaid_sales, key=lambda item: item.id):
+                if _lock_sale_for_allocation(unpaid.id) is None:
+                    continue
+
+            customer.apply_receipt(remaining_amount_aed)
 
             for sale in unpaid_sales:
                 if remaining_amount_aed <= 0:
@@ -1385,7 +1481,9 @@ class PaymentService:
                 allocated_aed = min(remaining_amount_aed, sale_balance_aed)
                 if allocated_aed <= 0:
                     continue
-                sale_rate = Decimal(str(sale.exchange_rate or 1))
+                # Invoice rate must be finite/positive; no silent parity (or1),
+                # no division by zero, no wrong-sign allocation.
+                sale_rate = require_positive_finite_rate(sale.exchange_rate, field="invoice exchange rate")
                 allocated = (allocated_aed / sale_rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
                 from models import Payment

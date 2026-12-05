@@ -256,14 +256,24 @@ def _resolve_format_currency_settings():
         settings_decimals = getattr(settings, "decimal_places", None)
     except Exception:
         logger.debug("Failed to load currency format settings from SystemSettings", exc_info=True)
+    tenant_currency = None
     try:
         from models.tenant import Tenant
 
         tenant = Tenant.get_current()
-        if tenant and tenant.default_currency:
-            settings_currency = settings_currency or tenant.default_currency
+        if tenant:
+            tenant_currency = tenant.get_base_currency
     except Exception:
         logger.debug("Failed to load tenant default currency for formatting", exc_info=True)
+    # The tenant's own currency wins over the platform-wide SystemSettings
+    # value: a tenant that bills in AED must not have every amount formatted in
+    # the platform default (ILS). The system symbol belongs to the system
+    # currency, so it is dropped when the two disagree.
+    if tenant_currency and tenant_currency != settings_currency:
+        settings_currency = tenant_currency
+        settings_symbol = None
+    elif tenant_currency:
+        settings_currency = settings_currency or tenant_currency
     return settings_currency, settings_symbol, settings_position, settings_decimals
 
 

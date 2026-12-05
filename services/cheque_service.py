@@ -569,9 +569,17 @@ def process_cheque_clear(cheque, clearance_date=None, clearance_exchange_rate=No
         base_currency = resolve_tenant_base_currency(tenant_id=tenant_id_for_base)
         cheque.status = "cleared"
         cheque.clearance_date = clearance_date or datetime.now().date()
-        if (cheque.currency or "").upper() != (base_currency or "").upper() and clearance_exchange_rate:
-            cheque.clearance_exchange_rate = Decimal(str(clearance_exchange_rate))
-        elif (cheque.currency or "").upper() != (base_currency or "").upper():
+        same_currency = (cheque.currency or "").upper() == (base_currency or "").upper()
+        rate_supplied = clearance_exchange_rate is not None and str(clearance_exchange_rate).strip() != ""
+        if not same_currency and rate_supplied:
+            try:
+                _rate = Decimal(str(clearance_exchange_rate))
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"Invalid clearance exchange rate: {clearance_exchange_rate!r}") from exc
+            if not _rate.is_finite() or _rate <= Decimal("0"):
+                raise ValueError(f"Invalid clearance exchange rate: {clearance_exchange_rate!r}")
+            cheque.clearance_exchange_rate = _rate
+        elif not same_currency:
             try:
                 rate_info = gl_resolve_exchange_rate(
                     cheque.clearance_date,
@@ -579,10 +587,16 @@ def process_cheque_clear(cheque, clearance_date=None, clearance_exchange_rate=No
                     base_currency,
                     (cheque.tenant_id if cheque is not None else None),
                 )
-                cheque.clearance_exchange_rate = Decimal(str(rate_info["rate"]))
             except Exception:
-                logger.warning("Clearance rate resolution failed; using issue rate", exc_info=True)
-                cheque.clearance_exchange_rate = Decimal(str(cheque.exchange_rate))
+                # A clearance rate that cannot be resolved must not fall back
+                # to the issue rate: that silently books realized FX as 0.
+                logger.exception("Clearance rate resolution failed", exc_info=True)
+                raise
+            if not rate_info.get("ok") or not rate_info.get("rate"):
+                raise ValueError(f"No clearance exchange rate available for {cheque.currency}->{base_currency}")
+            cheque.clearance_exchange_rate = Decimal(str(rate_info["rate"]))
+            if not cheque.clearance_exchange_rate.is_finite() or cheque.clearance_exchange_rate <= 0:
+                raise ValueError(f"Invalid clearance exchange rate: {rate_info.get('rate')!r}")
         else:
             cheque.clearance_exchange_rate = Decimal("1.0")
         from utils.currency_utils import convert_and_quantize_aed as _cq

@@ -197,6 +197,19 @@ class PurchaseService:
 
         # Generate Number
         purchase_branch_id = warehouse.branch_id or user.branch_id
+        if purchase_branch_id is None and tenant_id is not None:
+            # Mirror the sale path: a branchless warehouse leaves the document
+            # outside the branch dimension while the tenant has an operating
+            # branch, so branch reports and the trial balance cannot reconcile
+            # per branch. Fall back to the tenant's main branch.
+            from models import Branch
+
+            main_branch = (
+                Branch.query.filter_by(tenant_id=int(tenant_id), is_main=True, is_active=True).first()
+                or Branch.query.filter_by(tenant_id=int(tenant_id), is_active=True).first()
+            )
+            if main_branch is not None:
+                purchase_branch_id = main_branch.id
         purchase_number = generate_number(
             "P", Purchase, "purchase_number", branch_id=purchase_branch_id, tenant_id=tenant_id
         )

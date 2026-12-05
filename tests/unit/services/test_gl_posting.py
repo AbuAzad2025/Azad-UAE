@@ -102,6 +102,7 @@ class TestPostOrFail:
             side_effect=AttributeError("no tenant"),
         )
         mocker.patch("services.gl_posting.get_system_default_currency", return_value="AED")
+        mocker.patch("services.gl_posting.resolve_tenant_base_currency", return_value="AED")
         mocker.patch("services.gl_posting.assert_period_open")
         mock_entry = MagicMock(id=2)
         create = mocker.patch(

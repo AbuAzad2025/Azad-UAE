@@ -192,9 +192,13 @@ class Tenant(db.Model):
     enable_maintenance = db.Column(db.Boolean, default=True, nullable=False, server_default="1")
 
     # Preferences - التفضيلات
-    default_currency = db.Column(
-        db.String(3), default=context_aware_default_currency
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    # NOTE: `context_aware_default_currency` already ends at
+    # `get_system_default_currency()` -> `Config.DEFAULT_CURRENCY` ->
+    # `FALLBACK_CURRENCY`, so no separate `Config.DEFAULT_CURRENCY` default is
+    # needed; it additionally prefers the current request tenant, which a bare
+    # column default must keep. The tenant-creation route requires an explicit
+    # currency and never relies on this default.
+    default_currency = db.Column(db.String(3), default=context_aware_default_currency)
     default_language = db.Column(db.String(10), default="ar")
     timezone = db.Column(db.String(50), default=FALLBACK_TIMEZONE)
     date_format = db.Column(db.String(20), default="%Y-%m-%d")
@@ -214,10 +218,23 @@ class Tenant(db.Model):
 
     @property
     def get_base_currency(self):
-        """Return the tenant's base currency. Falls back to default_currency if base_currency is not set."""
-        from utils.regional_defaults import FALLBACK_CURRENCY
+        """Return the tenant's base currency.
 
-        return (self.base_currency or self.default_currency or FALLBACK_CURRENCY).strip().upper()
+        Single order, matching ``resolve_tenant_base_currency`` /
+        ``get_tenant_base_currency``: ``base_currency`` -> ``default_currency``
+        -> system default (``get_system_default_currency`` ->
+        ``Config.DEFAULT_CURRENCY`` -> ``FALLBACK_CURRENCY``). Values are
+        stripped before checking, so a blank/whitespace value is never returned.
+        """
+        from utils.currency_utils import get_system_default_currency
+
+        for value in (self.base_currency, self.default_currency):
+            if value is None:
+                continue
+            val = str(value).strip().upper()
+            if val:
+                return val
+        return get_system_default_currency().strip().upper()
 
     def get_currency_for_display(self):
         """Return the currency symbol for the tenant's base currency."""
@@ -322,6 +339,17 @@ class Tenant(db.Model):
                     if rel and getattr(rel, "is_active", False):
                         return rel
                     return None
+            else:
+                # No explicit user: callers such as format_currency(), the
+                # WhatsApp upgrade link and print helpers ask for "the current
+                # tenant" from inside a request. Without this fallback they
+                # always got None and every amount they formatted silently used
+                # the platform default currency instead of the tenant's own.
+                request_tid = get_active_tenant_id(None)
+                if request_tid:
+                    tenant = Tenant.query.filter_by(id=int(request_tid), is_active=True).first()
+                    if tenant:
+                        return tenant
         except Exception:
             import logging
 

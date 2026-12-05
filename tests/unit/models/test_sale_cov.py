@@ -15,6 +15,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 
 def _sale():
     from models.sale import Sale
@@ -153,7 +155,7 @@ class TestRecalculateArcs:
         assert s.payment_status == "partial"
         assert s.balance_due == Decimal("90.000")
 
-    def test_arc_309_310_bad_exchange_rate_fallback(self):
+    def test_arc_309_310_bad_exchange_rate_rejected(self):
         s = _sale()
         s.currency = "USD"
         s.base_currency = "AED"
@@ -161,9 +163,48 @@ class TestRecalculateArcs:
         s.paid_amount = None
         s.payments = [_pay("10")]
         s.returns = []
+        # An invalid foreign-currency rate must propagate (trigger rollback),
+        # never silently become ex=1 nor be swallowed into paid_amount=0.
+        with pytest.raises(ValueError):
+            s.recalculate_payment_status()
+
+    @pytest.mark.parametrize(
+        "bad_rate", ["", None, "0", "0.000", "-1", "-3.67", "nan", "NaN", "inf", "-inf", "Infinity", "not-a-number"]
+    )
+    def test_foreign_currency_invalid_or_missing_rate_rejected(self, bad_rate):
+        s = _sale()
+        s.currency = "USD"
+        s.base_currency = "AED"
+        s.exchange_rate = bad_rate
+        s.payments = []
+        s.returns = []
+        # A missing rate is parity ONLY for base-currency sales; for a
+        # foreign-currency sale missing/invalid/non-finite/non-positive
+        # rates are financial errors that must propagate.
+        with pytest.raises(ValueError):
+            s.recalculate_payment_status()
+
+    def test_base_currency_missing_rate_is_parity(self):
+        s = _sale()
+        s.currency = "AED"
+        s.base_currency = "AED"
+        s.exchange_rate = None
+        s.payments = [_pay("10")]
+        s.returns = []
         s.recalculate_payment_status()
-        assert s.paid_amount == Decimal("0")
-        assert s.payment_status == "partial"
+        # base-currency payments need no conversion
+        assert s.paid_amount == Decimal("10.000")
+
+    def test_base_currency_invalid_provided_rate_rejected(self):
+        s = _sale()
+        s.currency = "AED"
+        s.base_currency = "AED"
+        s.exchange_rate = "0"
+        s.payments = []
+        s.returns = []
+        # Even for a base-currency sale, a provided non-positive rate is invalid.
+        with pytest.raises(ValueError):
+            s.recalculate_payment_status()
 
     def test_recalculate_unpaid_status(self):
         s = _sale()

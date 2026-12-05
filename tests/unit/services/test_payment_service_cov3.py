@@ -12,6 +12,8 @@ from __future__ import annotations
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 MOD = "services.payment_service"
 
 
@@ -371,7 +373,7 @@ class TestReceiptFxAndAllocation:
             "id": 9,
             "currency": "USD",
             "exchange_rate": Decimal("3.0"),
-            "customer_id": 999,
+            "customer_id": 5,  # must match _customer().id for allocation to proceed
             "branch_id": 2,
             "tenant_id": 1,
             "balance_due": Decimal("1000"),
@@ -419,8 +421,9 @@ class TestReceiptFxAndAllocation:
         receipt, post = self._run_receipt(self._base_data(allocate_to_sales={9: 10}), Decimal("3.5"))
         assert post.call_count == 2
         fx_lines = post.call_args_list[1].args[0]
+        # FX gain = allocated_amount * (receipt_rate - sale_rate) = 10 * (3.5 - 3.0) = 5.000
         assert fx_lines[0]["concept_code"] == "AR"
-        assert fx_lines[0]["debit"] == Decimal("50.000")
+        assert fx_lines[0]["debit"] == Decimal("5.000")
         assert receipt.receipt_number == "RCV-1"
 
     def test_fx_loss_posts_loss_entry(self):
@@ -460,22 +463,18 @@ class TestReceiptFxAndAllocation:
         assert post.call_count == 1
         sale.recalculate_payment_status.assert_called_once()
 
-    def test_allocation_skips_paid_amount_when_sale_rate_zero(self):
-        # sale_rate = Decimal(str(exchange_rate or 1)): only a negative rate
-        # stays <= 0 (0/None fall back to 1), taking the 842->846 arc.
+    def test_allocation_with_zero_sale_rate_rejected(self):
+        # A zero rate on the source document is not a valid FX basis; it must
+        # NOT silently fall back to parity (or1) or to the receipt rate.
         sale = self._sale(
             customer_id=5,
             balance_due=Decimal("1000"),
             paid_amount_aed=Decimal("0"),
             paid_amount=Decimal("0"),
-            exchange_rate=Decimal("-2"),
+            exchange_rate=Decimal("0"),
         )
-        receipt, post = self._run_receipt(
-            self._base_data(amount="100", allocate_to_sales={9: 50}), Decimal("3.0"), sale=sale
-        )
-        # FX entry fires (sale rate 0 vs receipt rate 3.0) + main entry
-        assert post.call_count == 2
-        sale.recalculate_payment_status.assert_called_once()
+        with pytest.raises(ValueError):
+            self._run_receipt(self._base_data(amount="100", allocate_to_sales={9: 50}), Decimal("3.0"), sale=sale)
 
     def test_allocation_flush_failure_raises(self):
         sale = self._sale(
@@ -506,7 +505,13 @@ class TestScopedBalances:
             patch(f"{MOD}.db") as mock_db,
             patch(f"{MOD}.get_active_tenant_id", return_value=4),
         ):
-            receipt_row = MagicMock(amount_aed=Decimal("30"), receipt_number=None)
+            receipt_row = MagicMock(
+                amount_aed=Decimal("30"),
+                receipt_number="RCV-1",
+                amount=Decimal("30"),
+                currency="AED",
+                exchange_rate=Decimal("1"),
+            )
             mock_db.session.query.side_effect = [
                 _chain(scalar=Decimal("100")),  # sales
                 _chain(scalar=Decimal("5")),  # outgoing payments

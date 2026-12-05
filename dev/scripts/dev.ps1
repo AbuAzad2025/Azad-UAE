@@ -46,7 +46,7 @@ if (Test-Path -LiteralPath $envFile) {
 $env:FLASK_APP = 'app:create_app'
 $python = Join-Path $root '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) {
-    throw ".venv not found. Run: python -m venv .venv; .venv\Scripts\python.exe -m pip install -r requirements.txt"
+    throw ".venv not found. Run: python -m venv .venv; .venv\Scripts\python.exe -m pip install -r requirements-dev.txt"
 }
 
 # --- Ensure the portable GTK runtime (WeasyPrint native libs) is discoverable --

@@ -83,6 +83,22 @@ class Partner(db.Model):
     start_date = db.Column(db.Date, default=lambda: datetime.now(UTC).date())
     end_date = db.Column(db.Date, nullable=True)
 
+    # Optional identity link to a separate Customer for this same verified
+    # company-level partner. NOT a financial link and NOT automatic: setting
+    # it creates no balance, journal, payment, commission or distribution;
+    # the Customer keeps its own independent accounting. It is deliberately
+    # separate from Customer.partner_id (the commission dual-role link to a
+    # partner) and is not auto-synchronised in either direction. Same-tenant
+    # is enforced in services.customer_linking_service. ondelete SET NULL so
+    # removing the Customer can never silently delete the Partner; historical
+    # attribution still references partner_id / document references.
+    customer_id = db.Column(
+        db.Integer,
+        db.ForeignKey("customers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     notes = db.Column(db.Text)
 
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)

@@ -94,8 +94,9 @@ class TestClearCheque:
 
     def test_dummy_entry_when_missing(self, mocker, incoming_cheque):
         mocker.patch("services.cheque_accounting_integration.process_cheque_clear")
-        result = ChequeAccountingIntegration.clear_cheque(incoming_cheque.id)
-        assert result.entry_number == "—"
+        # No clearing journal entry found must not be reported as success.
+        with pytest.raises(Exception, match="Clearing journal entry"):
+            ChequeAccountingIntegration.clear_cheque(incoming_cheque.id)
 
     def test_clear_commit_failure_rolls_back(self, mocker, db_session, incoming_cheque):
         incoming_cheque.status = "deposited"
@@ -117,10 +118,13 @@ class TestClearCheque:
         incoming_cheque.amount_aed = Decimal("367")
         db_session.flush()
         mocker.patch(
-            "services.cheque_accounting_integration.get_system_default_currency",
+            "services.cheque_accounting_integration.resolve_tenant_base_currency",
             return_value="AED",
         )
         clear_mock = mocker.patch("services.cheque_accounting_integration.process_cheque_clear")
+        # The posted clearing entry must exist; mock the lookup.
+        scoped = mocker.patch("services.cheque_accounting_integration.ChequeAccountingIntegration._scoped_entries")
+        scoped.return_value.order_by.return_value.first.return_value = MagicMock(id=1, entry_number="X")
         ChequeAccountingIntegration.clear_cheque(
             incoming_cheque.id,
             exchange_gain_loss=Decimal("3"),

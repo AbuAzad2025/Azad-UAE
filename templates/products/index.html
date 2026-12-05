@@ -228,8 +228,9 @@
               {% endif %}
             </td>
             <td>
+              {# format_currency already renders the resolved currency symbol;
+                 a second code here produced "100.00 ILS ILS". #}
               <strong class="ic-3">{{ format_currency(product.regular_price) }}</strong>
-              <small class="text-muted">{{ tenant_default_currency or 'AED' }}</small>
             </td>
             <td>
               {% if product.visible_branch_names %}

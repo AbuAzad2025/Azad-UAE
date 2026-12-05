@@ -205,7 +205,23 @@ def create():
                 default_currency = get_system_default_currency()
             currency_value = request.form.get("currency")
             currency = currency_value if currency_value else default_currency
-            user_exchange_rate = request.form.get("exchange_rate", type=float)
+            # Strictly parse an optional manual rate: a missing field is a
+            # missing rate (handled downstream), an invalid/non-positive value
+            # is rejected; Flask's type=float would silently turn it into None.
+            _raw_exchange_rate = request.form.get("exchange_rate")
+            if _raw_exchange_rate is None or str(_raw_exchange_rate).strip() == "":
+                user_exchange_rate = None
+            else:
+                try:
+                    from decimal import Decimal as _Decimal
+
+                    user_exchange_rate = _Decimal(str(_raw_exchange_rate))
+                except Exception:
+                    flash(gettext("قيمة غير صالحة في بيانات الفاتورة."), "danger")
+                    return redirect(url_for("sales.create"))
+                if user_exchange_rate <= 0:
+                    flash(gettext("قيمة غير صالحة في بيانات الفاتورة."), "danger")
+                    return redirect(url_for("sales.create"))
 
             exchange_rate_manual = request.form.get("exchange_rate_manual") == "true"
             exchange_rate_server = request.form.get("exchange_rate_server", type=float)

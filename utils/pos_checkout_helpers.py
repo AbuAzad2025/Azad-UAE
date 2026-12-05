@@ -79,9 +79,14 @@ def _parse_split_tenders(raw_payments, default_currency, default_rate):
         method = (chunk.get("payment_method") or chunk.get("method") or "").strip()
         if not method:
             return None, gettext("يرجى اختيار طريقة الدفع لكل دفعة.")
+        raw_rate = chunk.get("exchange_rate")
+        if raw_rate is None or str(raw_rate).strip() == "":
+            raw_rate = default_rate
         try:
-            rate = Decimal(str(chunk.get("exchange_rate") or default_rate or "1"))
+            rate = Decimal(str(raw_rate))
         except (InvalidOperation, TypeError, ValueError):
+            return None, gettext("سعر الصرف غير صالح.")
+        if not rate.is_finite() or rate <= Decimal("0"):
             return None, gettext("سعر الصرف غير صالح.")
         chunks.append(
             {

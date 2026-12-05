@@ -213,12 +213,27 @@ class TestShipmentRemaining:
 
 class TestCustomerStatementRemaining:
     def test_to_base_amount_rate_arcs(self):
+        import pytest
+
         from services.customer_statement_service import _to_base_amount
 
-        # Unparseable rate -> fallback to 1 (lines 38-42, 44).
-        assert _to_base_amount(Decimal("10"), "USD", "not-a-rate", "AED") == Decimal("10.000")
-        # Non-positive rate -> forced to 1 (line 43).
-        assert _to_base_amount(Decimal("10"), "USD", "0", "AED") == Decimal("10.000")
+        # Foreign-currency docs must NOT silently convert invalid rates at parity.
+        with pytest.raises(ValueError):
+            _to_base_amount(Decimal("10"), "USD", "not-a-rate", "AED")
+        with pytest.raises(ValueError):
+            _to_base_amount(Decimal("10"), "USD", "0", "AED")
+        with pytest.raises(ValueError):
+            _to_base_amount(Decimal("10"), "USD", None, "AED")
+        with pytest.raises(ValueError):
+            _to_base_amount(Decimal("10"), "USD", "-2", "AED")
+        with pytest.raises(ValueError):
+            _to_base_amount(Decimal("10"), "USD", "NaN", "AED")
+        with pytest.raises(ValueError):
+            _to_base_amount(Decimal("10"), "USD", "Infinity", "AED")
+        # Same-currency needs no rate and is returned unchanged.
+        assert _to_base_amount(Decimal("10"), "AED", None, "AED") == Decimal("10")
+        # Valid foreign rate converts.
+        assert _to_base_amount(Decimal("10"), "USD", "3.67", "AED") == Decimal("36.700")
 
     def test_opening_balance_allocations_refunds_and_maintenance_receipt(
         self, db_session, sample_customer, sample_tenant, sample_user

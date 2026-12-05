@@ -41,7 +41,7 @@ class TestCalculateTotals:
         assert ret.amount_aed == Decimal("81.000")
 
     def test_none_exchange_defaults_to_one(self):
-        ret = _return(exchange_rate=None)
+        ret = _return(exchange_rate=None, currency="AED", base_currency="AED")
         ret.lines = [_line("25")]
         ret.refund_amount = Decimal("25")
         ret.calculate_totals()

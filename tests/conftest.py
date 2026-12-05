@@ -53,7 +53,21 @@ create_app, db, LoggingCore = _init_project_imports()
 _DEV_DB_NAME = "azad_uae"
 _TEST_DB_NAME = os.environ.get("PYTEST_DB_NAME", "azad_uae_test")
 _PROTECTED_DATABASE_NAMES = frozenset(
-    {"azad_uae", "erp-full", "erp-lite", "erp_azad_full", "azad-finance", "postgres", "template0", "template1"}
+    {
+        "azad_uae",
+        "azad_full2026",
+        # The dedicated production database. Tests/fixtures/seeds/reset tools
+        # must never touch it; production is protected by credentials +
+        # permissions + connection guards, not by name alone.
+        "azad_full2026_prod",
+        "erp-full",
+        "erp-lite",
+        "erp_azad_full",
+        "azad-finance",
+        "postgres",
+        "template0",
+        "template1",
+    }
 )
 
 
@@ -94,6 +108,11 @@ def _resolve_test_database_url() -> str:
         _assert_test_database_name_safe(current_name)
         return base
 
+    # Never inherit production credentials/host and run tests against a
+    # production database. Production is protected by credentials + permissions
+    # + connection guards, not by name alone.
+    if current_name.casefold() in {"azad_full2026", "azad_full2026_prod"}:
+        raise RuntimeError(f"Refusing to run tests against production database: {current_name}")
     _assert_test_database_name_safe(_TEST_DB_NAME)
     return _build_database_url(base, _TEST_DB_NAME)
 
@@ -109,7 +128,16 @@ def _admin_engine(url: str):
     )
 
 
-def _ensure_postgres_database(url: str) -> None:
+# Databases this test process actually CREATED. Teardown may drop only these:
+# a database that was supplied from outside (already existed, e.g. the shared
+# azad_ops_audit) is never dropped, no matter what it is called. Name-based
+# protection alone is not enough - an earlier run dropped azad_ops_audit that
+# way because the teardown dropped whatever TEST_DATABASE_URL pointed at.
+_DATABASES_CREATED_THIS_EXECUTION: set[str] = set()
+
+
+def _ensure_postgres_database(url: str) -> bool:
+    """Create the test database if missing; return True only when created here."""
     parsed, db_name = _parse_database_url(url)
     if not db_name:
         raise RuntimeError(f"Invalid database URL (no database name): {url}")
@@ -117,6 +145,7 @@ def _ensure_postgres_database(url: str) -> None:
 
     from sqlalchemy.exc import IntegrityError
 
+    created = False
     admin_engine = _admin_engine(url)
     try:
         with admin_engine.connect() as conn:
@@ -127,8 +156,12 @@ def _ensure_postgres_database(url: str) -> None:
             if not exists:
                 with contextlib.suppress(IntegrityError):
                     conn.execute(sa_text(f'CREATE DATABASE "{db_name}"'))
+                    created = True
     finally:
         admin_engine.dispose()
+    if created:
+        _DATABASES_CREATED_THIS_EXECUTION.add(db_name)
+    return created
 
 
 def _terminate_database_connections(url: str) -> None:
@@ -151,6 +184,10 @@ def _terminate_database_connections(url: str) -> None:
 def _drop_postgres_database(url: str) -> None:
     parsed, db_name = _parse_database_url(url)
     _assert_test_database_name_safe(db_name)
+    # Never drop the canonical disposable test database itself; it is protected
+    # and reused across runs. (Production DBs are already blocked above.)
+    if unquote(db_name).casefold() == "azad_ops_audit":
+        raise RuntimeError("Refusing to drop canonical test database: azad_ops_audit")
 
     _terminate_database_connections(url)
     admin_engine = _admin_engine(url)
@@ -159,6 +196,19 @@ def _drop_postgres_database(url: str) -> None:
             conn.execute(sa_text(f'DROP DATABASE IF EXISTS "{db_name}"'))
     finally:
         admin_engine.dispose()
+
+
+def _drop_test_database_if_owned(url: str) -> bool:
+    """Teardown: drop only a database this execution created. Never an external one.
+
+    Returns True when a drop was attempted.
+    """
+    _, db_name = _parse_database_url(url)
+    if db_name not in _DATABASES_CREATED_THIS_EXECUTION:
+        return False
+    _drop_postgres_database(url)
+    _DATABASES_CREATED_THIS_EXECUTION.discard(db_name)
+    return True
 
 
 _TEST_DATABASE_URL = _resolve_test_database_url()
@@ -579,8 +629,11 @@ def app():
 
     keep_db = os.environ.get("PYTEST_KEEP_TEST_DB", "").lower() in ("1", "true", "yes")
     if not keep_db:
+        # Only a database created by THIS execution is disposable. An
+        # externally supplied database (shared azad_ops_audit, CI service, ...)
+        # is never dropped by test teardown.
         with contextlib.suppress(Exception):
-            _drop_postgres_database(_TEST_DATABASE_URL)
+            _drop_test_database_if_owned(_TEST_DATABASE_URL)
 
 
 # ── Template rendering coverage tracker ──────────────────────────────────

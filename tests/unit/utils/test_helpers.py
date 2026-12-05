@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -137,6 +137,10 @@ class TestDiscountAndVat:
 class TestResolveFormatCurrencySettings:
     def test_system_settings_exception_uses_tenant(self, app):
         tenant = MagicMock(default_currency="SAR")
+        # get_base_currency is a property on the real Tenant model, so the
+        # double must expose it as a property too (a plain attribute would be
+        # a Mock and would never compare equal to a currency code).
+        type(tenant).get_base_currency = PropertyMock(return_value="SAR")
         with (
             patch(
                 "models.system_settings.SystemSettings.get_current",

@@ -44,7 +44,7 @@ def test_clear_fx_rate_computation(db_session, incoming_cheque, sample_tenant):
     db_session.flush()
     with (
         patch("services.cheque_accounting_integration.process_cheque_clear") as p,
-        patch("services.cheque_accounting_integration.get_system_default_currency", return_value="AED"),
+        patch("services.cheque_accounting_integration.resolve_tenant_base_currency", return_value="AED"),
     ):
         entry = JE(
             tenant_id=sample_tenant.id,
@@ -62,11 +62,25 @@ def test_clear_fx_rate_computation(db_session, incoming_cheque, sample_tenant):
         assert kwargs[1]["clearance_exchange_rate"] == Decimal("370") / Decimal("100")
 
 
-def test_clear_same_currency_skips_fx(db_session, incoming_cheque):
+def test_clear_same_currency_skips_fx(db_session, incoming_cheque, sample_tenant):
     incoming_cheque.currency = "ILS"
     incoming_cheque.status = "pending"
     db_session.flush()
-    with patch("services.cheque_accounting_integration.process_cheque_clear") as p:
+    with (
+        patch("services.cheque_accounting_integration.process_cheque_clear") as p,
+        patch("services.cheque_accounting_integration.resolve_tenant_base_currency", return_value="ILS"),
+        patch(
+            "services.cheque_accounting_integration.ChequeAccountingIntegration._scoped_entries",
+            return_value=type(
+                "Q",
+                (),
+                {
+                    "order_by": lambda self, *a, **k: self,
+                    "first": lambda self: type("E", (), {"id": 1, "entry_number": "X"})(),
+                },
+            )(),
+        ),
+    ):
         ChequeAccountingIntegration.clear_cheque(incoming_cheque.id, exchange_gain_loss=5)
         assert p.call_args[1]["clearance_exchange_rate"] is None
 

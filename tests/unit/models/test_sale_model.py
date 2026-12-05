@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 def _line(qty="2", price="50", discount="0", cost="30"):
     line = MagicMock()
@@ -239,23 +241,27 @@ class TestSalePaymentStatus:
         sale.payments = [self._payment(75)]
         assert sale.confirmed_payments_amount == Decimal("75")
 
-    def test_pending_cheques_amount_exception(self):
+    def test_pending_cheques_amount_exception_propagates(self):
         from models.sale import Sale
 
         bad = MagicMock(payment_confirmed=False, payment_method="cheque")
         type(bad).amount_aed = property(lambda _self: (_ for _ in ()).throw(RuntimeError("bad")))
         sale = Sale()
         sale.payments = [bad]
-        assert sale.pending_cheques_amount == Decimal("0")
+        # An invalid payment amount must propagate, not silently read as zero.
+        with pytest.raises(RuntimeError):
+            _ = sale.pending_cheques_amount
 
-    def test_confirmed_payments_amount_exception(self):
+    def test_confirmed_payments_amount_exception_propagates(self):
         from models.sale import Sale
 
         bad = MagicMock(payment_confirmed=True)
         type(bad).amount_aed = property(lambda _self: (_ for _ in ()).throw(RuntimeError("bad")))
         sale = Sale()
         sale.payments = [bad]
-        assert sale.confirmed_payments_amount == Decimal("0")
+        # An invalid payment amount must propagate, not silently read as zero.
+        with pytest.raises(RuntimeError):
+            _ = sale.confirmed_payments_amount
 
 
 class TestSaleHelpers:

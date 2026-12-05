@@ -133,7 +133,7 @@ class TestPostOrFailArcs:
                 exchange_rate=0,
             )
 
-    def test_invalid_rate_base_currency_resets(self, mocker):
+    def test_invalid_rate_base_currency_rejected(self, mocker):
         mocker.patch("services.gl_posting.assert_period_open")
         mocker.patch("services.gl_posting.resolve_tenant_base_currency", return_value="AED")
         mock_entry = MagicMock(id=11)
@@ -142,20 +142,20 @@ class TestPostOrFailArcs:
             "services.advanced_journal_manager.AdvancedJournalEntryManager.validate_entry",
             return_value=MagicMock(status="validated"),
         )
-        posted = MagicMock(id=11)
-        post_mock = mocker.patch(
+        mocker.patch(
             "services.advanced_journal_manager.AdvancedJournalEntryManager.post_entry",
-            return_value=posted,
+            return_value=MagicMock(id=11),
         )
-        out = post_or_fail(
-            self._balanced(),
-            description="Base rate reset",
-            tenant_id=1,
-            currency="AED",
-            exchange_rate=0,
-        )
-        assert out is posted
-        assert post_mock.called
+        # A provided invalid rate is rejected even for a base-currency entry;
+        # only a *missing* rate may be parity. Nothing is silently reset to 1.
+        with pytest.raises(GlPostingError):
+            post_or_fail(
+                self._balanced(),
+                description="Base rate reset",
+                tenant_id=1,
+                currency="AED",
+                exchange_rate=0,
+            )
 
     def test_validation_error_status_raises_wrapped(self, mocker):
         mocker.patch("services.gl_posting.assert_period_open")

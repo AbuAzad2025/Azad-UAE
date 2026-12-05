@@ -729,3 +729,71 @@ def unlink_customer(**kwargs):
     except Exception as e:
         _flash_operation_error(e)
     return redirect(url_for("partners.view", id=record_id))
+
+
+# ── Optional identity linking to a separate, independent Customer ─────
+# NOT a financial link; no journal/balance/payment/commission/distribution.
+# Customer.partner_id (commission) and partner_id semantics are untouched.
+
+
+def _partner_for_link(id):
+    return tenant_query(Partner).filter_by(id=id).first_or_404()
+
+
+@partners_bp.route("/<int:id>/link-identity-customer", methods=["POST"])
+@login_required
+@permission_required("manage_users")
+def link_identity_customer(id):
+    """ربط بعميل موجود (هوية فقط، منفصل عن العمولة)."""
+    from services import customer_linking_service
+
+    partner = _partner_for_link(id)
+    raw = request.form.get("customer_id")
+    if raw is None and request.is_json:
+        raw = (request.get_json(silent=True) or {}).get("customer_id")
+    try:
+        with atomic_transaction("partner_link_identity_customer"):
+            customer_linking_service.link_existing_customer(partner, raw)
+        flash(gettext("تم ربط العميل بنجاح."), "success")
+    except customer_linking_service.CustomerLinkingError as exc:
+        flash(gettext("تعذّر ربط العميل: %(error)s", error=str(exc)), "danger")
+    return redirect(url_for("partners.view", id=id))
+
+
+@partners_bp.route("/<int:id>/create-linked-identity-customer", methods=["POST"])
+@login_required
+@permission_required("manage_users")
+def create_linked_identity_customer(id):
+    """إنشاء عميل مرتبط (هوية فقط، منفصل عن العمولة)."""
+    from services import customer_linking_service
+
+    partner = _partner_for_link(id)
+    name = (request.form.get("name") or "").strip()
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        name = (body.get("name") or name or "").strip()
+    try:
+        with atomic_transaction("partner_create_linked_identity_customer"):
+            customer_linking_service.create_linked_customer(partner, name=name)
+        flash(gettext("تم إنشاء عميل مرتبط بنجاح."), "success")
+    except customer_linking_service.CustomerLinkingError as exc:
+        flash(gettext("تعذّر إنشاء العميل المرتبط: %(error)s", error=str(exc)), "danger")
+    return redirect(url_for("partners.view", id=id))
+
+
+@partners_bp.route("/<int:id>/unlink-identity-customer", methods=["POST"])
+@login_required
+@permission_required("manage_users")
+def unlink_identity_customer(id):
+    """إلغاء ربط العميل (الهوية فقط، لا يغيّر التاريخ المحاسبي، يتطلب تأكيداً صريحاً)."""
+    from services import customer_linking_service
+
+    partner = _partner_for_link(id)
+    confirm = (request.form.get("confirm") or "").strip() == "1"
+    if not confirm:
+        flash(gettext("تأكيد فك الربط مطلوب."), "warning")
+        return redirect(url_for("partners.view", id=id))
+    with atomic_transaction("partner_unlink_identity_customer"):
+        customer_linking_service.unlink_customer(partner)
+    flash(gettext("تم إلغاء ربط العميل."), "success")
+    return redirect(url_for("partners.view", id=id))

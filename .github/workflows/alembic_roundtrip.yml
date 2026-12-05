@@ -8,6 +8,7 @@ on:
       - 'migrations/**'
       - 'models/**'
       - 'requirements.txt'
+      - 'requirements-dev.txt'
       - '.github/workflows/alembic_roundtrip.yml'
   pull_request:
     branches: [main]
@@ -15,6 +16,7 @@ on:
       - 'migrations/**'
       - 'models/**'
       - 'requirements.txt'
+      - 'requirements-dev.txt'
       - '.github/workflows/alembic_roundtrip.yml'
   workflow_dispatch:
 
@@ -60,7 +62,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
 
       - name: Run Alembic upgrade/downgrade round-trip
         env:

@@ -212,15 +212,39 @@ class TestPaymentHelpers:
         assert data["data"]["payments"][0]["status"] == "COMPLETED"
 
     def test_resolve_transaction_rate(self, mocker):
+        # Production contract returns ok=True on success; verify actual contract.
         mocker.patch(
             "routes.payments.ExchangeRateService.resolve_exchange_rate_for_transaction",
-            return_value={"rate": "3.67"},
+            return_value={"ok": True, "rate": "3.67", "source": "user_manual"},
         )
         mocker.patch("utils.currency_utils.resolve_tenant_base_currency", return_value="AED")
         mocker.patch("routes.payments.get_active_tenant_id", return_value=1)
         mocker.patch("routes.payments.current_user", MagicMock())
         rate = _pm()._resolve_transaction_rate("USD", 3.67)
         assert rate == Decimal("3.67")
+
+    def test_resolve_transaction_rate_rejects_unsuccessful(self, mocker):
+        mocker.patch(
+            "routes.payments.ExchangeRateService.resolve_exchange_rate_for_transaction",
+            return_value={"ok": False, "rate_mode": "needs_input"},
+        )
+        mocker.patch("utils.currency_utils.resolve_tenant_base_currency", return_value="AED")
+        mocker.patch("routes.payments.get_active_tenant_id", return_value=1)
+        mocker.patch("routes.payments.current_user", MagicMock())
+        with pytest.raises(ValueError):
+            _pm()._resolve_transaction_rate("USD", None)
+
+    def test_resolve_transaction_rate_rejects_nonfinite(self, mocker):
+        mocker.patch("utils.currency_utils.resolve_tenant_base_currency", return_value="AED")
+        mocker.patch("routes.payments.get_active_tenant_id", return_value=1)
+        mocker.patch("routes.payments.current_user", MagicMock())
+        for bad in ("NaN", "Infinity", "-Infinity", "0", "-1"):
+            mocker.patch(
+                "routes.payments.ExchangeRateService.resolve_exchange_rate_for_transaction",
+                return_value={"ok": True, "rate": bad},
+            )
+            with pytest.raises(ValueError):
+                _pm()._resolve_transaction_rate("USD", 1)
 
 
 class TestPaymentsAuth:

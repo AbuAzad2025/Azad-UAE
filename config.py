@@ -112,6 +112,43 @@ _DEV_SECRETS = frozenset(
     }
 )
 
+# Database names that must never back a production instance. Production is
+# protected by credentials, permissions and connection guards, not by name
+# alone; this list is defense-in-depth. The dedicated production database is
+# ``azad_full2026_prod`` and is NOT in this set. ``postgres``/``template0``/
+# ``template1`` are PostgreSQL system databases and must never hold app data.
+_PRODUCTION_BLOCKED_DB_NAMES = frozenset(
+    {
+        "azad_uae",
+        "azad_uae_test",
+        "azad_ops_audit",
+        "azad_test",
+        "azad_mig_test",
+        "azad_full2026",
+        "azad_full2026_test",
+        "azad_full2026_testing",
+        "postgres",
+        "template0",
+        "template1",
+        "liberapay",
+    }
+)
+
+# Default development fallback built into ``Config``. Production must supply
+# ``DATABASE_URL`` explicitly; this value must never silently back production.
+_DEV_DATABASE_URL_FALLBACK = "postgresql+psycopg2://postgres@localhost:5432/azad_uae"
+
+
+def _db_name_from_uri(uri: str) -> str:
+    """Best-effort database name extraction from a SQLAlchemy URL."""
+    from urllib.parse import unquote, urlparse
+
+    try:
+        path = urlparse(str(uri)).path or ""
+    except Exception:
+        return ""
+    return unquote(path.lstrip("/").split("/")[0]).strip().lower()
+
 
 def _normalize_app_env(value) -> str:
     return str(value or "").strip().lower()
@@ -173,7 +210,7 @@ class Config:
     # CSRF-protected. Routes that really need an exemption declare it with
     # ``@csrf.exempt`` next to the route (see routes/api.py, stock_sync.py).
 
-    _db_uri = os.environ.get("DATABASE_URL") or "postgresql+psycopg2://postgres@localhost:5432/azad_uae"
+    _db_uri = os.environ.get("DATABASE_URL") or _DEV_DATABASE_URL_FALLBACK
 
     # Handle PythonAnywhere specific postgres URL format if needed
     if _db_uri.startswith("postgres://"):
@@ -578,8 +615,25 @@ def assert_production_sanity(cfg=None) -> None:
     if db_uri.startswith("sqlite"):
         raise RuntimeError("SQLite is not allowed in production. Use PostgreSQL/MySQL.")
 
+    # No production fallback to development/test settings: production must name
+    # an explicit, non-development database, never the built-in ``azad_uae``
+    # development fallback or a test/audit/system database.
+    if db_uri == _DEV_DATABASE_URL_FALLBACK:
+        raise RuntimeError(
+            "DATABASE_URL must be set explicitly in production; refusing to fall back to the development database!"
+        )
+    if _db_name_from_uri(db_uri) in _PRODUCTION_BLOCKED_DB_NAMES:
+        raise RuntimeError(
+            f"Production database name '{_db_name_from_uri(db_uri)}' is a development/test/system database; "
+            "use the dedicated production database 'azad_full2026_prod'."
+        )
+
     if not cfg.SESSION_COOKIE_SECURE:
         raise RuntimeError("SESSION_COOKIE_SECURE must be True in production!")
+
+    # No load-testing / test routes in production.
+    if getattr(cfg, "ENABLE_LOAD_TESTING", False):
+        raise RuntimeError("ENABLE_LOAD_TESTING must be False in production!")
 
     # The subscription lifecycle cron (detect expiring tenants, remind them,
     # suspend the ones that did not pay) is authenticated by this secret.

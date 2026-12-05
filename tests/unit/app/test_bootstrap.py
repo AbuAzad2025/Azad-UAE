@@ -155,3 +155,86 @@ class TestBootIsNeverFatal:
         monkeypatch.setenv("SKIP_BOOT_PROVISIONING", "1")
         with app.app_context():
             bs.run_boot_provisioning(app, phase="pre")  # must not raise or provision
+
+
+class TestRuntimeRoleLeastPrivilege:
+    def test_a_dml_only_role_has_no_violations(self):
+        assert bs._runtime_role_violations((False, False, False, False, False), False, False) == []
+
+    @pytest.mark.parametrize(
+        "role,expected",
+        [
+            ((True, False, False, False, False), "superuser"),
+            ((False, True, False, False, False), "createdb"),
+            ((False, False, True, False, False), "createrole"),
+            ((False, False, False, True, False), "replication"),
+            ((False, False, False, False, True), "bypassrls"),
+        ],
+    )
+    def test_each_elevated_attribute_is_reported(self, role, expected):
+        assert expected in bs._runtime_role_violations(role, False, False)
+
+    def test_database_and_schema_ownership_are_reported(self):
+        assert bs._runtime_role_violations((False,) * 5, True, False) == ["database owner"]
+        assert bs._runtime_role_violations((False,) * 5, False, True) == ["public schema owner"]
+
+    def test_missing_role_is_reported(self):
+        assert bs._runtime_role_violations(None, False, False) == ["runtime role not found in pg_roles"]
+
+    def test_guard_is_inert_outside_production(self, monkeypatch):
+        monkeypatch.setattr(bs, "_is_production", lambda *a, **k: False)
+        monkeypatch.setattr(bs, "_is_migration_command", lambda: False)
+        bs.assert_runtime_role_least_privilege()  # must not touch the database
+
+    def _fake_db(self, mocker, row, owns_db=False, owns_public=False, error=None):
+        fake_db = mocker.MagicMock()
+        if error is not None:
+            fake_db.engine.connect.side_effect = error
+        else:
+            conn = fake_db.engine.connect.return_value.__enter__.return_value
+            conn.execute.return_value.fetchone.return_value = row
+            conn.execute.return_value.scalar.side_effect = [owns_db, owns_public]
+        mocker.patch("extensions.db", fake_db)
+        return fake_db
+
+    def test_dml_only_runtime_role_passes(self, app, monkeypatch, mocker):
+        monkeypatch.setattr(bs, "_is_production", lambda *a, **k: True)
+        monkeypatch.setattr(bs, "_is_migration_command", lambda: False)
+        self._fake_db(mocker, (False, False, False, False, False))
+        with app.app_context():
+            bs.assert_runtime_role_least_privilege()
+
+    @pytest.mark.parametrize(
+        "row,owns_db,owns_public,expected",
+        [
+            ((True, False, False, False, False), False, False, "superuser"),
+            ((False, True, False, False, False), False, False, "createdb"),
+            ((False, False, True, False, False), False, False, "createrole"),
+            ((False, False, False, True, False), False, False, "replication"),
+            ((False, False, False, False, True), False, False, "bypassrls"),
+            ((False,) * 5, True, False, "database owner"),
+            ((False,) * 5, False, True, "public schema owner"),
+        ],
+    )
+    def test_over_privileged_runtime_role_is_rejected(
+        self, app, monkeypatch, mocker, row, owns_db, owns_public, expected
+    ):
+        monkeypatch.setattr(bs, "_is_production", lambda *a, **k: True)
+        monkeypatch.setattr(bs, "_is_migration_command", lambda: False)
+        self._fake_db(mocker, row, owns_db, owns_public)
+        with app.app_context(), pytest.raises(RuntimeError, match=expected):
+            bs.assert_runtime_role_least_privilege()
+
+    def test_connection_failure_prevents_startup(self, app, monkeypatch, mocker):
+        monkeypatch.setattr(bs, "_is_production", lambda *a, **k: True)
+        monkeypatch.setattr(bs, "_is_migration_command", lambda: False)
+        self._fake_db(mocker, None, error=RuntimeError("cannot connect"))
+        with app.app_context(), pytest.raises(RuntimeError, match="Production runtime role check failed"):
+            bs.assert_runtime_role_least_privilege()
+
+    def test_migration_command_is_exempt(self, monkeypatch, mocker):
+        monkeypatch.setattr(bs, "_is_production", lambda *a, **k: True)
+        monkeypatch.setattr(bs, "_is_migration_command", lambda: True)
+        fake_db = mocker.patch("extensions.db")
+        bs.assert_runtime_role_least_privilege()
+        fake_db.engine.connect.assert_not_called()

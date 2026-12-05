@@ -1,4 +1,4 @@
-{
+﻿{
   "version": "0.2",
   "language": "en",
   "allowCompoundWords": true,
@@ -16,7 +16,8 @@
     "*.min.*",
     "*.map",
     "package-lock.json",
-    "requirements.txt"
+    "requirements.txt",
+    "requirements-dev.txt"
   ],
   "words": [
     "dont",

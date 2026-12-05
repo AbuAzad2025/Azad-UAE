@@ -398,7 +398,7 @@ class ExchangeRateService:
         if fixed_rate is not None:
             try:
                 rate = Decimal(str(fixed_rate))
-                if rate > Decimal("0"):
+                if rate.is_finite() and rate > Decimal("0"):
                     return {
                         "ok": True,
                         "from": from_currency,
@@ -420,7 +420,7 @@ class ExchangeRateService:
         if user_rate is not None:
             try:
                 rate = Decimal(str(user_rate))
-                if rate > Decimal("0"):
+                if rate.is_finite() and rate > Decimal("0"):
                     return {
                         "ok": True,
                         "from": from_currency,

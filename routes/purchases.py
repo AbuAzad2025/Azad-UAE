@@ -35,6 +35,19 @@ from utils.tenanting import get_active_tenant_id, tenant_get_or_404, tenant_quer
 purchases_bp = Blueprint("purchases", __name__, url_prefix="/purchases")
 
 
+def _parse_optional_purchase_rate(raw):
+    """Strictly parse an optional exchange rate; reject invalid/non-positive."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        rate = Decimal(str(raw))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"Invalid exchange rate: {raw!r}") from exc
+    if rate <= 0:
+        raise ValueError(f"Invalid exchange rate: {raw!r}")
+    return rate
+
+
 def safe_float(value, default=0.0):
     """Parse a float from form data — returns *default* on empty/invalid input."""
     if value is None or (isinstance(value, str) and value.strip() == ""):
@@ -158,7 +171,9 @@ def create():
                     lines_data=lines_data,
                     warehouse_id=warehouse_id_val,
                     currency=request.form.get("currency") or default_currency,
-                    user_exchange_rate=request.form.get("exchange_rate", type=float),
+                    # Strictly parse an optional manual rate: missing -> None;
+                    # invalid/non-positive -> reject (not silently 1.0).
+                    user_exchange_rate=_parse_optional_purchase_rate(request.form.get("exchange_rate")),
                     # Money and rates are parsed strictly. A malformed
                     # customs duty used to become None, which the service
                     # reads as "not specified" and replaces with the

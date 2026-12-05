@@ -64,8 +64,29 @@ def _current_branch_id(default=None):
     return branch_scope_id() or default
 
 
+def _parse_optional_rate(raw):
+    """Parse an exchange-rate field strictly.
+
+    Returns a ``Decimal`` rate, ``None`` for a missing/blank field (the
+    caller/service decides parity vs. requirement), or raises ValueError
+    for an invalid/non-positive value. A bad value must NOT become 1.0.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        rate = Decimal(str(raw))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"Invalid exchange rate: {raw!r}") from exc
+    # NaN/inf compare False to <=0; reject non-finite explicitly.
+    if not rate.is_finite() or rate <= 0:
+        raise ValueError(f"Invalid exchange rate: {raw!r}")
+    return rate
+
+
 def _resolve_transaction_rate(currency, user_rate=None):
-    from decimal import Decimal
+    from decimal import Decimal, InvalidOperation
 
     from utils.currency_utils import resolve_tenant_base_currency
     from utils.tenanting import get_active_tenant_id
@@ -76,7 +97,16 @@ def _resolve_transaction_rate(currency, user_rate=None):
         base_currency,
         user_rate=user_rate,
     )
-    return Decimal(str(rate_info["rate"]))
+    if not rate_info.get("ok") or not rate_info.get("rate"):
+        raise ValueError("Exchange rate required; no valid rate could be resolved")
+    # Reject non-finite/non-positive rates returned by the resolver itself.
+    try:
+        resolved = Decimal(str(rate_info["rate"]))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid exchange rate returned: {rate_info['rate']!r}") from exc
+    if not resolved.is_finite() or resolved <= 0:
+        raise ValueError(f"Invalid exchange rate returned: {rate_info['rate']!r}")
+    return resolved
 
 
 def _ensure_customer_scope(customer_id):
@@ -539,13 +569,19 @@ def create_from_sale(sale_id):
     sale = tenant_get_or_404(Sale, sale_id)
     if not _in_scope_branch(sale.branch_id):
         return render_template("errors/403.html"), 403
+    # sale.balance_due is tenant BASE currency; sale.exchange_rate is
+    # transaction->base. Compare transaction currency to TENANT base, not the
+    # platform default. sale_balance_aed is base -> suggested transaction amount
+    # = base / sale_rate. Do NOT fabricate parity (or1) for invalid history.
     sale_balance_aed = float(sale.balance_due or 0)
-    sale_rate = float(sale.exchange_rate or 1)
-    from utils.currency_utils import get_system_default_currency
+    sale_rate = _parse_optional_rate(sale.exchange_rate)
+    from utils.currency_utils import resolve_tenant_base_currency
 
-    _sys_default = get_system_default_currency()
-    if (sale.currency or _sys_default) != _sys_default and sale_rate > 0:
-        suggested_sale_amount = sale_balance_aed / sale_rate
+    base_currency = resolve_tenant_base_currency(tenant_id=sale.tenant_id)
+    sale_currency = (sale.currency or base_currency).strip().upper()
+    base_currency = (base_currency or sale_currency).strip().upper()
+    if sale_currency != base_currency and sale_rate is not None and sale_rate > 0:
+        suggested_sale_amount = sale_balance_aed / float(sale_rate)
     else:
         suggested_sale_amount = sale_balance_aed
 
@@ -667,7 +703,8 @@ def create_from_sale(sale_id):
             party_id=sale.customer_id,
             amount=suggested_sale_amount,
             currency=sale.currency,
-            exchange_rate=float(sale.exchange_rate or 1),
+            # No fabricated parity; sale_rate already strictly parsed or None.
+            exchange_rate=float(sale_rate) if sale_rate is not None else None,
         )
     )
 
@@ -740,7 +777,14 @@ def create_voucher_submit():
                 current_app.logger.exception("Failed to log currency resolution error for voucher submit")
             default_currency = get_system_default_currency()
         currency = request.form.get("currency") or default_currency
-        user_exchange_rate = request.form.get("exchange_rate", type=float, default=1.0)
+        # A missing rate may default to parity only when the payment currency
+        # matches base; an invalid (non-numeric or <=0) rate is rejected. Do
+        # not let Flask's type=float turn a bad value into 1.0.
+        try:
+            user_exchange_rate = _parse_optional_rate(request.form.get("exchange_rate"))
+        except ValueError:
+            flash(gettext("سعر الصرف غير صالح"), "danger")
+            return redirect(url_for("payments.create_voucher"))
 
         cheque_number = request.form.get("cheque_number")
         cheque_date = request.form.get("cheque_date")
@@ -1284,9 +1328,11 @@ def delete_receipt(**kwargs):
     if not _in_scope_branch(receipt.branch_id):
         return render_template("errors/403.html"), 403
 
+    # A receipt can only be hard-deleted if ALL its links can be fully
+    # reversed. Sale allocations are always reversible (we just delete the
+    # Payment records and reverse the GL). A cheque is NOT fully reversible
+    # without its own clearance/bounce flow, so it forces an archive.
     has_links = False
-    if receipt.source_type == "sale" and receipt.source_id:
-        has_links = True
     if receipt.cheque_id:
         has_links = True
 
@@ -1295,23 +1341,56 @@ def delete_receipt(**kwargs):
             if receipt.source_type == "sale" and receipt.source_id:
                 sale = PaymentService.get_sale_for_receipt(receipt)
                 if sale:
-                    sale.paid_amount -= receipt.amount
-                    sale.paid_amount_aed -= receipt.amount_aed
+                    from decimal import Decimal
 
-                    if sale.paid_amount < 0:
-                        sale.paid_amount = 0
-                    if sale.paid_amount_aed < 0:
-                        sale.paid_amount_aed = 0
+                    from models import Payment
 
-                    sale.balance_due = sale.amount_aed - sale.paid_amount_aed
+                    # The invoice was settled by the allocation records, each
+                    # carrying the historical receivable at the sale's frozen
+                    # rate - not by the cash amount on the receipt. Remove
+                    # those records and let the sale recompute its own balance
+                    # and status; reversing the receipt's cash base here would
+                    # leave the invoice open by the realized FX difference.
+                    allocations = Payment.query.filter(
+                        Payment.tenant_id == receipt.tenant_id,
+                        Payment.reference_number == receipt.receipt_number,
+                        Payment.payment_type == "sale_payment",
+                    ).all()
+                    if allocations:
+                        credit_to_reverse = PaymentService.receipt_unallocated_base(
+                            receipt, allocations, tenant_id=receipt.tenant_id
+                        ) + sum((Decimal(str(p.amount_aed or 0)) for p in allocations), Decimal("0"))
+                        if receipt.customer:
+                            receipt.customer.adjust_balance(-credit_to_reverse)
+                        for allocation in allocations:
+                            db.session.delete(allocation)
+                        db.session.flush()
+                        sale.recalculate_payment_status()
+                        from services.gl_service import GLService
 
-                    if sale.balance_due <= 0:
-                        sale.payment_status = "paid"
-                        sale.balance_due = 0
-                    elif sale.paid_amount_aed > 0:
-                        sale.payment_status = "partial"
+                        for ref_type in (GLRef.RECEIPT, GLRef.FX_GAIN_LOSS, GLRef.CHEQUE_RECEIVE):
+                            GLService.reverse_entry(
+                                reference_type=ref_type,
+                                reference_id=receipt.id,
+                                description=f"Reverse Receipt {receipt.receipt_number} (Deleted)",
+                                tenant_id=receipt.tenant_id,
+                            )
                     else:
-                        sale.payment_status = "unpaid"
+                        # Legacy manual receipts without allocation records.
+                        sale.paid_amount -= receipt.amount
+                        sale.paid_amount_aed -= receipt.amount_aed
+                        if sale.paid_amount < 0:
+                            sale.paid_amount = 0
+                        if sale.paid_amount_aed < 0:
+                            sale.paid_amount_aed = 0
+                        sale.balance_due = sale.amount_aed - sale.paid_amount_aed
+                        if sale.balance_due <= 0:
+                            sale.payment_status = "paid"
+                            sale.balance_due = 0
+                        elif sale.paid_amount_aed > 0:
+                            sale.payment_status = "partial"
+                        else:
+                            sale.payment_status = "unpaid"
 
             if has_links:
                 archive_service = ArchiveService()
@@ -1445,13 +1524,17 @@ def create_payment(purchase_id):
 
     paid_amount = PaymentService.get_confirmed_purchase_paid_total(purchase.id, purchase.tenant_id)
 
+    # purchase.amount_aed is tenant BASE currency; paid_amount is base; subtract
+    # in base. purchase.exchange_rate is transaction->base. Compare transaction
+    # currency to TENANT base, not platform default. No fabricated parity.
     balance_aed = float(purchase.amount_aed or 0) - float(paid_amount)
-    purchase_rate = float(purchase.exchange_rate or 1)
-    from utils.currency_utils import get_system_default_currency
+    purchase_rate = _parse_optional_rate(purchase.exchange_rate)
+    from utils.currency_utils import resolve_tenant_base_currency
 
-    _sys_def_pur = get_system_default_currency()
-    if (purchase.currency or _sys_def_pur) != _sys_def_pur and purchase_rate > 0:
-        suggested_amount = (balance_aed / purchase_rate) if balance_aed > 0 else 0
+    base_currency = (resolve_tenant_base_currency(tenant_id=purchase.tenant_id) or "").strip().upper()
+    purchase_currency = (purchase.currency or base_currency).strip().upper()
+    if purchase_currency != base_currency and purchase_rate is not None and purchase_rate > 0:
+        suggested_amount = (balance_aed / float(purchase_rate)) if balance_aed > 0 else 0
     else:
         suggested_amount = balance_aed if balance_aed > 0 else 0
 
@@ -1464,7 +1547,7 @@ def create_payment(purchase_id):
                 party_id=purchase.supplier_id,
                 amount=suggested_amount,
                 currency=purchase.currency,
-                exchange_rate=float(purchase.exchange_rate or 1),
+                exchange_rate=float(purchase_rate) if purchase_rate is not None else None,
             )
         )
 
@@ -1485,7 +1568,20 @@ def create_payment(purchase_id):
                     form_data=request.form,
                 )
             notes = request.form.get("notes", "")
-            user_exchange_rate = request.form.get("exchange_rate", type=float, default=1.0)
+            # A missing rate may default to parity only when the payment currency
+            # matches base; an invalid (non-numeric or <=0) rate is rejected.
+            try:
+                user_exchange_rate = _parse_optional_rate(request.form.get("exchange_rate"))
+            except ValueError:
+                flash(gettext("سعر الصرف غير صالح"), "danger")
+                return render_template(
+                    "payments/create_receipt.html",
+                    purchase=purchase,
+                    supplier=supplier,
+                    suggested_amount=suggested_amount,
+                    is_payment=True,
+                    form_data=request.form,
+                )
             try:
                 default_currency = (purchase.currency or "").strip() or resolve_default_currency()
             except Exception as e:
@@ -1682,11 +1778,20 @@ def api_customer_balance(customer_id):
         default_currency = get_system_default_currency()
     unpaid_sales = _scoped_customer_unpaid_sales(customer.id)
     unpaid_sale_rows = []
+    from utils.currency_utils import resolve_tenant_base_currency
+
+    base_currency = (
+        (resolve_tenant_base_currency(tenant_id=customer.tenant_id) or default_currency or "").strip().upper()
+    )
     for sale in unpaid_sales:
-        sale_rate = float(sale.exchange_rate or 1)
+        # sale.balance_due is tenant BASE; sale.exchange_rate transaction->base.
+        # No fabricated parity; base already == balance_due. Compare transaction
+        # currency to TENANT base, not platform default. balance_due in base.
+        sale_rate = _parse_optional_rate(sale.exchange_rate)
         balance_due_aed = float(sale.balance_due or 0)
-        if (sale.currency or default_currency) != get_system_default_currency() and sale_rate > 0:
-            balance_due_display = balance_due_aed / sale_rate
+        sale_currency = (sale.currency or base_currency).strip().upper()
+        if sale_currency != base_currency and sale_rate is not None and sale_rate > 0:
+            balance_due_display = balance_due_aed / float(sale_rate)
         else:
             balance_due_display = balance_due_aed
         unpaid_sale_rows.append(

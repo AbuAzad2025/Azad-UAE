@@ -223,7 +223,6 @@ class Purchase(db.Model):
 
         # Ensure all amounts are Decimal
         discount = Decimal(str(self.discount_amount)) if self.discount_amount else Decimal("0")
-        exchange_rate_decimal = Decimal(str(self.exchange_rate)) if self.exchange_rate else Decimal("1")
 
         # Per-line VAT categories — identical semantics to the sale path and
         # to the shared helper used by the basket preview.
@@ -259,7 +258,7 @@ class Purchase(db.Model):
         self.amount_aed = convert_and_quantize_aed(
             self.total_amount,
             self.currency,
-            exchange_rate_decimal,
+            self.exchange_rate,
             base_currency=base_currency,
             tenant_id=self.tenant_id,
         )

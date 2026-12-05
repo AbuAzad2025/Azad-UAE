@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from flask import Flask, g
@@ -90,6 +90,46 @@ class TestContextProcessor:
             ctx = self._ctx(ctx_app)
         assert ctx["tenant_name_ar"] == "شركة"
         assert ctx["company_name"] == "Co"
+
+    def test_tenant_currency_is_resolved_string_not_bound_method(self, ctx_app):
+        """The context must carry a currency code, never Tenant.get_base_currency.
+
+        ``get_base_currency`` is a property on the Tenant model; if a caller
+        ever treated it as a method the context would carry a callable and
+        get_currency_symbol()/FX_BASE_CURRENCY would fall back to the platform
+        base (ILS) on every tenant page.
+        """
+        tenant = MagicMock(
+            name_ar="شركة",
+            name_en="Co",
+            name="Co",
+            phone_1="050",
+            email="a@b.com",
+            address_ar="addr",
+            id=1,
+            enable_tax=True,
+            default_tax_rate=5,
+        )
+        type(tenant).get_base_currency = PropertyMock(return_value="AED")
+        with (
+            patch("models.Tenant.get_current", return_value=tenant),
+            patch("utils.tenant_branding.resolve_tenant_branding", return_value={}),
+            patch("models.system_settings.SystemSettings.get_current") as sys_set,
+            patch("flask_login.current_user", MagicMock(is_authenticated=False)),
+        ):
+            sys = MagicMock()
+            sys.get_custom_setting.return_value = ""
+            sys.default_currency = "ILS"
+            sys.currency_symbol = "₪"
+            sys.currency_position = "after"
+            sys.decimal_places = 2
+            sys.enable_tax = True
+            sys.default_tax_rate = 16
+            sys.enable_pos = False
+            sys_set.return_value = sys
+            ctx = self._ctx(ctx_app)
+        assert ctx["tenant_default_currency"] == "AED"
+        assert ctx["tenant_currency_symbol"] == "د.إ"
 
     def test_utility_processor_without_tenant(self, ctx_app):
         with (

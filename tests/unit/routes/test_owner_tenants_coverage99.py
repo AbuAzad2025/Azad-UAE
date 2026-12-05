@@ -239,6 +239,68 @@ class TestListAndCreate:
         )
         assert resp.status_code in (200, 302, 303)
 
+    def test_create_sets_base_currency_to_chosen_default(self, to_client):
+        """The create form has no base-currency input: the chosen default must
+        become the base, otherwise get_base_currency() keeps the ILS default."""
+        with (
+            patch(
+                "services.owner_ops_service.OwnerOpsService.active_packages_sorted",
+                return_value=[],
+            ),
+            patch(
+                "services.owner_ops_service.OwnerOpsService.find_tenant_by_slug",
+                return_value=None,
+            ),
+            patch("routes.owner.tenants.Tenant") as tcls,
+            patch("routes.owner.tenants.db.session"),
+            patch("models.ensure_default_pos_order_types", return_value=None),
+            patch("services.gl_service.GLService.ensure_core_accounts", return_value=None),
+            patch("services.gl_service.GLService.ensure_gl_mappings", return_value=None),
+        ):
+            tcls.return_value = MagicMock(id=13)
+            resp = to_client.post(
+                "/owner/tenants/create",
+                data={"name_ar": "شركة", "slug": "co-base", "default_currency": "AED"},
+            )
+        assert resp.status_code in (200, 302, 303)
+        kwargs = tcls.call_args.kwargs
+        assert kwargs["default_currency"] == "AED"
+        assert kwargs["base_currency"] == "AED"
+
+    def test_edit_does_not_repoint_base_currency(self, to_client):
+        """Editing the future-default currency must NOT rewrite the accounting
+        base currency of an established tenant (history stays in base)."""
+        tenant = MagicMock(
+            id=7,
+            default_currency="AED",
+            base_currency="AED",
+            max_users=5,
+            max_products=1000,
+            max_customers=500,
+            max_suppliers=200,
+            max_branches=3,
+            max_warehouses=2,
+            max_storage_mb=1024,
+            max_invoices_per_month=1000,
+            max_sales_per_month=5000,
+            data_retention_days=365,
+            is_active=True,
+            is_suspended=False,
+        )
+        with (
+            patch("routes.owner.tenants.OwnerOpsService.get_tenant_or_404", return_value=tenant),
+            patch("routes.owner.tenants.db.session"),
+            patch("routes.owner.tenants.get_system_default_currency", return_value="AED"),
+        ):
+            resp = to_client.post(
+                "/owner/tenants/7/edit",
+                data={"name_ar": "شركة", "slug": "x", "default_currency": "USD", "base_currency": "ILS"},
+            )
+        assert resp.status_code in (200, 302, 303)
+        assert tenant.default_currency == "USD"
+        # base_currency is not rewritten from the form or from default_currency
+        assert tenant.base_currency == "AED"
+
     def test_create_with_package_and_end(self, to_client):
         from services.saas_provisioning_service import SaaSProvisioningService
 

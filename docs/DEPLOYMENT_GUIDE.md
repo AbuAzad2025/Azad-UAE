@@ -46,7 +46,8 @@ git clone https://github.com/AbuAzad2025/Azad-UAE.git
 cd Azad-UAE
 python3.11 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+# Development/CI tooling (includes requirements.txt via -r):
+pip install -r requirements-dev.txt
 ```
 
 ### 4.2 Database | قاعدة البيانات

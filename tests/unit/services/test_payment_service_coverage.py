@@ -74,7 +74,15 @@ class TestPaymentServiceHelpers:
             patch("services.payment_service.get_active_tenant_id", return_value=1),
         ):
             receipts_chain = _query_chain(Decimal("400"))
-            receipts_chain.all.return_value = [MagicMock(amount_aed=Decimal("400"), receipt_number=None)]
+            receipts_chain.all.return_value = [
+                MagicMock(
+                    amount=Decimal("400"),
+                    amount_aed=Decimal("400"),
+                    receipt_number=None,
+                    currency="AED",
+                    exchange_rate=Decimal("1"),
+                )
+            ]
             mock_db.session.query.side_effect = [
                 _query_chain(Decimal("1000")),  # sales
                 _query_chain(Decimal("50")),  # outgoing payments

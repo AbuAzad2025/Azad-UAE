@@ -24,7 +24,7 @@ import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from extensions import db
@@ -410,6 +410,24 @@ def _ar_fx_lines(receivable_account, receivable_concept, fx_gain, fx_loss, fx_di
     ]
 
 
+def _require_positive_original_rate(value, ref: str) -> Decimal:
+    """Original recorded exchange rate must be a finite, positive number.
+
+    A missing/invalid/zero/negative/NaN/inf recorded rate must NOT be silently
+    substituted with parity (1); reject instead of computing a wrong
+    unrealized-FX diff and posting it. Historical posted amounts are unchanged.
+    """
+    if value is None:
+        raise ValueError(f"Missing original exchange rate for {ref}.")
+    try:
+        rate = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid original exchange rate for {ref}: {value!r}") from exc
+    if not rate.is_finite() or rate <= 0:
+        raise ValueError(f"Invalid original exchange rate for {ref}: {value!r}")
+    return rate
+
+
 def _post_ar_revaluation(open_sales, base_currency, tenant_id, now, ar_concept, fx_gain, fx_loss, summary):
     """Post one FX revaluation entry PER SALE (audit fix D-C13).
 
@@ -425,9 +443,10 @@ def _post_ar_revaluation(open_sales, base_currency, tenant_id, now, ar_concept, 
                 f"{_rate_error(sale.currency, base_currency, tenant_id)} Skipped Sale #{sale.sale_number}."
             )
             continue
-        original = Decimal(str(sale.exchange_rate or 1))
-        if original <= 0:
-            original = Decimal("1")
+        # Original recorded rate: missing/invalid/zero/negative/NaN/inf must NOT
+        # be silently substituted with parity (1); reject instead of computing a
+        # wrong unrealized-FX diff and posting it.
+        original = _require_positive_original_rate(sale.exchange_rate, f"sale #{sale.sale_number}")
         if current == original:
             continue
 
@@ -488,9 +507,7 @@ def _post_ap_revaluation(open_purchases, base_currency, tenant_id, now, ap_conce
                 f"Skipped Purchase #{purchase.purchase_number}."
             )
             continue
-        original = Decimal(str(purchase.exchange_rate or 1))
-        if original <= 0:
-            original = Decimal("1")
+        original = _require_positive_original_rate(purchase.exchange_rate, f"purchase #{purchase.purchase_number}")
         if current == original:
             continue
 

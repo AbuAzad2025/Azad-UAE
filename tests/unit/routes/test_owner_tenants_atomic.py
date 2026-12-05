@@ -144,10 +144,24 @@ class TestSingleBoundary:
             "w3f-nopkg-cashier",
             "w3f-nopkg-accountant",
         ]
-        # The tenant plus the three users are all flushed before the single
-        # commit — previously the users were flushed and then discarded.
-        assert m["session"].add.call_count == 4
+        # The tenant, one intentional main branch, and the three users are all
+        # flushed before the single commit. (This assertion previously hardcoded
+        # 4, before automatic main-branch initialization added the Branch.) The
+        # correct invariant is not the bare object count but that a single
+        # intentional main branch is created inside the same boundary.
+        from models import Branch
+
+        added = [c.args[0] for c in m["session"].add.call_args_list]
+        branches = [o for o in added if isinstance(o, Branch)]
+        users_added = [o for o in added if o is m["user_cls"].return_value]
+        assert len(branches) == 1
+        assert branches[0].is_main is True
+        assert branches[0].code == "MAIN"
+        assert len(users_added) == 3
+        # tenant + one main branch + three users, nothing more
+        assert m["session"].add.call_count == len(branches) + len(users_added) + 1
         assert m["session"].commit.call_count == 1
+        assert m["session"].rollback.call_count == 0
 
     def test_default_users_are_written_inside_the_boundary_with_package(self, to_client):
         data = _form(

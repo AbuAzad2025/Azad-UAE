@@ -44,6 +44,8 @@ flask_session/
 # Logs
 logs/
 *.log
+# Raw verification evidence is durable, not a throwaway log.
+!recovery_evidence/**/*.log
 
 # Environment
 
@@ -128,6 +130,7 @@ package.json
 /check_*.py
 /*.txt
 !requirements.txt
+!requirements-dev.txt
 # Temporary files
 tmp/
 *.tmp

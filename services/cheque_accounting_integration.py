@@ -11,7 +11,7 @@ from services.cheque_service import (
     process_cheque_issue,
     process_cheque_receive,
 )
-from utils.currency_utils import get_system_default_currency
+from utils.currency_utils import resolve_tenant_base_currency
 from utils.gl_reference_types import GLRef
 from utils.gl_tenant import (
     active_tenant_id,
@@ -82,7 +82,7 @@ class ChequeAccountingIntegration:
             if (
                 exchange_gain_loss
                 and cheque.currency
-                and cheque.currency.upper() != get_system_default_currency().upper()
+                and cheque.currency.upper() != resolve_tenant_base_currency(tenant_id=cheque.tenant_id).upper()
                 and cheque.amount
             ):
                 from decimal import Decimal as D
@@ -105,11 +105,10 @@ class ChequeAccountingIntegration:
                 .first()
             )
             if entry is None:
-                # القيد قد لا يُنشأ إذا فشل _create_clearing_journal_entry
-                class _DummyEntry:
-                    entry_number = "—"
-
-                return _DummyEntry()
+                # A clearing journal entry that cannot be found must not be
+                # reported as success; the operation would look complete while
+                # the books are not updated.
+                raise ValueError("Clearing journal entry was not created")
             return entry
         except Exception as e:
             raise Exception(gettext(f"فشل في تسجيل صرف الشيك: {str(e)}"))

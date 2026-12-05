@@ -18,7 +18,8 @@ RUN groupadd -r -g 1000 azad && useradd -r -u 1000 -g azad -d /app azad
 
 WORKDIR /app
 COPY --chown=1000:1000 requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY --chown=1000:1000 requirements-dev.txt .
+RUN pip install --no-cache-dir -r requirements-dev.txt
 
 COPY --chown=1000:1000 . .
 RUN mkdir -p /app/data /app/logs && chown -R 1000:1000 /app/data /app/logs

@@ -394,10 +394,13 @@ class TestPostOrFail:
                 self._post(currency="USD", exchange_rate=0)
             assert normalize.call_count == 0
 
+            # A provided invalid rate is rejected even for a base-currency
+            # entry; only a *missing* rate may be parity. Nothing is silently
+            # reset to 1.
             normalize.reset_mock()
-            result = self._post(currency="AED", exchange_rate=0)
-            assert result.status == "posted"
-            assert normalize.call_args.kwargs["exchange_rate"] == Decimal("1")
+            with pytest.raises(GlPostingError):
+                self._post(currency="AED", exchange_rate=0)
+            assert normalize.call_count == 0
 
     def test_claim_completed_and_validation_failure(self):
         from services.gl_posting import GlPostingError

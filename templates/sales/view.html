@@ -397,7 +397,7 @@
 
                 </td>
 
-                <td class="text-center">{{ format_currency(line.unit_price) }}</td>
+                <td class="text-center">{{ format_currency(line.unit_price, sale.currency) }}</td>
 
                 <td class="text-center">
 
@@ -443,7 +443,7 @@
 
                 <td class="text-center">
 
-                  <strong class="ic-2">{{ format_currency(line.line_total) }}</strong>
+                  <strong class="ic-2">{{ format_currency(line.line_total, sale.currency) }}</strong>
 
                 </td>
 
@@ -511,7 +511,7 @@
 
                 <td>{{ payment.payment_date.strftime('%Y-%m-%d') }}</td>
 
-                <td><strong class="text-success">{{ format_currency(payment.base_amount) }}</strong></td>
+                <td><strong class="text-success">{{ format_currency(payment.base_amount, payment.base_currency or tenant_default_currency) }}</strong></td>
 
                 <td>
 
@@ -655,7 +655,7 @@
 
             <span>{{ t('subtotal') }}:</span>
 
-            <strong>{{ format_currency(sale.subtotal) }}</strong>
+            <strong>{{ format_currency(sale.subtotal, sale.currency) }}</strong>
 
           </div>
 
@@ -667,7 +667,7 @@
 
             <span><i class="fas fa-tag text-danger mr-1" aria-hidden="true"></i>{{ t('discount') }}:</span>
 
-            <strong class="text-danger">-{{ format_currency(sale.discount_amount) }}</strong>
+            <strong class="text-danger">-{{ format_currency(sale.discount_amount, sale.currency) }}</strong>
 
           </div>
 
@@ -681,7 +681,7 @@
 
             <span><i class="fas fa-truck text-info mr-1" aria-hidden="true"></i>{{ t('shipping') }}:</span>
 
-            <strong class="text-info">+{{ format_currency(sale.shipping_cost) }}</strong>
+            <strong class="text-info">+{{ format_currency(sale.shipping_cost, sale.currency) }}</strong>
 
           </div>
 
@@ -695,7 +695,7 @@
 
             <span><i class="fas fa-percent text-warning mr-1" aria-hidden="true"></i>{{ t('tax') }}:</span>
 
-            <strong class="text-warning">+{{ format_currency(sale.tax_amount) }}</strong>
+            <strong class="text-warning">+{{ format_currency(sale.tax_amount, sale.currency) }}</strong>
 
           </div>
 
@@ -729,7 +729,7 @@
 
           <span>{{ t('in_currency') }} {{ tenant_currency_name_ar or t('default_currency_name') }}:</span>
 
-          <strong>{{ format_currency(sale.base_amount) }}</strong>
+          <strong>{{ format_currency(sale.base_amount, sale.base_currency or tenant_default_currency) }}</strong>
 
         </div>
 
@@ -742,6 +742,7 @@
           <span><i class="fas fa-check-circle text-success mr-1" aria-hidden="true"></i>{{ t('paid_confirmed') }}:</span>
 
           <strong class="text-success">{{ format_currency(sale.paid_amount, sale.currency) }}</strong>
+          {# paid_amount is in transaction currency; sale.paid_amount_aed carries base. #}
 
         </div>
 
@@ -753,7 +754,7 @@
 
           <span><i class="fas fa-hourglass-half text-warning mr-1" aria-hidden="true"></i>{{ t('pending_cheques') }}:</span>
 
-          <strong class="text-warning">{{ format_currency(sale.pending_cheques_amount) }}</strong>
+          <strong class="text-warning">{{ format_currency(sale.pending_cheques_amount, sale.base_currency or tenant_default_currency) }}</strong>
 
         </div>
 
@@ -773,10 +774,8 @@
 
           <strong class="text-danger ic-4">
 
-            {{ format_currency(sale.balance_due) }}
-            {% if sale.currency and sale.currency != tenant_default_currency %}
-            <small class="d-block text-muted">{{ format_currency(sale.balance_due_converted) }}</small>
-            {% endif %}
+            {# balance_due is stored in base currency (total_aed - paid_aed - returns_aed). #}
+            {{ format_currency(sale.balance_due, sale.base_currency or tenant_default_currency) }}
 
           </strong>
 

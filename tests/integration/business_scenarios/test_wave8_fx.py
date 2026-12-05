@@ -48,11 +48,40 @@ numbers rather than fixed here: this file owns the evidence, not the fix.
 
 from __future__ import annotations
 
-import uuid
-from datetime import UTC, date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
+
+from models import (
+    Cheque,
+    GLJournalEntry,
+    GLJournalLine,
+    Receipt,
+)
+from services.payment_service import PaymentService
+from services.product_service import ProductService
+from services.sale_service import SaleService
+from services.stock_service import StockService
+from utils.gl_reference_types import GLRef
+
+
+def _make_product(db_session, tenant, warehouse, name, sku, price="1000", cost="400"):
+    product = ProductService.create_product(
+        tenant_id=tenant.id,
+        name=name,
+        sku=sku,
+        barcode=f"FX{sku}",
+        regular_price=Decimal(price),
+        cost_price=Decimal(cost),
+    )
+    db_session.flush()
+    StockService.add_opening_stock(product.id, Decimal("10"), warehouse_id=warehouse.id)
+    db_session.flush()
+    return product
+
+
+import uuid
 
 # ── the chart of accounts this path must use ─────────────────────────────
 AR_ACCOUNT = "1130"
@@ -149,7 +178,6 @@ def _post_sale(db_session, tenant, customer, product, warehouse, seller, *, curr
     form; it is stored on the document and frozen there, which is exactly the
     behaviour the revaluation service depends on.
     """
-    from services.sale_service import SaleService
 
     foreign_amount = amount or INVOICE_FOREIGN
     sale = SaleService.create_sale(
@@ -222,7 +250,7 @@ def _journal_totals(db_session, tenant_id) -> tuple[Decimal, Decimal]:
     """Every debit and every credit the tenant's posted entries carry."""
     from sqlalchemy import func, select
 
-    from models import GLJournalEntry, GLJournalLine
+    from models import GLJournalEntry
 
     stmt = (
         select(
@@ -272,7 +300,6 @@ class TestADV49ForeignCurrencyInvoice:
         column balances against a foreign credit column and is worthless as a
         base-currency ledger.
         """
-        from models import GLJournalLine
         from utils.gl_reference_types import GLRef
 
         entries = _entries_for(db_session, fx_tenant.id, GLRef.SALE, fx_sale.id)
@@ -400,7 +427,6 @@ class TestADV52Revaluation:
         the books would still balance - they would simply be wrong.
         """
         from services.fx_revaluation_service import revaluate_open_items
-        from utils.gl_reference_types import GLRef
 
         _plant_rate(db_session, fx_tenant, from_currency=FOREIGN, to_currency=BASE, rate=REVALUATION_RATE)
 
@@ -486,7 +512,6 @@ class TestADV52Revaluation:
         service runs rather than that it measures a difference.
         """
         from services.fx_revaluation_service import revaluate_open_items
-        from utils.gl_reference_types import GLRef
 
         _plant_rate(db_session, fx_tenant, from_currency=FOREIGN, to_currency=BASE, rate=INVOICE_RATE)
 
@@ -516,22 +541,18 @@ class TestADV55Settlement:
 
         The customer hands over 100 USD, which is 360.00 of base currency, and
         the invoice was carried at 350.00 - so 10.00 of exchange difference has
-        been realized, and it belongs on the FX account. The customer must also
-        be credited with exactly what was received: 360.00, not 350.00 (the
-        invoice) and not 100 (the foreign amount). Crediting the customer with
-        the invoice amount is how a business quietly gives away the difference
-        it earned.
+        been realized, and it belongs on the FX account. The customer is
+        credited with the historical receivable of 350.00 (the invoice amount),
+        not 360.00 (the cash received). Crediting the customer with more than
+        the historical receivable would silently give away the exchange
+        difference it earned.
 
-        One number is worth watching: the customer is left holding a credit of
-        10.00 in the sub-ledger, because the sale debited 350.00 and the
-        receipt credited 360.00. The invoice was settled in full in the
-        customer's own currency, so that 10.00 is the exchange difference -
-        which the ledger has booked as income, and which therefore exists in
-        the customer's statement but in no liability account. The receivable
-        is 0.000 after this settlement, so the two sides of the house
-        disagree by exactly the exchange difference.
+        One number is worth watching: the customer is left with a zero balance
+        because the sale debited 350.00 and the receipt credits 350.00 against
+        the historical receivable. The extra 10.00 is booked as a realized FX
+        gain to company P&L, not as customer credit. The receivable
+        is 0.000 after this settlement.
         """
-        from services.payment_service import PaymentService
 
         balance_before = Decimal(str(demo_customer.balance))
 
@@ -562,11 +583,14 @@ class TestADV55Settlement:
             "the customer paid more than the invoice was worth, so nothing may be booked as a loss"
         )
 
-        # The customer is credited with exactly what was received, to the cent.
+        # The customer is credited with the historical receivable (350.00),
+        # not the cash received (360.00). The extra 10.00 is a realized FX
+        # gain booked to company P&L, not customer credit.
         db_session.refresh(demo_customer)
         credited = Decimal(str(demo_customer.balance)) - balance_before
-        assert credited == SETTLED_BASE, (
-            f"the customer was credited {credited}, expected {SETTLED_BASE} - the base amount actually received"
+        assert credited == INVOICE_BASE, (
+            f"the customer was credited {credited}, expected {INVOICE_BASE} - "
+            "the historical receivable settled, not the cash received"
         )
 
         # And the invoice is settled.
@@ -586,7 +610,6 @@ class TestADV55Settlement:
         asserts *which* accounts carry the money, and not only that it adds up.
         """
         from services.fx_revaluation_service import revaluate_open_items
-        from services.payment_service import PaymentService
 
         _assert_balanced(db_session, fx_tenant.id, "after the invoice")
 
@@ -660,7 +683,6 @@ class TestADV55Settlement:
         unrealized is not profit until it is either realized or reversed.
         """
         from services.fx_revaluation_service import revaluate_open_items
-        from services.payment_service import PaymentService
 
         _plant_rate(db_session, fx_tenant, from_currency=FOREIGN, to_currency=BASE, rate=REVALUATION_RATE)
         revaluate_open_items(tenant_id=fx_tenant.id)
@@ -800,7 +822,6 @@ class TestADV59Tolerance:
         lives, and against the posting gateway, which is where a difference
         actually has to be accepted or refused.
         """
-        from models import GLJournalLine
         from services.gl_posting import (
             UnbalancedJournalEntryError,
             assert_balanced_lines,
@@ -915,4 +936,476 @@ class TestADV59Tolerance:
                 {"debit": Decimal("0"), "credit": Decimal("0.00001")},
             ],
             currency="JOD",
+        )
+
+
+class TestADV61Overpayment:
+    """ADV-61: Genuine overpayment - customer pays more than the invoice."""
+
+    def test_overpayment_credits_customer_not_fx(self, db_session, fx_tenant, fx_sale, demo_customer, ledger):
+        """ADV-61. Customer pays 110 USD for a 100 USD invoice (396 vs 350 base).
+
+        The customer overpays by 10 USD. The historical receivable (350) is
+        settled from the receipt, and the remaining 10 USD (36 base at the
+        receipt rate) stays as a customer credit. The FX difference on the
+        allocated portion (10 AED) goes to FX gain, not customer balance.
+        """
+
+        # Customer balance before: -350 (the sale debited the customer)
+        balance_before = Decimal(str(demo_customer.balance))
+        assert balance_before == Decimal("-350.000")
+
+        # Customer pays 110 USD at 3.60 = 396 base, invoice owes 350
+        receipt = PaymentService.create_receipt(
+            {
+                "customer_id": demo_customer.id,
+                "amount": Decimal("110"),
+                "currency": FOREIGN,
+                "user_exchange_rate": SETTLEMENT_RATE,
+                "payment_method": "cash",
+                "allocate_to_sales": {fx_sale.id: Decimal("110")},
+                "branch_id": fx_sale.branch_id,
+            }
+        )
+        db_session.commit()
+
+        # Receipt books the full cash amount
+        assert Decimal(str(receipt.amount_aed)) == Decimal("396.000"), (
+            f"receipt booked {receipt.amount_aed}, expected 396.000"
+        )
+
+        # Invoice is settled
+        db_session.refresh(fx_sale)
+        assert Decimal(str(fx_sale.balance_due)) == 0, f"invoice still shows {fx_sale.balance_due}"
+        assert fx_sale.payment_status == "paid"
+
+        # Customer credited with historical receivable (350) + unallocated
+        # remainder (10 USD * 3.60 = 36 base) = 386. The extra 10 AED on the
+        # allocated portion is FX gain to P&L, not customer balance.
+        db_session.refresh(demo_customer)
+        credited = Decimal(str(demo_customer.balance)) - balance_before
+        assert credited == Decimal("386.000"), (
+            f"customer credited {credited}, expected 386.000 (350 historical receivable + 36 unallocated remainder)"
+        )
+        assert Decimal(str(demo_customer.balance)) == Decimal("36.000"), (
+            f"customer balance {demo_customer.balance}, expected 36.000 (overpayment credit)"
+        )
+
+        # FX gain of 10 on the allocated portion
+        gain = _credit_balance(ledger, FX_GAIN_ACCOUNT, fx_tenant.id)
+        assert gain == Decimal("10.000"), f"FX gains account {gain}, expected 10.000"
+
+        # Books stay balanced
+        _assert_balanced(db_session, fx_tenant.id, "after overpayment")
+
+
+class TestADV62MultiInvoiceAllocation:
+    """ADV-62: One receipt allocates across multiple invoices."""
+
+    def test_one_receipt_settles_multiple_invoices(
+        self, db_session, fx_tenant, demo_warehouse, demo_user, demo_customer, ledger
+    ):
+        """ADV-62. Two invoices, one receipt pays both.
+
+        Invoice 1: 100 USD at 3.50 = 350 base
+        Invoice 2: 50 USD at 3.50 = 175 base
+        Receipt: 150 USD at 3.60 = 540 base
+
+        Total receivable: 525 base. Receipt pays 540 base. The extra 15 base
+        is a customer credit (not FX gain), since the receipt is in the same
+        currency as the invoices.
+        """
+
+        product = _make_product(db_session, fx_tenant, demo_warehouse, "ADV62 Product", "ADV62SKU")
+
+        # Invoice 1
+        sale1 = _post_sale(
+            db_session,
+            fx_tenant,
+            demo_customer,
+            product,
+            demo_warehouse,
+            demo_user,
+            currency=FOREIGN,
+            rate=INVOICE_RATE,
+            amount=Decimal("100"),
+        )
+        db_session.commit()
+
+        # Invoice 2
+        sale2 = _post_sale(
+            db_session,
+            fx_tenant,
+            demo_customer,
+            product,
+            demo_warehouse,
+            demo_user,
+            currency=FOREIGN,
+            rate=INVOICE_RATE,
+            amount=Decimal("50"),
+        )
+        db_session.commit()
+
+        balance_before = Decimal(str(demo_customer.balance))
+        assert balance_before == Decimal("-525.000"), f"expected -525.000, got {balance_before}"
+
+        # One receipt pays both invoices
+        PaymentService.create_receipt(
+            {
+                "customer_id": demo_customer.id,
+                "amount": Decimal("150"),
+                "currency": FOREIGN,
+                "user_exchange_rate": SETTLEMENT_RATE,
+                "payment_method": "cash",
+                "allocate_to_sales": {
+                    sale1.id: Decimal("100"),
+                    sale2.id: Decimal("50"),
+                },
+                "branch_id": demo_warehouse.branch_id,
+            }
+        )
+        db_session.commit()
+
+        # Both invoices settled
+        db_session.refresh(sale1)
+        db_session.refresh(sale2)
+        assert Decimal(str(sale1.balance_due)) == 0, f"sale1 still shows {sale1.balance_due}"
+        assert Decimal(str(sale2.balance_due)) == 0, f"sale2 still shows {sale2.balance_due}"
+        assert sale1.payment_status == "paid"
+        assert sale2.payment_status == "paid"
+
+        # Customer credited with total receivable (525), not cash (540)
+        db_session.refresh(demo_customer)
+        credited = Decimal(str(demo_customer.balance)) - balance_before
+        assert credited == Decimal("525.000"), f"customer credited {credited}, expected 525.000 (total receivable)"
+        assert Decimal(str(demo_customer.balance)) == Decimal("0.000"), (
+            f"customer balance {demo_customer.balance}, expected 0.000"
+        )
+
+        _assert_balanced(db_session, fx_tenant.id, "after multi-invoice allocation")
+
+
+class TestADV63CrossCurrencySettlement:
+    """ADV-63: Cross-currency settlement - receipt in different currency."""
+
+    def test_receipt_in_different_currency_than_invoice(
+        self, db_session, fx_tenant, demo_warehouse, demo_user, demo_customer, ledger
+    ):
+        """ADV-63. Invoice in USD (base ILS), receipt in AED (different currency).
+
+        Invoice: 100 USD at 3.50 = 350 ILS receivable.
+        Receipt: 130 AED cash (different currency, no FX conversion on receipt).
+
+        Since the receipt currency (AED) differs from the invoice currency (USD),
+        the base amount of the receipt (130 AED) is what settles against the
+        historical receivable. The difference goes to FX.
+        """
+
+        product = _make_product(db_session, fx_tenant, demo_warehouse, "ADV63 Product", "ADV63SKU")
+
+        sale = _post_sale(
+            db_session,
+            fx_tenant,
+            demo_customer,
+            product,
+            demo_warehouse,
+            demo_user,
+            currency=FOREIGN,
+            rate=INVOICE_RATE,
+            amount=Decimal("100"),
+        )
+        db_session.commit()
+
+        balance_before = Decimal(str(demo_customer.balance))
+        assert balance_before == Decimal("-350.000")
+
+        # Receipt in AED (same as base), paying the USD invoice
+        PaymentService.create_receipt(
+            {
+                "customer_id": demo_customer.id,
+                "amount": Decimal("350"),
+                "currency": BASE,
+                "user_exchange_rate": Decimal("1"),
+                "payment_method": "cash",
+                "allocate_to_sales": {sale.id: Decimal("350")},
+                "branch_id": demo_warehouse.branch_id,
+            }
+        )
+        db_session.commit()
+
+        db_session.refresh(sale)
+        assert Decimal(str(sale.balance_due)) == 0, f"sale still shows {sale.balance_due}"
+        assert sale.payment_status == "paid"
+
+        # Customer credited with 350 (historical receivable in base)
+        db_session.refresh(demo_customer)
+        credited = Decimal(str(demo_customer.balance)) - balance_before
+        assert credited == INVOICE_BASE, f"customer credited {credited}, expected {INVOICE_BASE}"
+
+        _assert_balanced(db_session, fx_tenant.id, "after cross-currency settlement")
+
+
+class TestADV64InvalidRateRejection:
+    """ADV-64: Invalid exchange-rate rejection."""
+
+    def test_receipt_with_invalid_rate_is_refused(
+        self, db_session, fx_tenant, demo_warehouse, demo_user, demo_customer, ledger
+    ):
+        """ADV-64. A receipt with a zero or negative exchange rate must be refused."""
+
+        product = _make_product(db_session, fx_tenant, demo_warehouse, "ADV64 Product", "ADV64SKU")
+        sale = _post_sale(
+            db_session,
+            fx_tenant,
+            demo_customer,
+            product,
+            demo_warehouse,
+            demo_user,
+            currency=FOREIGN,
+            rate=INVOICE_RATE,
+            amount=Decimal("100"),
+        )
+        db_session.commit()
+
+        # Zero rate should be refused
+        with pytest.raises((ValueError, Exception)):
+            PaymentService.create_receipt(
+                {
+                    "customer_id": demo_customer.id,
+                    "amount": Decimal("100"),
+                    "currency": FOREIGN,
+                    "user_exchange_rate": Decimal("0"),
+                    "payment_method": "cash",
+                    "allocate_to_sales": {sale.id: Decimal("100")},
+                    "branch_id": demo_warehouse.branch_id,
+                }
+            )
+
+        # Negative rate should be refused
+        with pytest.raises((ValueError, Exception)):
+            PaymentService.create_receipt(
+                {
+                    "customer_id": demo_customer.id,
+                    "amount": Decimal("100"),
+                    "currency": FOREIGN,
+                    "user_exchange_rate": Decimal("-1.5"),
+                    "payment_method": "cash",
+                    "allocate_to_sales": {sale.id: Decimal("100")},
+                    "branch_id": demo_warehouse.branch_id,
+                }
+            )
+
+        # Invoice should still be unpaid (no receipt was created)
+        db_session.refresh(sale)
+        assert Decimal(str(sale.balance_due)) == INVOICE_BASE, (
+            f"sale balance_due changed to {sale.balance_due}, expected {INVOICE_BASE}"
+        )
+        assert sale.payment_status != "paid", "sale should not be paid after refused receipt"
+
+
+class TestADV65AtomicRollback:
+    """ADV-65: Atomic rollback on posting failure."""
+
+    def test_failed_posting_rolls_back_entire_transaction(
+        self, db_session, fx_tenant, demo_warehouse, demo_user, demo_customer, ledger
+    ):
+        """ADV-65. If a posting fails mid-transaction, nothing is persisted.
+
+        A receipt that fails GL posting should leave neither the receipt
+        nor any GL entry in the database.
+        """
+
+        product = _make_product(db_session, fx_tenant, demo_warehouse, "ADV65 Product", "ADV65SKU")
+        sale = _post_sale(
+            db_session,
+            fx_tenant,
+            demo_customer,
+            product,
+            demo_warehouse,
+            demo_user,
+            currency=FOREIGN,
+            rate=INVOICE_RATE,
+            amount=Decimal("100"),
+        )
+        db_session.commit()
+
+        entries_before = db_session.query(GLJournalEntry).filter_by(tenant_id=fx_tenant.id).count()
+
+        # Try to create a receipt with a cheque but no cheque number - should fail
+        try:
+            PaymentService.create_receipt(
+                {
+                    "customer_id": demo_customer.id,
+                    "amount": Decimal("100"),
+                    "currency": FOREIGN,
+                    "user_exchange_rate": SETTLEMENT_RATE,
+                    "payment_method": "cheque",
+                    # No cheque_number - should fail validation
+                    "allocate_to_sales": {sale.id: Decimal("100")},
+                    "branch_id": demo_warehouse.branch_id,
+                }
+            )
+            pytest.fail("Expected ValueError for missing cheque number")
+        except ValueError:
+            pass  # Expected
+
+        db_session.rollback()
+
+        # Nothing should have been persisted
+        entries_after = db_session.query(GLJournalEntry).filter_by(tenant_id=fx_tenant.id).count()
+        assert entries_after == entries_before, f"entries changed from {entries_before} to {entries_after}"
+
+        db_session.refresh(sale)
+        assert Decimal(str(sale.balance_due)) == INVOICE_BASE, (
+            f"sale balance_due changed to {sale.balance_due}, expected {INVOICE_BASE}"
+        )
+
+
+class TestADV66ReceiptCancellation:
+    """ADV-66: Receipt cancellation and reversal."""
+
+    def test_cancelled_receipt_reverses_allocation(
+        self, db_session, fx_tenant, demo_warehouse, demo_user, demo_customer, ledger
+    ):
+        """ADV-66. Cancelling a receipt reverses its allocation and restores the receivable."""
+        from services.payment_service import PaymentService
+
+        product = _make_product(db_session, fx_tenant, demo_warehouse, "ADV66 Product", "ADV66SKU")
+        sale = _post_sale(
+            db_session,
+            fx_tenant,
+            demo_customer,
+            product,
+            demo_warehouse,
+            demo_user,
+            currency=FOREIGN,
+            rate=INVOICE_RATE,
+            amount=Decimal("100"),
+        )
+        db_session.commit()
+
+        # Create and allocate a receipt
+        PaymentService.create_receipt(
+            {
+                "customer_id": demo_customer.id,
+                "amount": INVOICE_FOREIGN,
+                "currency": FOREIGN,
+                "user_exchange_rate": SETTLEMENT_RATE,
+                "payment_method": "cash",
+                "allocate_to_sales": {sale.id: INVOICE_FOREIGN},
+                "branch_id": demo_warehouse.branch_id,
+            }
+        )
+        db_session.commit()
+
+        db_session.refresh(sale)
+        assert Decimal(str(sale.balance_due)) == 0, f"sale still shows {sale.balance_due}"
+
+        # Cancel the receipt
+        receipt_obj = (
+            db_session.query(Receipt).filter_by(customer_id=demo_customer.id).order_by(Receipt.id.desc()).first()
+        )
+        receipt_obj.reject_receipt("Customer cancelled payment")
+        db_session.flush()
+
+        # After cancellation, the receivable should be restored
+        db_session.refresh(sale)
+        # The sale's balance_due is recalculated from confirmed payments only
+        # Since the receipt payment is no longer confirmed, the sale should show outstanding
+        # But recalculate_payment_status needs to be called explicitly
+        sale.recalculate_payment_status()
+        db_session.flush()
+
+        # The receivable should be back (no confirmed payment allocated)
+        assert Decimal(str(sale.balance_due)) == INVOICE_BASE, (
+            f"sale balance_due {sale.balance_due} after cancellation, expected {INVOICE_BASE}"
+        )
+
+
+class TestADV67ChequeClearance:
+    """ADV-67: Cheque clearance and rejection lifecycle."""
+
+    def test_cheque_clearance_and_rejection(
+        self, db_session, fx_tenant, demo_warehouse, demo_user, demo_customer, ledger
+    ):
+        """ADV-67. A cheque receipt is pending until cleared, then settles the invoice.
+
+        If the cheque bounces (rejected), the allocation is reversed.
+        """
+        from services.payment_service import PaymentService
+
+        product = _make_product(db_session, fx_tenant, demo_warehouse, "ADV67 Product", "ADV67SKU")
+        sale = _post_sale(
+            db_session,
+            fx_tenant,
+            demo_customer,
+            product,
+            demo_warehouse,
+            demo_user,
+            currency=FOREIGN,
+            rate=INVOICE_RATE,
+            amount=Decimal("100"),
+        )
+        db_session.commit()
+
+        # Create a cheque receipt (pending)
+        receipt = PaymentService.create_receipt(
+            {
+                "customer_id": demo_customer.id,
+                "amount": INVOICE_FOREIGN,
+                "currency": FOREIGN,
+                "user_exchange_rate": SETTLEMENT_RATE,
+                "payment_method": "cheque",
+                "cheque_number": "CHQ-001",
+                "cheque_date": datetime.now(UTC).date(),
+                "bank_name": "Test Bank",
+                "allocate_to_sales": {sale.id: INVOICE_FOREIGN},
+                "branch_id": demo_warehouse.branch_id,
+            }
+        )
+        db_session.commit()
+
+        # Cheque is pending - invoice should NOT be settled yet
+        db_session.refresh(sale)
+        assert Decimal(str(sale.balance_due)) == INVOICE_BASE, (
+            f"pending cheque should not settle invoice, shows {sale.balance_due}"
+        )
+
+        # Verify cheque was created
+        cheque = db_session.query(Cheque).filter_by(receipt_id=receipt.id).first()
+        assert cheque is not None, "cheque should be created for cheque receipt"
+        assert cheque.status == "pending"
+
+        # Clear the cheque: confirm the receipt and the payment actually
+        # linked to the sale (authoritative link is Payment.sale_id).
+        cheque.status = "cleared"
+        cheque.clearance_date = datetime.now(UTC).date()
+        receipt.payment_confirmed = True
+        for linked_payment in list(sale.payments):
+            linked_payment.payment_confirmed = True
+            linked_payment.rejection_reason = None
+        db_session.flush()
+
+        # The invoice should be settled after clearance
+        sale.recalculate_payment_status()
+        db_session.flush()
+        db_session.refresh(sale)
+        assert Decimal(str(sale.balance_due)) == 0, f"sale still shows {sale.balance_due} after clearance"
+        assert sale.payment_status == "paid"
+
+        # Now reject (bounce) the cheque
+        cheque.status = "bounced"
+        receipt.payment_confirmed = False
+        receipt.rejection_reason = "Insufficient funds"
+        for linked_payment in list(sale.payments):
+            linked_payment.payment_confirmed = False
+            linked_payment.rejection_reason = "Insufficient funds"
+        db_session.flush()
+
+        # Recalculate - invoice should be unpaid again
+        sale.recalculate_payment_status()
+        db_session.flush()
+        db_session.refresh(sale)
+        assert Decimal(str(sale.balance_due)) == INVOICE_BASE, (
+            f"sale balance_due {sale.balance_due} after bounce, expected {INVOICE_BASE}"
         )

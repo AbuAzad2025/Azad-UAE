@@ -584,6 +584,7 @@ def test_fulfill_raw_split_payments_prepare(app):
         patch("services.sale_service.post_sale_commissions"),
         patch("services.sale_service.should_post_vat_gl", return_value=False),
         patch("services.sale_service.db.session"),
+        patch("services.sale_service.resolve_tenant_base_currency", return_value="ILS"),
         patch.object(SaleService, "_create_split_payments") as mk,
     ):
         stock.check_availability_in_warehouse.return_value = (True, "")
@@ -743,3 +744,110 @@ def test_cheque_payment_string_date(db_session, sample_sale, sample_gl_accounts)
         sample_sale, 11, "cheque", cheque_number="CHQ10", cheque_date=date(2026, 2, 20), bank_name="B"
     )
     assert out2.cheque_number == "CHQ10"
+
+
+def test_payment_stamps_the_drawer_branch_when_document_has_none():
+    """A tenant-wide cash sale must post against the single branch drawer.
+
+    The sale carries branch_id=None (the poster has no branch), while the only
+    cash account is branch-scoped (1110-B1). The GL validator requires the
+    entry branch to match the account branch, so the payment and the entry must
+    be stamped with the drawer's branch instead of failing with a 500.
+    """
+    from unittest.mock import MagicMock as MM
+
+    from services.sale_service import SaleService
+
+    sale = _fx_sale()
+    sale.branch_id = None
+    sale.customer = MM(id=3)
+
+    with (
+        patch("services.sale_service.generate_number", return_value="PAY-BR"),
+        patch("services.sale_service.post_or_fail") as post,
+        patch("services.sale_service.GLService") as gl,
+        patch("services.sale_service.db.session"),
+        patch("services.sale_service.convert_and_quantize_aed", return_value=Decimal("10")),
+        patch("services.sale_service.canonical_payment_type", return_value="sale_payment"),
+        patch("services.sale_service.resolve_tenant_base_currency", return_value="AED"),
+    ):
+        gl.get_payment_debit_concept.return_value = "CASH"
+        gl.resolve_liquidity_branch.return_value = 7
+        gl.get_payment_debit_account.return_value = "1110-B7"
+        gl.get_customer_credit_account.return_value = "1130"
+        gl.get_customer_credit_concept.return_value = "AR"
+        out = SaleService.create_payment_for_sale(sale, 10, "cash", currency="AED", exchange_rate=1)
+
+    assert out.branch_id == 7
+    assert post.call_args.kwargs["branch_id"] == 7
+    gl.resolve_liquidity_branch.assert_called_once_with("cash", branch_id=None, tenant_id=1)
+
+
+def test_missing_rate_parity_only_for_base_currency():
+    """A blank rate may default to 1 only when txn currency == base."""
+    from services.sale_service import SaleService
+
+    with patch("services.sale_service.resolve_tenant_base_currency", return_value="AED"):
+        # base-currency, missing -> parity
+        assert SaleService._resolve_missing_exchange_rate(None, "AED", 1) == Decimal("1")
+        # invalid provided rate -> rejected
+        with pytest.raises(ValueError):
+            SaleService._resolve_missing_exchange_rate("not-a-number", "AED", 1)
+        with pytest.raises(ValueError):
+            SaleService._resolve_missing_exchange_rate("0", "AED", 1)
+        with pytest.raises(ValueError):
+            SaleService._resolve_missing_exchange_rate("-1", "AED", 1)
+
+
+def test_missing_rate_non_base_not_defaulted_to_one():
+    """A missing rate for a non-base currency must not silently become 1."""
+    from services.sale_service import SaleService
+
+    with (
+        patch("services.sale_service.resolve_tenant_base_currency", return_value="AED"),
+        patch(
+            "services.exchange_rate_service.ExchangeRateService.resolve_exchange_rate_for_transaction",
+            return_value={"ok": False, "rate": None, "rate_mode": "needs_input"},
+        ),
+    ):
+        with pytest.raises(ValueError):
+            SaleService._resolve_missing_exchange_rate(None, "USD", 1)
+
+
+def test_missing_rate_non_base_resolves_known_rate():
+    """A missing rate for a non-base currency resolves a known rate."""
+    from services.sale_service import SaleService
+
+    with (
+        patch("services.sale_service.resolve_tenant_base_currency", return_value="AED"),
+        patch(
+            "services.exchange_rate_service.ExchangeRateService.resolve_exchange_rate_for_transaction",
+            return_value={"ok": True, "rate": "3.670000"},
+        ),
+    ):
+        assert SaleService._resolve_missing_exchange_rate(None, "USD", 1) == Decimal("3.670000")
+
+
+def test_payment_with_blank_exchange_rate_uses_parity(db_session, sample_sale):
+    """A blank online-rate field must not blow up payment creation.
+
+    The sales form clears #exchange_rate when the rate lookup fails and the
+    operator has not typed a manual value; Decimal(str(None)) used to raise
+    InvalidOperation and roll the whole sale back with a generic 500.
+    """
+    from decimal import Decimal
+
+    from services.sale_service import SaleService
+
+    with (
+        patch("services.sale_service.generate_number", return_value="PAY-NORATE"),
+        patch("services.sale_service.post_or_fail"),
+        patch("services.sale_service.GLService"),
+        patch("services.sale_service.db.session"),
+        patch("services.sale_service.convert_and_quantize_aed", return_value=Decimal("10")) as conv,
+        patch("services.sale_service.canonical_payment_type", return_value="sale_payment"),
+        patch("services.sale_service.resolve_tenant_base_currency", return_value="AED"),
+    ):
+        out = SaleService.create_payment_for_sale(sample_sale, 10, "cash", currency="AED", exchange_rate=None)
+    assert out.payment_number == "PAY-NORATE"
+    assert conv.call_args.args[2] == Decimal("1")
