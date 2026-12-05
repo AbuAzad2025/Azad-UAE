@@ -615,7 +615,10 @@ class TestTransferValuationFullPath:
 
     def test_transfer_warns_on_broken_pwc_and_skips_serial_and_cross_branch(self):
         _, post, _gl, serial_svc, _batch, _src, app = self._transfer(inconsistent=True, serials=False, branches=(3, 3))
-        post.assert_not_called()
+        # Same branch still posts the warehouse-dimension reclassification:
+        # the account total is unchanged but each warehouse's GL bucket moves.
+        post.assert_called_once()
+        assert {line["warehouse_id"] for line in post.call_args.kwargs["lines"]} == {2, 5}
         serial_svc.transfer_serial.assert_not_called()
         app.logger.warning.assert_called_once()
 

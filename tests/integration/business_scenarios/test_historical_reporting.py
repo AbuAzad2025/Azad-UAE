@@ -1,4 +1,4 @@
-"""HR-01 to HR-12: Historical GL reporting, receipt compatibility, and reversal scenarios.
+"""RPT-46 to RPT-55: Historical GL reporting, receipt compatibility, and reversal scenarios.
 
 An original journal is posted in one accounting period and reversed in a
 subsequent permitted period.  Verify that financial reports correctly
@@ -86,10 +86,10 @@ def _post_gl_entry(db_session, tenant_id, entry_number, entry_date, lines, refer
 
 
 class TestHistoricalReporting:
-    """HR-01…HR-05: historical GL reporting across fiscal periods."""
+    """RPT-46…RPT-55: historical GL reporting across fiscal periods."""
 
     def test_original_posted_then_reversed_in_subsequent_period(self, db_session, demo_tenant, demo_branch):
-        """HR-01: Original in period 1 (2030-06), reversal in period 2 (2030-07).
+        """RPT-46: Original in period 1 (2030-06), reversal in period 2 (2030-07).
 
         Verify GL reports at each stage and across period boundaries.
         """
@@ -237,7 +237,7 @@ class TestHistoricalReporting:
         db_session.rollback()
 
     def test_closed_period_protects_historical_entry(self, db_session, demo_tenant):
-        """HR-02: A closed period refuses any posting, including reversal."""
+        """RPT-47: A closed period refuses any posting, including reversal."""
         tid = demo_tenant.id
 
         period = GLPeriod(tenant_id=tid, year=2030, month=6, is_closed=True)
@@ -251,7 +251,7 @@ class TestHistoricalReporting:
         db_session.rollback()
 
     def test_reversal_entry_is_not_flagged_is_reversed(self, db_session, demo_tenant):
-        """HR-03: Only the original entry gets is_reversed=True; reversal entries stay False."""
+        """RPT-48: Only the original entry gets is_reversed=True; reversal entries stay False."""
         tid = demo_tenant.id
         unique = uuid4().hex[:8]
 
@@ -284,12 +284,12 @@ class TestHistoricalReporting:
 
 
 class TestHistoricalReceiptCompatibility:
-    """HR-06…HR-09: Legacy receipt compatibility with receipt_unallocated_base."""
+    """RPT-49…RPT-52: Legacy receipt compatibility with receipt_unallocated_base."""
 
     def test_receipt_unallocated_base_with_legacy_no_allocations(
         self, db_session, demo_tenant, demo_branch, demo_customer
     ):
-        """HR-06: A legacy receipt with no allocation records returns full amount as unallocated.
+        """RPT-49: A legacy receipt with no allocation records returns full amount as unallocated.
 
         The service matches payments by: Payment.reference_number == receipt.receipt_number
         """
@@ -323,7 +323,7 @@ class TestHistoricalReceiptCompatibility:
         db_session.rollback()
 
     def test_receipt_unallocated_base_with_full_allocation(self, db_session, demo_tenant, demo_branch, demo_customer):
-        """HR-07: A receipt fully allocated returns zero unallocated.
+        """RPT-50: A receipt fully allocated returns zero unallocated.
 
         The service matches: Payment.reference_number == receipt.receipt_number
         """
@@ -377,7 +377,7 @@ class TestHistoricalReceiptCompatibility:
     def test_receipt_unallocated_base_with_partial_allocation(
         self, db_session, demo_tenant, demo_branch, demo_customer
     ):
-        """HR-08: Partial allocation — unallocated is the remainder at receipt rate.
+        """RPT-51: Partial allocation — unallocated is the remainder at receipt rate.
 
         The service matches: Payment.reference_number == receipt.receipt_number
         """
@@ -432,7 +432,7 @@ class TestHistoricalReceiptCompatibility:
     def test_receipt_unallocated_base_rejected_payment_not_counted(
         self, db_session, demo_tenant, demo_branch, demo_customer
     ):
-        """HR-09: A rejected/unconfirmed payment is not counted as consumed.
+        """RPT-52: A rejected/unconfirmed payment is not counted as consumed.
 
         The service matches: Payment.reference_number == receipt.receipt_number
         and only counts confirmed payments.
@@ -487,10 +487,10 @@ class TestHistoricalReceiptCompatibility:
 
 
 class TestCustomerStatementReconciliation:
-    """HR-10…HR-11: Customer statement and opening-balance reconciliation."""
+    """RPT-53…RPT-54: Customer statement and opening-balance reconciliation."""
 
     def test_statement_with_date_range_and_opening_balance(self, db_session, demo_tenant, demo_branch, demo_customer):
-        """HR-10: Statement with date_from/date_to works for a customer with no history."""
+        """RPT-53: Statement with date_from/date_to works for a customer with no history."""
         tid = demo_tenant.id
 
         ctx = CustomerStatementService.build_statement_context(
@@ -510,7 +510,7 @@ class TestCustomerStatementReconciliation:
         db_session.rollback()
 
     def test_customer_balance_sign_convention(self, db_session, demo_tenant, demo_branch, demo_customer):
-        """HR-11: Customer balance sign convention — new customer balance is zero."""
+        """RPT-54: Customer balance sign convention — new customer balance is zero."""
         from decimal import Decimal as _D
 
         tid = demo_tenant.id
@@ -522,10 +522,10 @@ class TestCustomerStatementReconciliation:
 
 
 class TestOutstandingReversalScenarios:
-    """HR-12: Previously outstanding reversal scenarios."""
+    """RPT-55: Previously outstanding reversal scenarios."""
 
     def test_duplicate_cancellation_prevention(self, db_session, demo_tenant):
-        """HR-12: Reversing an already-reversed entry is refused."""
+        """RPT-55: Reversing an already-reversed entry is refused."""
         tid = demo_tenant.id
         unique = uuid4().hex[:8]
 

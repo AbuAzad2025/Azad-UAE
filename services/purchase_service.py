@@ -434,6 +434,7 @@ class PurchaseService:
                 "concept_code": "INVENTORY_ASSET",
                 "debit": inventory_debit,
                 "description": gettext(f"شراء بضاعة {purchase.purchase_number}"),
+                "warehouse_id": warehouse.id,
             },
             {
                 "account": ap_account,
@@ -531,9 +532,10 @@ class PurchaseService:
         )
 
         if supplier:
-            # No swallow. post_or_fail has already committed the purchase and
-            # its GL entry above; a failure here used to be logged as a warning
-            # and the purchase stayed committed while the AP sub-ledger
+            # No swallow. post_or_fail has already written the purchase and
+            # its GL entry in this transaction (it does not commit - the caller
+            # owns the boundary); a failure here used to be logged as a warning
+            # and the purchase then committed anyway while the AP sub-ledger
             # (supplier total_purchases_aed / total_paid_aed) stayed short
             # permanently, corrupting every AP ageing report. Let it propagate
             # so the caller's transaction rolls the whole purchase back.
@@ -860,6 +862,7 @@ class PurchaseService:
                 "concept_code": "INVENTORY_ASSET",
                 "credit": inventory_credit,
                 "description": gettext(f"إرجاع بضاعة للمورد {return_number}"),
+                "warehouse_id": purchase.warehouse_id,
             },
         ]
 
@@ -1010,6 +1013,7 @@ class PurchaseService:
                 "concept_code": "INVENTORY_ASSET",
                 "debit": inventory_debit,
                 "description": gettext(f"شراء بضاعة {purchase.purchase_number}"),
+                "warehouse_id": wh.id,
             },
             {
                 "account": GLService.get_account_code_for_concept(

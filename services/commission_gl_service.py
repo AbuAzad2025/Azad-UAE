@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from flask_babel import gettext
 
@@ -80,6 +80,105 @@ def _sync_partner_ledger_for_commissions(sale, entries) -> None:
         )
         partner.current_balance = new_balance
         db.session.flush()
+
+
+def partner_commission_reversal_amounts(sale_line, quantity, tenant_id) -> dict[int, Decimal]:
+    """Per-partner commission to reverse for the returned share of a sale line.
+
+    Each ``PartnerCommissionEntry`` was computed on the whole line, so a
+    partial return reverses the same proportion. The same ratio and rounding
+    feed the GL reversal (``_commission_reversal_total``) and the partner
+    ledger, so the two can never disagree by a mill.
+    """
+    try:
+        sold_qty = Decimal(str(sale_line.quantity or 0))
+        ret_qty = Decimal(str(quantity or 0))
+    except Exception:
+        return {}
+    if sold_qty <= Decimal("0") or ret_qty <= Decimal("0"):
+        return {}
+    entries = PartnerCommissionEntry.query.filter_by(
+        sale_line_id=sale_line.id,
+        tenant_id=tenant_id,
+    ).all()
+    return _reversal_amounts_by_partner(entries, ret_qty / sold_qty)
+
+
+def sale_commission_reversal_amounts(sale) -> dict[int, Decimal]:
+    """Per-partner commission to reverse when a whole sale is cancelled."""
+    entries = PartnerCommissionEntry.query.filter_by(sale_id=sale.id, tenant_id=sale.tenant_id).all()
+    return _reversal_amounts_by_partner(entries, Decimal("1"))
+
+
+def _reversal_amounts_by_partner(entries, ratio) -> dict[int, Decimal]:
+    ratio = Decimal(str(ratio or 0))
+    if ratio <= Decimal("0"):
+        return {}
+    if ratio > Decimal("1"):
+        ratio = Decimal("1")
+    per_partner: dict[int, Decimal] = {}
+    for entry in entries or []:
+        customer = getattr(entry, "partner_customer", None)
+        partner_id = getattr(customer, "partner_id", None) if customer is not None else None
+        if not isinstance(partner_id, int):
+            continue
+        amount = (Decimal(str(entry.commission_amount_aed or 0)) * ratio).quantize(
+            Decimal("0.001"), rounding=ROUND_HALF_UP
+        )
+        if amount == 0:
+            continue
+        per_partner[partner_id] = per_partner.get(partner_id, Decimal("0")) + amount
+    return per_partner
+
+
+def reverse_partner_commissions(tenant_id, partner_amounts, *, reference_type, reference_id, notes=None):
+    """Mirror a commission GL reversal into the partner ledger and cached balance.
+
+    Idempotent per (partner, reference type, reference id). The partner row is
+    locked and the cached balance moves with the ledger row, exactly like the
+    original posting in ``_sync_partner_ledger_for_commissions``.
+    """
+    from datetime import UTC, datetime
+
+    from models import Partner, PartnerTransaction
+
+    if tenant_id is None:
+        return
+    tid = int(tenant_id)
+    for partner_id, amount in (partner_amounts or {}).items():
+        amount = Decimal(str(amount or 0)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        if amount <= 0:
+            continue
+        existing = PartnerTransaction.query.filter_by(
+            tenant_id=tid,
+            partner_id=partner_id,
+            reference_type=reference_type,
+            reference_id=reference_id,
+        ).first()
+        if existing is not None:
+            continue
+        from utils.db_safety import lock_row_for_update
+
+        partner = lock_row_for_update(Partner, partner_id, label=f"Partner({partner_id})")
+        if partner is None or partner.tenant_id != tid:
+            continue
+        new_balance = Decimal(str(partner.current_balance or 0)) - amount
+        db.session.add(
+            PartnerTransaction(
+                tenant_id=tid,
+                partner_id=partner_id,
+                transaction_type=reference_type,
+                amount=-amount,
+                amount_base=-amount,
+                balance_after=new_balance,
+                reference_type=reference_type,
+                reference_id=reference_id,
+                transaction_date=datetime.now(UTC).date(),
+                notes=notes,
+            )
+        )
+        partner.current_balance = new_balance
+    db.session.flush()
 
 
 def post_sale_commissions(sale):

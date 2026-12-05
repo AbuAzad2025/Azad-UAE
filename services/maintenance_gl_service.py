@@ -516,6 +516,7 @@ class MaintenanceGLService:
                 "concept_code": "INVENTORY_ASSET",
                 "debit": net,
                 "description": gettext("توريد قطع صيانة - أمر شراء {number}").format(number=order.po_number),
+                "warehouse_id": order.warehouse_id,
             },
             {
                 "account": ap_account,
@@ -677,6 +678,7 @@ class MaintenanceGLService:
                     "concept_code": "INVENTORY_ASSET",
                     "credit": cost,
                     "description": gettext("خصم قطع من مخزون الصيانة - أمر {number}").format(number=order.order_number),
+                    "warehouse_id": order.warehouse_id,
                 },
             ],
             description=gettext("تكلفة قطع الصيانة - أمر {number}").format(number=order.order_number),
@@ -872,6 +874,7 @@ class MaintenanceGLService:
                         "description": gettext("إرجاع قطع الصيانة إلى المخزون - {number}").format(
                             number=maintenance_return.return_number
                         ),
+                        "warehouse_id": order.warehouse_id,
                     },
                     {
                         "account": cogs_account,

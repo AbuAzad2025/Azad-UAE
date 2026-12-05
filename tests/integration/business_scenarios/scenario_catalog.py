@@ -124,8 +124,8 @@ _ROUTE_COUNTS: dict[str, int] = {
     "owner/settings": 27,
     "owner/tenants": 15,
     "owner/users": 10,
-    "owner_admin": 3,
-    "partners": 16,
+    "owner/admin": 3,
+    "partners": 19,
     "payment_vault": 44,
     "payments": 20,
     "payroll": 8,
@@ -143,7 +143,7 @@ _ROUTE_COUNTS: dict[str, int] = {
     "shop": 37,
     "stock_sync": 2,
     "store": 24,
-    "suppliers": 8,
+    "suppliers": 11,
     "tenant_backups": 5,
     "tenants": 1,
     "tickets": 8,
@@ -215,7 +215,7 @@ WAVES: tuple[Wave, ...] = (
             Domain(
                 "OWN",
                 "Owner panel and platform administration",
-                ("owner/tenants", "owner/core", "owner/maintenance", "owner_admin", "tenants"),
+                ("owner/tenants", "owner/core", "owner/maintenance", "owner/admin", "tenants"),
                 3.0,
                 "owner-only reachability and the blast radius of a platform action",
             ),
@@ -510,6 +510,27 @@ WAVES: tuple[Wave, ...] = (
             ),
         ),
         delivered=False,
+    ),
+    Wave(
+        number=18,
+        title="Integration integrity - concurrent allocation and partner attribution",
+        domains=(
+            Domain(
+                "CA",
+                "Concurrent receipt allocation integrity",
+                ("payments",),
+                0.5,
+                "two receipts racing to settle one invoice must never over-settle it",
+            ),
+            Domain(
+                "PA",
+                "GL partner attribution on AR/AP journal lines",
+                ("ledger",),
+                0.06,
+                "a partner control account must reconcile per partner and stay balanced",
+            ),
+        ),
+        delivered=True,
     ),
 )
 

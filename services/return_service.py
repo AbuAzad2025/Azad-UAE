@@ -7,7 +7,6 @@ from flask_babel import gettext
 
 from extensions import db
 from models import (
-    PartnerCommissionEntry,
     Product,
     ProductReturn,
     ProductReturnLine,
@@ -56,27 +55,14 @@ class ReturnService:
     def _commission_reversal_total(sale_line, quantity, tenant_id) -> Decimal:
         """Partner commission for the returned share of a sale line.
 
-        Each ``PartnerCommissionEntry`` was computed on the whole line, so a
-        partial return reverses the same proportion.
+        The per-partner computation in ``commission_gl_service`` is the single
+        implementation: this total is exactly the sum of the partner shares it
+        reverses, so the GL leg and the partner ledger cannot drift.
         """
-        try:
-            sold_qty = Decimal(str(sale_line.quantity or 0))
-            ret_qty = Decimal(str(quantity or 0))
-        except Exception:
-            return Decimal("0")
-        if sold_qty <= Decimal("0") or ret_qty <= Decimal("0"):
-            return Decimal("0")
-        ratio = ret_qty / sold_qty
-        if ratio > Decimal("1"):
-            ratio = Decimal("1")
-        total = Decimal("0")
-        entries = PartnerCommissionEntry.query.filter_by(
-            sale_line_id=sale_line.id,
-            tenant_id=tenant_id,
-        ).all()
-        for entry in entries or []:
-            total += Decimal(str(entry.commission_amount_aed or 0)) * ratio
-        return total.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        from services.commission_gl_service import partner_commission_reversal_amounts
+
+        amounts = partner_commission_reversal_amounts(sale_line, quantity, tenant_id)
+        return sum(amounts.values(), Decimal("0")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
     @staticmethod
     def _line_tax_rate(sale_line, sale, tenant_id) -> Decimal:
@@ -290,6 +276,7 @@ class ReturnService:
             # returned quantity; the journal is posted once, after the
             # revenue/COGS legs, with the return as its reference.
             total_commission_reversal = Decimal("0")
+            partner_commission_reversals: dict[int, Decimal] = {}
 
             for line_data in return_lines_data:
                 sale_line_id = line_data.get("sale_line_id")
@@ -427,7 +414,14 @@ class ReturnService:
                 db.session.add(return_line)
                 lines_added += 1
 
-                total_commission_reversal += ReturnService._commission_reversal_total(sale_line, quantity, tenant_id)
+                from services.commission_gl_service import partner_commission_reversal_amounts
+
+                line_commission_reversals = partner_commission_reversal_amounts(sale_line, quantity, tenant_id)
+                for partner_id, amount in line_commission_reversals.items():
+                    partner_commission_reversals[partner_id] = (
+                        partner_commission_reversals.get(partner_id, Decimal("0")) + amount
+                    )
+                total_commission_reversal += sum(line_commission_reversals.values(), Decimal("0"))
 
                 if is_good:
                     StockService.create_movement(
@@ -485,6 +479,7 @@ class ReturnService:
                                 "debit": cost_value,
                                 "credit": 0,
                                 "description": gettext(f"إرجاع إلى المخزون - {product.name} (Inventory Restock)"),
+                                "warehouse_id": sale.warehouse_id,
                             }
                         )
                         cost_lines.append(
@@ -498,6 +493,7 @@ class ReturnService:
                                 "debit": 0,
                                 "credit": cost_value,
                                 "description": gettext(f"عكس تكلفة البضاعة المباعة - {product.name} (COGS Reversal)"),
+                                "warehouse_id": sale.warehouse_id,
                             }
                         )
 
@@ -789,6 +785,19 @@ class ReturnService:
                     branch_id=product_return.branch_id,
                     user_id=processed_by,
                     tenant_id=tenant_id,
+                )
+                # The GL leg alone is half the picture: the partner's own
+                # ledger and cached balance were credited by the sale and must
+                # be debited by the same proportional amount, or the partner
+                # statement keeps claiming a commission the books reversed.
+                from services.commission_gl_service import reverse_partner_commissions
+
+                reverse_partner_commissions(
+                    tenant_id,
+                    partner_commission_reversals,
+                    reference_type="sale_return_commission",
+                    reference_id=product_return.id,
+                    notes=gettext(f"عكس عمولة شريك مرتجع بيع {product_return.return_number}"),
                 )
 
             if sale.customer:

@@ -344,6 +344,7 @@ class StockService:
                     "debit": cost_value,
                     "credit": 0,
                     "description": f"{issue_concept} - {product.name}",
+                    "warehouse_id": movement.warehouse_id,
                 },
                 {
                     "account": asset_account,
@@ -351,6 +352,7 @@ class StockService:
                     "debit": 0,
                     "credit": cost_value,
                     "description": f"Stock Decrease - {product.name}",
+                    "warehouse_id": movement.warehouse_id,
                 },
             ]
         else:
@@ -364,6 +366,7 @@ class StockService:
                     "debit": cost_value,
                     "credit": 0,
                     "description": f"Stock Increase - {product.name}",
+                    "warehouse_id": movement.warehouse_id,
                 },
                 {
                     "account": receipt_account,
@@ -371,6 +374,7 @@ class StockService:
                     "debit": 0,
                     "credit": cost_value,
                     "description": f"{receipt_concept} - {product.name}",
+                    "warehouse_id": movement.warehouse_id,
                 },
             ]
         branch_id = warehouse.branch_id if warehouse else None
@@ -490,58 +494,95 @@ class StockService:
 
     @staticmethod
     def add_opening_stock(product_id, quantity, notes=None, warehouse_id=None, cost_price=None):
+        from models import Product, Warehouse
+        from services.gl_posting import post_or_fail
+        from services.gl_service import GLService
+
+        qty = Decimal(str(quantity))
         movement = StockService.create_movement(
             product_id=product_id,
-            quantity=Decimal(str(quantity)),
+            quantity=qty,
             movement_type="purchase",
             notes=notes or gettext("مخزون افتتاحي"),
             warehouse_id=warehouse_id,
             reference_type=GLRef.PRODUCT_CREATION,
         )
-        from models import Product, Warehouse
-        from services.gl_posting import post_or_fail
-        from services.gl_service import GLService
 
         product = db.session.get(Product, product_id)
-        warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
-        if product and product.cost_price:
-            cost_value = Decimal(str(quantity)) * Decimal(str(product.cost_price))
-            if cost_value > 0:
-                tenant_id = product.tenant_id if product is not None else None
-                # The chart comes before the resolves here too: the opening
-                # stock lines name concepts, and a concept is resolved
-                # against the tenant's chart and mapping.
-                GLService.ensure_core_accounts(tenant_id=tenant_id)
-                branch_id = warehouse.branch_id if warehouse else None
-                asset_account = GLService.get_account_code_for_concept(
-                    "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=branch_id
-                )
-                equity_account = GLService.get_account_code_for_concept(
-                    "OPENING_BALANCE_EQUITY", tenant_id=tenant_id, branch_id=branch_id
-                )
-                post_or_fail(
-                    lines=[
-                        {
-                            "account": asset_account,
-                            "concept_code": "INVENTORY_ASSET",
-                            "debit": cost_value,
-                            "credit": 0,
-                            "description": gettext(f"مخزون افتتاحي - {product.name}"),
-                        },
-                        {
-                            "account": equity_account,
-                            "concept_code": "OPENING_BALANCE_EQUITY",
-                            "debit": 0,
-                            "credit": cost_value,
-                            "description": gettext(f"مخزون افتتاحي - {product.name}"),
-                        },
-                    ],
-                    description=gettext(f"مخزون افتتاحي - {product.name}"),
-                    reference_type=GLRef.PRODUCT_CREATION,
-                    reference_id=product.id,
-                    branch_id=warehouse.branch_id if warehouse else None,
-                    tenant_id=tenant_id,
-                )
+        if not product:
+            return movement
+
+        # The valuation is as real as a purchase receipt: an opening quantity
+        # with no ProductWarehouseCost row made maintenance refuse the part
+        # ("لا يوجد متوسط تكلفة") and left COGS on its fallback. Explicit
+        # cost wins; the product's recorded cost is the canonical default.
+        raw_cost = cost_price if cost_price is not None else product.cost_price
+        if raw_cost is None or str(raw_cost).strip() == "":
+            # Nothing to value the goods at: no explicit cost and none recorded
+            # on the product. The quantity is still real stock, so it is
+            # recorded, but this is never silent - the missing valuation is
+            # logged and the caller sees it in the cost reports.
+            current_app.logger.warning(
+                "Opening stock for product %s has no cost; quantity recorded without valuation", product.id
+            )
+            return movement
+        unit_cost = Decimal(str(raw_cost))
+        if not unit_cost.is_finite() or unit_cost < Decimal("0"):
+            raise ValueError(gettext(f"سعر تكلفة المخزون الافتتاحي غير صالح للمنتج: {product.name}"))
+        unit_cost = unit_cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+        tenant_id = product.tenant_id if product is not None else None
+        warehouse = db.session.get(Warehouse, movement.warehouse_id) if movement.warehouse_id else None
+        if movement.warehouse_id:
+            StockService._update_wac_on_receipt(
+                tenant_id=tenant_id,
+                product_id=product_id,
+                warehouse_id=movement.warehouse_id,
+                received_qty=qty,
+                unit_cost_aed=unit_cost,
+                reference_type=GLRef.PRODUCT_CREATION,
+                reference_id=product.id,
+                movement_type="opening",
+            )
+
+        cost_value = (qty * unit_cost).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        if cost_value > 0:
+            # The chart comes before the resolves here too: the opening
+            # stock lines name concepts, and a concept is resolved
+            # against the tenant's chart and mapping.
+            GLService.ensure_core_accounts(tenant_id=tenant_id)
+            branch_id = warehouse.branch_id if warehouse else None
+            asset_account = GLService.get_account_code_for_concept(
+                "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=branch_id
+            )
+            equity_account = GLService.get_account_code_for_concept(
+                "OPENING_BALANCE_EQUITY", tenant_id=tenant_id, branch_id=branch_id
+            )
+            post_or_fail(
+                lines=[
+                    {
+                        "account": asset_account,
+                        "concept_code": "INVENTORY_ASSET",
+                        "debit": cost_value,
+                        "credit": 0,
+                        "description": gettext(f"مخزون افتتاحي - {product.name}"),
+                        "warehouse_id": movement.warehouse_id,
+                    },
+                    {
+                        "account": equity_account,
+                        "concept_code": "OPENING_BALANCE_EQUITY",
+                        "debit": 0,
+                        "credit": cost_value,
+                        "description": gettext(f"مخزون افتتاحي - {product.name}"),
+                        "warehouse_id": movement.warehouse_id,
+                    },
+                ],
+                description=gettext(f"مخزون افتتاحي - {product.name}"),
+                reference_type=GLRef.PRODUCT_CREATION,
+                reference_id=product.id,
+                branch_id=branch_id,
+                tenant_id=tenant_id,
+            )
         return movement
 
     @staticmethod
@@ -664,6 +705,7 @@ class StockService:
                     "debit": cost_value,
                     "credit": 0,
                     "description": f"{sync_label} - {product.name}",
+                    "warehouse_id": movement.warehouse_id,
                 },
                 {
                     "account": equity_account,
@@ -671,6 +713,7 @@ class StockService:
                     "debit": 0,
                     "credit": cost_value,
                     "description": f"{sync_label} - {product.name}",
+                    "warehouse_id": movement.warehouse_id,
                 },
             ]
             post_or_fail(
@@ -804,6 +847,13 @@ class StockService:
                 raise ValueError(
                     gettext(f"⚠️ المنتج غير موجود (ID: {product_id}).\n💡 تأكد من اختيار منتج صحيح من القائمة.")
                 )
+
+            # One lock order for every stock mutation: the product row first,
+            # then its warehouse rows (PWS/PWC). Two movements on different
+            # warehouses otherwise race on the denormalized
+            # product.current_stock (lost update), and a path that locks a
+            # warehouse before the product could deadlock with this one.
+            StockService._lock_product(product)
 
             try:
                 user_id = current_user.id if current_user and current_user.is_authenticated else None
@@ -986,6 +1036,10 @@ class StockService:
         product = db.session.get(Product, product_id)
         if not product:
             raise ValueError(gettext("المنتج غير موجود."))
+        # Same global lock order as create_movement: the product row before
+        # any warehouse valuation row, so a transfer cannot deadlock with a
+        # concurrent sale of the same product.
+        StockService._lock_product(product)
         tenant_id = product.tenant_id if product is not None else None
         assert_caller_tenant(tenant_id)
 
@@ -1130,53 +1184,51 @@ class StockService:
             warehouse_id=to_wh.id,
         )
 
-        # A same-branch transfer is internal to one inventory control account.
-        # Across branches the two warehouses post to different account codes,
-        # so the transfer has to move the value between them — otherwise one
-        # branch's inventory is overstated and the other's understated while
-        # the tenant total still ties out.
-        if _pwc_snapshots is not None:
+        # Every valued transfer reclassifies inventory between two warehouse
+        # dimensions of the inventory control account. Without that journal the
+        # aggregate still ties out but each warehouse's GL bucket is wrong: the
+        # source keeps the value the shelf gave up and the destination has none
+        # (measured: wh1 GL 960 vs PWC 660, wh2 GL 180 vs PWC 480 after moving
+        # 30 units at 10). Across branches the account codes differ too, so the
+        # same entry also moves value between branch books.
+        if _pwc_snapshots is not None and _pwc_snapshots["transfer_value"] > 0:
             from_branch, to_branch = from_wh.branch_id, to_wh.branch_id
-            if (
-                isinstance(from_branch, int)
-                and isinstance(to_branch, int)
-                and from_branch != to_branch
-                and _pwc_snapshots["transfer_value"] > 0
-            ):
-                from services.gl_posting import post_or_fail
-                from services.gl_service import GLService
+            from services.gl_posting import post_or_fail
+            from services.gl_service import GLService
 
-                GLService.ensure_core_accounts(tenant_id=tenant_id)
-                to_account = GLService.get_account_code_for_concept(
-                    "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=to_branch
-                )
-                from_account = GLService.get_account_code_for_concept(
-                    "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=from_branch
-                )
-                value = _pwc_snapshots["transfer_value"]
-                post_or_fail(
-                    lines=[
-                        {
-                            "account": to_account,
-                            "concept_code": "INVENTORY_ASSET",
-                            "debit": value,
-                            "credit": 0,
-                            "description": f"Stock transfer in - {product.name}",
-                        },
-                        {
-                            "account": from_account,
-                            "concept_code": "INVENTORY_ASSET",
-                            "debit": 0,
-                            "credit": value,
-                            "description": f"Stock transfer out - {product.name}",
-                        },
-                    ],
-                    description=f"Stock transfer - {product.name}",
-                    reference_type=GLRef.STOCK_TRANSFER,
-                    reference_id=out_movement.id,
-                    branch_id=None,
-                    tenant_id=tenant_id,
-                )
+            GLService.ensure_core_accounts(tenant_id=tenant_id)
+            to_account = GLService.get_account_code_for_concept(
+                "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=to_branch
+            )
+            from_account = GLService.get_account_code_for_concept(
+                "INVENTORY_ASSET", tenant_id=tenant_id, branch_id=from_branch
+            )
+            value = _pwc_snapshots["transfer_value"]
+            post_or_fail(
+                lines=[
+                    {
+                        "account": to_account,
+                        "concept_code": "INVENTORY_ASSET",
+                        "debit": value,
+                        "credit": 0,
+                        "description": f"Stock transfer in - {product.name}",
+                        "warehouse_id": to_wh.id,
+                    },
+                    {
+                        "account": from_account,
+                        "concept_code": "INVENTORY_ASSET",
+                        "debit": 0,
+                        "credit": value,
+                        "description": f"Stock transfer out - {product.name}",
+                        "warehouse_id": from_wh.id,
+                    },
+                ],
+                description=f"Stock transfer - {product.name}",
+                reference_type=GLRef.STOCK_TRANSFER,
+                reference_id=out_movement.id,
+                branch_id=None,
+                tenant_id=tenant_id,
+            )
 
         # Available serials travel with the units. Serials already issued or
         # sold are not on the shelf, so only the available ones move; a serial
@@ -1272,11 +1324,31 @@ class StockService:
         return out_movement, in_movement
 
     @staticmethod
-    def _sync_current_stock(product):
+    def _lock_product(product):
+        """Serialize every stock mutation of one product on its own row.
+
+        Global lock order: Product -> ProductWarehouseStock -> ProductWarehouseCost.
+        The lock blocks (it is not NOWAIT): every writer takes the product
+        first, so a movement waits for the other transaction to commit instead
+        of failing under contention, and the aggregate it reads afterwards
+        already includes the committed change. Product is fetched fresh under
+        the lock by the caller's later queries.
         """
-        Reconcile Product.current_stock against the PWS aggregate sum.
+        db.session.query(Product).filter(Product.id == product.id).with_for_update().first()
+
+    @staticmethod
+    def _sync_current_stock(product):
+        """Reconcile Product.current_stock against the PWS aggregate sum.
+
         Called after every stock mutation to eliminate data drift between
         per-warehouse tracking and the global stock column.
+
+        ``create_movement`` / ``transfer_stock`` hold the Product row lock
+        (``lock_row_for_update``) before this runs, so the aggregate read and
+        the write below are serialized per product. Without that lock two
+        movements on different warehouses each read a sum that cannot see the
+        other's uncommitted row and the last writer wins (reproduced: 100 + 5
+        + 7 ended at 107 instead of 112).
         """
         from sqlalchemy import func
 

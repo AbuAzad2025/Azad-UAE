@@ -395,6 +395,7 @@ class TestAddOpeningStock:
         session.get.side_effect = lambda model, pk: product if pk == 1 else warehouse
         movement = MagicMock()
         mocker.patch("services.stock_service.StockService.create_movement", return_value=movement)
+        mocker.patch("services.stock_service.StockService._update_wac_on_receipt")
         mocker.patch("services.stock_service._resolve_gl_concept_account", return_value="1140")
         mocker.patch("services.gl_service.GLService.ensure_core_accounts")
         mocker.patch("services.gl_service.GLService.get_account_code_for_concept", return_value="1140")

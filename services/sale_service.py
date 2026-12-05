@@ -1014,6 +1014,7 @@ class SaleService:
                     "concept_code": "INVENTORY_ASSET",
                     "credit": cogs_total_aed,
                     "description": gettext("خصم من المخزون"),
+                    "warehouse_id": sale.warehouse_id,
                 },
             ]
             post_or_fail(
@@ -1809,6 +1810,23 @@ class SaleService:
             except Exception as _e:
                 current_app.logger.exception("GL reversal failed for cancelled sale %s", sale.sale_number)
                 raise ValueError(gettext(f"فشل عكس القيد المحاسبي: {_e}")) from _e
+
+            # The commission GL leg was reversed above; the partner ledger and
+            # cached balance were credited at sale time and must be reversed
+            # with it, or the partner statement keeps a commission the books
+            # no longer owe.
+            from services.commission_gl_service import (
+                reverse_partner_commissions,
+                sale_commission_reversal_amounts,
+            )
+
+            reverse_partner_commissions(
+                sale.tenant_id,
+                sale_commission_reversal_amounts(sale),
+                reference_type="sale_cancel_commission",
+                reference_id=sale.id,
+                notes=gettext(f"إلغاء فاتورة {sale.sale_number}"),
+            )
 
         # إعادة حساب حالة الدفع بعد الإلغاء — الحالة "ملغي" تُثبّت صراحةً حتى
         # لا تعيد أي عملية دفع لاحقة حسابها كفاتورة مفتوحة.

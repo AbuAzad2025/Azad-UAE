@@ -58,6 +58,14 @@ class TreasuryService:
                     kind = "in_transit"
 
                 balance = Decimal(str(box.current_balance or 0))
+                # current_balance is a denormalized cache that no business
+                # service maintains (only the offline balance-reconciliation
+                # utility writes it). When the box is linked to a GL account,
+                # the posted ledger is the authoritative balance.
+                if isinstance(box.gl_account_id, int):
+                    gl_account = GLAccount.query.filter_by(id=box.gl_account_id, tenant_id=tenant_id).first()
+                    if gl_account is not None:
+                        balance = Decimal(str(gl_account.get_balance() or 0))
                 accounts.append(
                     {
                         "id": box.id,

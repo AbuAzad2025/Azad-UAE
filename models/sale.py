@@ -279,8 +279,9 @@ class Sale(db.Model):
             tenant_id=self.tenant_id,
         )
 
-        # Calculate balance and status using the centralized logic
-        self.recalculate_payment_status()
+        # Calculate balance and status using the centralized logic. Totals
+        # calculation never posts to the ledger; settlement does that itself.
+        self.recalculate_payment_status(post_settlement_adjustments=False)
 
     def _post_settlement_residual(self, residual):
         """Clear a sub-tolerance balance inside the caller's transaction.
@@ -398,11 +399,17 @@ class Sale(db.Model):
             raise ValueError(f"Invalid exchange rate for sale (non-positive): {raw!r}")
         return ex
 
-    def recalculate_payment_status(self):
+    def recalculate_payment_status(self, *, post_settlement_adjustments: bool = True):
         """
         Recalculate payment status based on CONFIRMED payments, PENDING CHEQUES, and APPROVED returns
         المعالجة المحاسبية الذكية: خصم المرتجعات من المبلغ المستحق
         States: unpaid, partial, pending_cheque, paid, cancelled
+
+        ``post_settlement_adjustments`` is False for pure total recalculation
+        (``calculate_totals``): that method must not post to the ledger. The
+        settlement flows call this directly and keep the default, so the
+        residual write-off and the unrealized-FX unwind still happen exactly
+        once, at settlement.
         """
         if getattr(self, "status", None) == "cancelled":
             # A cancelled invoice has no payment status to recalculate. The
@@ -466,7 +473,7 @@ class Sale(db.Model):
                 # prepayment) BEFORE the invoice can be called paid. The
                 # posting is inside the caller's transaction and idempotent
                 # per sale, so a retried settlement cannot post it twice.
-                if self.id is not None and self.tenant_id is not None and residual != 0:
+                if post_settlement_adjustments and self.id is not None and self.tenant_id is not None and residual != 0:
                     self._post_settlement_residual(residual)
                 self.balance_due = Decimal("0")
             # A genuinely overpaid sale keeps its negative balance (a customer
@@ -475,7 +482,7 @@ class Sale(db.Model):
             # Unwind the unrealized revaluation before declaring the sale paid.
             # A failure here must abort the settlement: swallowing it left the
             # unrealized gain/loss on the books alongside the realized one.
-            if not was_paid and self.id is not None:
+            if post_settlement_adjustments and not was_paid and self.id is not None:
                 from services.fx_revaluation_service import revalue_sale_at_settlement
 
                 revalue_sale_at_settlement(self.id, self.tenant_id)

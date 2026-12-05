@@ -194,6 +194,10 @@ def test_transfer_moves_pwc_value_to_existing_dest():
         patch("services.stock_service._safe_for_update", side_effect=[src_pwc, dest_pwc]),
         patch.object(ss.db.session, "flush"),
         patch("utils.auth_helpers.is_global_owner_user", return_value=True),
+        patch.object(ss.StockService, "_lock_product"),
+        patch("services.gl_posting.post_or_fail") as post,
+        patch("services.gl_service.GLService.ensure_core_accounts"),
+        patch("services.gl_service.GLService.get_account_code_for_concept", return_value="1140"),
     ):
         q_wh.filter_by.return_value.first.side_effect = [from_wh, to_wh]
         ss.StockService.transfer_stock(1, 10, 11, 10, user=MagicMock())
@@ -202,6 +206,9 @@ def test_transfer_moves_pwc_value_to_existing_dest():
     assert src_pwc.average_cost == Decimal("10.0000")
     assert dest_pwc.total_quantity == Decimal("15")
     assert dest_pwc.total_value == Decimal("150")
+    # The transfer reclassifies the value between warehouse dimensions.
+    assert post.call_count == 1
+    assert {line["warehouse_id"] for line in post.call_args.kwargs["lines"]} == {10, 11}
 
 
 def test_transfer_moves_pwc_value_and_resets_src_on_drain():
@@ -233,6 +240,10 @@ def test_transfer_moves_pwc_value_and_resets_src_on_drain():
         # Both warehouses must be reachable; an empty access list is a refusal,
         # not a reason to skip the branch guard.
         patch("utils.branching.get_accessible_warehouse_ids", return_value=[10, 11]),
+        patch.object(ss.StockService, "_lock_product"),
+        patch("services.gl_posting.post_or_fail") as post,
+        patch("services.gl_service.GLService.ensure_core_accounts"),
+        patch("services.gl_service.GLService.get_account_code_for_concept", return_value="1140"),
     ):
         q_wh.filter_by.return_value.first.side_effect = [from_wh, to_wh]
         ss.StockService.transfer_stock(1, 10, 11, 10, user=MagicMock())
@@ -244,6 +255,8 @@ def test_transfer_moves_pwc_value_and_resets_src_on_drain():
     assert dest_pwc.total_quantity == Decimal("10")
     assert dest_pwc.total_value == Decimal("100")
     assert dest_pwc.average_cost == Decimal("10.0000")
+    assert post.call_count == 1
+    assert {line["warehouse_id"] for line in post.call_args.kwargs["lines"]} == {10, 11}
 
 
 # ─── COGS resolution / calculation ────────────────────────────────────────

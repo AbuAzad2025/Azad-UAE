@@ -1778,14 +1778,20 @@ class MaintenanceService:
                     break
             if qty <= 0:
                 continue
-            if qty > 1:
+            already_returned_fraction = sum(
+                (
+                    Decimal(str(return_line.quantity or 0))
+                    for maintenance_return in cast(Any, order.returns)
+                    for return_line in maintenance_return.lines
+                    if return_line.order_service_id == line.id
+                ),
+                Decimal("0"),
+            )
+            remaining_fraction = max(Decimal("1") - already_returned_fraction, Decimal("0"))
+            if remaining_fraction <= 0:
+                raise ValueError(gettext("تم إرجاع هذه الخدمة بالكامل مسبقاً"))
+            if qty > remaining_fraction:
                 raise ValueError(gettext("كمية الإرجاع تتجاوز الكمية المتبقية للخدمة"))
-            if any(
-                return_line.order_service_id == line.id
-                for maintenance_return in cast(Any, order.returns)
-                for return_line in maintenance_return.lines
-            ):
-                raise ValueError(gettext("تم إرجاع هذه الخدمة مسبقاً"))
             prepared.append(("service", line, qty))
 
         if not prepared:
@@ -1823,7 +1829,19 @@ class MaintenanceService:
                 already_taxable = line.returned_taxable_amount
                 already_tax = line.returned_tax_amount
             else:
-                net_quantity = Decimal("1")
+                # A service is a fraction of one unit; the ratio must be
+                # relative to what is still unreturned, not to the original
+                # unit, or a second partial return would reverse too little.
+                already_returned_fraction = sum(
+                    (
+                        Decimal(str(ret_line.quantity or 0))
+                        for ret in cast(Any, order.returns)
+                        for ret_line in ret.lines
+                        if ret_line.order_service_id == line.id
+                    ),
+                    Decimal("0"),
+                )
+                net_quantity = max(Decimal("1") - already_returned_fraction, Decimal("0"))
                 original_taxable = MaintenanceService._service_line_taxable(order, line)
                 original_tax = Decimal(str(line.tax_amount or 0))
                 already_taxable = sum(
