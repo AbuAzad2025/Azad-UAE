@@ -1090,3 +1090,225 @@ class TestWHS07StockSync:
         _manager(client, db_session, sample_tenant, sample_branch)
         resp = client.get("/api/v2/stock/sync/status/98765432")
         assert resp.status_code in (401, 403, 404), f"a missing batch answered {resp.status_code}"
+
+
+class TestWHS08WarehouseGlAttribution:
+    """WHS-77..80. Inventory GL keeps its warehouse dimension.
+
+    F-09 closed the gap where every inventory line was posted without a
+    warehouse, so the aggregate reconciled while each warehouse's GL bucket
+    was empty or wrong. These pin the dimension on the posting paths and on
+    the reversal, and that a transfer only reclassifies value between the two
+    warehouses without changing the company-wide total.
+    """
+
+    def _seller(self, db_session, tenant, branch):
+        from models import User
+
+        role = _role(db_session, "whs-gl-seller")
+        unique = uuid.uuid4().hex[:8]
+        user = User(
+            username=f"whs-gl-{unique}",
+            email=f"whs-gl-{unique}@example.com",
+            full_name="WHS GL Seller",
+            tenant_id=tenant.id,
+            role_id=role.id,
+            branch_id=branch.id,
+            is_active=True,
+        )
+        user.set_password("Str0ng!Pass99")
+        db_session.add(user)
+        db_session.commit()
+        return user
+
+    def test_inventory_postings_carry_their_warehouse(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """WHS-77. Opening stock, sale COGS and the return all name the shelf."""
+        from flask import g
+
+        from models import Customer, GLAccount, GLJournalEntry, GLJournalLine
+        from services.gl_service import GLService
+        from services.return_service import ReturnService
+        from services.sale_service import SaleService
+
+        seller = self._seller(db_session, demo_tenant, demo_branch)
+        customer = Customer(
+            tenant_id=demo_tenant.id,
+            name=f"WHS Customer {uuid.uuid4().hex[:8]}",
+            customer_type="regular",
+            is_active=True,
+            balance=Decimal("0"),
+            total_purchases=Decimal("0"),
+        )
+        db_session.add(customer)
+        db_session.commit()
+        product = stocked_product["product"]
+        warehouse = stocked_product["warehouse"]
+
+        with app.test_request_context():
+            g.active_tenant_id = demo_tenant.id
+            sale = SaleService.create_sale(
+                customer=customer,
+                seller=seller,
+                lines_data=[
+                    {"product": product, "quantity": Decimal("5"), "discount_percent": 0, "unit_price": Decimal("25")}
+                ],
+                warehouse_id=warehouse.id,
+                currency="AED",
+                tax_rate=0,
+            )
+            db_session.flush()
+            ReturnService.create_return(
+                sale.id,
+                [{"sale_line_id": sale.lines[0].id, "quantity": Decimal("2"), "condition": "good"}],
+                user=seller,
+            )
+            db_session.flush()
+
+        inv_code = GLService.get_account_code_for_concept("INVENTORY_ASSET", tenant_id=demo_tenant.id)
+        inv_account = GLAccount.query.filter_by(tenant_id=demo_tenant.id, code=inv_code).first()
+        lines = (
+            db_session.query(GLJournalLine)
+            .join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id)
+            .filter(
+                GLJournalLine.account_id == inv_account.id,
+                GLJournalEntry.tenant_id == demo_tenant.id,
+                GLJournalEntry.status == "posted",
+            )
+            .all()
+        )
+        assert lines, "no posted inventory lines"
+        assert all(line.warehouse_id == warehouse.id for line in lines), [line.warehouse_id for line in lines]
+        per_entry: dict[int, list] = {}
+        for line in lines:
+            per_entry.setdefault(line.entry_id, []).append(line)
+        for entry_id in per_entry:
+            entry = db_session.get(GLJournalEntry, entry_id)
+            assert sum(line.debit for line in entry.lines) == sum(line.credit for line in entry.lines), entry_id
+
+    def test_same_branch_transfer_reclassifies_the_dimension(
+        self, app, db_session, demo_tenant, demo_branch, stocked_product
+    ):
+        """WHS-78. One account, two warehouses: the total must not move."""
+        from flask import g
+
+        from models import GLJournalEntry
+        from services.stock_service import StockService
+        from tests.factories import WarehouseFactory
+        from utils.gl_reference_types import GLRef
+
+        product = stocked_product["product"]
+        source = stocked_product["warehouse"]
+        target = WarehouseFactory(tenant=demo_tenant, branch=demo_branch)
+        db_session.commit()
+
+        with app.test_request_context():
+            g.active_tenant_id = demo_tenant.id
+            StockService.transfer_stock(product.id, source.id, target.id, Decimal("10"))
+            db_session.flush()
+
+        entry = (
+            GLJournalEntry.query.filter_by(
+                tenant_id=demo_tenant.id, reference_type=GLRef.STOCK_TRANSFER, status="posted"
+            )
+            .order_by(GLJournalEntry.id.desc())
+            .first()
+        )
+        assert entry is not None
+        lines = entry.lines
+        assert {line.warehouse_id for line in lines} == {source.id, target.id}
+        assert len({line.account_id for line in lines}) == 1, "same branch must stay on one control account"
+        debit = sum(line.debit for line in lines)
+        credit = sum(line.credit for line in lines)
+        assert debit == credit == Decimal("100.000")
+
+    def test_cross_branch_transfer_and_reversal_keep_attribution(
+        self, app, db_session, demo_tenant, demo_branch, stocked_product
+    ):
+        """WHS-79. Different branch accounts, and the reversal inherits both."""
+        from flask import g
+
+        from models import GLJournalEntry
+        from services.gl_service import GLService
+        from services.stock_service import StockService
+        from tests.factories import BranchFactory, WarehouseFactory
+        from utils.gl_reference_types import GLRef
+
+        product = stocked_product["product"]
+        source = stocked_product["warehouse"]
+        other_branch = BranchFactory(tenant=demo_tenant)
+        target = WarehouseFactory(tenant=demo_tenant, branch=other_branch)
+        db_session.commit()
+
+        with app.test_request_context():
+            g.active_tenant_id = demo_tenant.id
+            StockService.transfer_stock(product.id, source.id, target.id, Decimal("5"))
+            db_session.flush()
+            entry = (
+                GLJournalEntry.query.filter_by(
+                    tenant_id=demo_tenant.id, reference_type=GLRef.STOCK_TRANSFER, status="posted"
+                )
+                .order_by(GLJournalEntry.id.desc())
+                .first()
+            )
+            assert entry is not None
+            original = {line.warehouse_id: line.account_id for line in entry.lines}
+            assert set(original) == {source.id, target.id}
+            debit_line = next(line for line in entry.lines if line.debit > 0)
+            credit_line = next(line for line in entry.lines if line.credit > 0)
+            assert debit_line.warehouse_id == target.id
+            assert credit_line.warehouse_id == source.id
+            assert debit_line.debit == credit_line.credit
+            GLService.reverse_entry(
+                reference_type=GLRef.STOCK_TRANSFER, reference_id=entry.reference_id, tenant_id=demo_tenant.id
+            )
+            db_session.flush()
+
+        reversal = (
+            GLJournalEntry.query.filter_by(
+                tenant_id=demo_tenant.id, reference_type=GLRef.STOCK_TRANSFER, status="posted"
+            )
+            .order_by(GLJournalEntry.id.desc())
+            .first()
+        )
+        assert reversal.id != entry.id
+        assert {line.warehouse_id: line.account_id for line in reversal.lines} == original
+
+    def test_warehouse_report_is_tenant_scoped(self, app, db_session, demo_tenant, demo_branch, demo_warehouse):
+        """WHS-80. Another tenant's shelf is not in this tenant's report."""
+        from flask import g
+
+        from services.inventory_reconciliation_service import InventoryReconciliationService
+        from services.product_service import ProductService
+        from services.stock_service import StockService
+        from tests.factories import TenantFactory
+
+        other = TenantFactory(name=f"WHS Other {uuid.uuid4().hex[:8]}")
+        db_session.commit()
+        from tests.factories import WarehouseFactory
+
+        other_warehouse = WarehouseFactory(tenant=other)
+        db_session.commit()
+
+        def _seed(tenant_id, warehouse_id, sku):
+            product = ProductService.create_product(
+                tenant_id=tenant_id,
+                name=f"WHS Scope {sku}",
+                sku=sku,
+                regular_price=Decimal("25"),
+                cost_price=Decimal("10"),
+            )
+            db_session.flush()
+            StockService.add_opening_stock(product.id, Decimal("7"), warehouse_id=warehouse_id)
+            db_session.flush()
+
+        with app.test_request_context():
+            g.active_tenant_id = demo_tenant.id
+            _seed(demo_tenant.id, demo_warehouse.id, f"WHS-A-{uuid.uuid4().hex[:6]}")
+            g.active_tenant_id = other.id
+            _seed(other.id, other_warehouse.id, f"WHS-B-{uuid.uuid4().hex[:6]}")
+
+        report = InventoryReconciliationService.build_report(tenant_id=demo_tenant.id)
+        assert report["rows"], "expected at least one row for the tenant"
+        assert {row["tenant_id"] for row in report["rows"]} == {demo_tenant.id}

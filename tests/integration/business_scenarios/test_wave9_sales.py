@@ -1607,3 +1607,134 @@ class TestSAL66EInvoiceGuard:
         assert refreshed is not None, "a cancelled sale lost its row"
         assert refreshed.status == "cancelled", f"a cancelled sale reads {refreshed.status!r}"
         assert refreshed.total_amount == Decimal("75.00"), f"cancelling changed the total to {refreshed.total_amount}"
+
+
+class TestSAL75PaymentSemantics:
+    """SAL-75..77. What the sale does with money it has already taken."""
+
+    @pytest.fixture
+    def demo_tenant(self, db_session, app):
+        from services.gl_service import GLService
+        from tests.factories import TenantFactory
+        from utils.tenanting import without_tenant_scope
+
+        tenant = TenantFactory(name=f"SAL Tenant {uuid.uuid4().hex[:8]}")
+        tenant.enable_tax = False
+        tenant.vat_country = "AE"
+        db_session.commit()
+        with app.app_context():
+            with without_tenant_scope():
+                GLService.ensure_core_accounts(tenant_id=tenant.id)
+            db_session.commit()
+        return tenant
+
+    def _scope(self, app, tenant):
+        import contextlib
+
+        from flask import g
+
+        @contextlib.contextmanager
+        def _ctx():
+            with app.test_request_context():
+                g.active_tenant_id = tenant.id
+                yield
+
+        return _ctx()
+
+    def _customer(self, db_session, tenant):
+        from models import Customer
+
+        row = Customer(
+            tenant_id=tenant.id,
+            name=f"SAL Probe {uuid.uuid4().hex[:8]}",
+            customer_type="regular",
+            is_active=True,
+            balance=Decimal("0"),
+            total_purchases=Decimal("0"),
+        )
+        db_session.add(row)
+        db_session.flush()
+        return row
+
+    def _sale(self, app, db_session, tenant, warehouse, customer, seller, product, *, payment=None):
+        from services.sale_service import SaleService
+
+        with self._scope(app, tenant):
+            sale = SaleService.create_sale(
+                customer=customer,
+                seller=seller,
+                lines_data=[
+                    {"product": product, "quantity": Decimal("5"), "discount_percent": 0, "unit_price": Decimal("25")}
+                ],
+                warehouse_id=warehouse.id,
+                currency="AED",
+                tax_rate=0,
+                payment_data=payment,
+            )
+            db_session.flush()
+        return sale
+
+    def test_cash_overpayment_is_change_not_customer_credit(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """SAL-75. Tendered 150 for a 125 invoice: 25 back in cash, no credit."""
+        seller = _user(db_session, demo_tenant, slug="sal-ledger", branch=demo_branch)
+        customer = self._customer(db_session, demo_tenant)
+        sale = self._sale(
+            app,
+            db_session,
+            demo_tenant,
+            demo_warehouse,
+            customer,
+            seller,
+            stocked_product["product"],
+            payment={
+                "amount": Decimal("150"),
+                "payment_method": "cash",
+                "currency": "AED",
+                "exchange_rate": Decimal("1"),
+            },
+        )
+        assert Decimal(str(sale.total_amount)) == Decimal("125")
+        assert Decimal(str(sale.paid_amount_aed)) == Decimal("125")
+        # Fully paid: the customer owes nothing. The 25 handed back as change
+        # must not appear as a credit (that would be a positive balance).
+        assert Decimal(str(customer.balance)) == Decimal("0")
+
+    def test_a_fulfilled_sale_cannot_be_fulfilled_twice(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """SAL-76. The inventory guard is what stops a double deduction."""
+        from services.sale_service import SaleService
+
+        seller = _user(db_session, demo_tenant, slug="sal-ledger2", branch=demo_branch)
+        customer = self._customer(db_session, demo_tenant)
+        sale = self._sale(app, db_session, demo_tenant, demo_warehouse, customer, seller, stocked_product["product"])
+        with self._scope(app, demo_tenant), pytest.raises(ValueError):
+            SaleService.fulfill_sale(sale)
+
+    def test_cancelling_a_paid_sale_is_refused(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """SAL-77. Cancel cannot silently discard a confirmed payment."""
+        from services.sale_service import SaleService
+
+        seller = _user(db_session, demo_tenant, slug="sal-ledger3", branch=demo_branch)
+        customer = self._customer(db_session, demo_tenant)
+        sale = self._sale(
+            app,
+            db_session,
+            demo_tenant,
+            demo_warehouse,
+            customer,
+            seller,
+            stocked_product["product"],
+            payment={
+                "amount": Decimal("125"),
+                "payment_method": "cash",
+                "currency": "AED",
+                "exchange_rate": Decimal("1"),
+            },
+        )
+        with self._scope(app, demo_tenant), pytest.raises(ValueError):
+            SaleService.cancel_sale(sale)

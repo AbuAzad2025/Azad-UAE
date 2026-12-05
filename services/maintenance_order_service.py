@@ -1363,13 +1363,9 @@ class MaintenanceService:
         if total <= 0:
             raise ValueError(gettext("لا يمكن إغلاق أمر قيمته صفر"))
 
-        amount_to_collect = Decimal(str(amount_received if amount_received is not None else total))
-        if amount_to_collect < 0:
+        amount_to_collect = Decimal(str(amount_received)) if amount_received is not None else None
+        if amount_to_collect is not None and amount_to_collect < 0:
             raise ValueError(gettext("مبلغ القبض لا يمكن أن يكون سالباً"))
-        if payment_mode == "account" and amount_to_collect > 0:
-            # On account means no money changed hands: the balance stays open
-            # in the maintenance receivable. A receipt would be a fiction.
-            amount_to_collect = Decimal("0")
 
         # The deposit the customer already handed over is part of what has
         # been settled, so the cash collected now cannot exceed what is
@@ -1380,6 +1376,15 @@ class MaintenanceService:
         outstanding = total - settled
         if outstanding < 0:
             raise ValueError(gettext("المبلغ المحصّل مسبقاً يتجاوز إجمالي الفاتورة"))
+        # A blank amount means "collect what is still owed". Defaulting to the
+        # invoice total instead asked for more than the customer owed whenever a
+        # deposit was held, and the close was refused on its own default.
+        if amount_to_collect is None:
+            amount_to_collect = outstanding
+        if payment_mode == "account" and amount_to_collect > 0:
+            # On account means no money changed hands: the balance stays open
+            # in the maintenance receivable. A receipt would be a fiction.
+            amount_to_collect = Decimal("0")
         # A cashier rounding the cash handed over can leave a few fils over
         # the exact amount due. That small difference belongs to the
         # reception drawer, not to the customer's receivable: cap the amount

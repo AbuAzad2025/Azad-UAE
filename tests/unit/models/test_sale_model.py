@@ -135,6 +135,10 @@ class TestSalePaymentStatus:
         p.payment_confirmed = confirmed
         p.payment_method = method
         p.amount_aed = Decimal(str(amount))
+        # A pending cheque is only "pending money" while it has not been
+        # rejected; an unset MagicMock attribute is truthy and would make the
+        # model treat every mocked cheque as bounced.
+        p.rejection_reason = None
         return p
 
     def test_recalculate_paid(self):
@@ -244,7 +248,7 @@ class TestSalePaymentStatus:
     def test_pending_cheques_amount_exception_propagates(self):
         from models.sale import Sale
 
-        bad = MagicMock(payment_confirmed=False, payment_method="cheque")
+        bad = MagicMock(payment_confirmed=False, payment_method="cheque", rejection_reason=None)
         type(bad).amount_aed = property(lambda _self: (_ for _ in ()).throw(RuntimeError("bad")))
         sale = Sale()
         sale.payments = [bad]

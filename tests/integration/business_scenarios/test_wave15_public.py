@@ -301,3 +301,44 @@ class TestPUB20TheSeoFiles:
         """PUB-25."""
         body = client.get("/robots.txt").get_data(as_text=True)
         assert "Sitemap:" in body
+
+
+class TestPUB07RemainingPublicRules:
+    """PUB-07..09 and PUB-26..27. Donation bounds and the public shell."""
+
+    def test_a_donation_without_an_amount_is_refused(self, client, db_session):
+        """PUB-07. No amount is not a zero donation."""
+        _vault(db_session, donations_enabled=True, donation_page_enabled=True)
+        from models.donation import Donation
+
+        before = db_session.query(Donation).count()
+        resp = client.post("/donate/submit", data={})
+        assert resp.status_code in (200, 302)
+        assert db_session.query(Donation).count() == before, "a refused donation was still recorded"
+
+    def test_a_non_numeric_donation_is_refused(self, client, db_session):
+        """PUB-08."""
+        _vault(db_session, donations_enabled=True, donation_page_enabled=True)
+        from models.donation import Donation
+
+        before = db_session.query(Donation).count()
+        resp = client.post("/donate/submit", data={"amount": "abc"})
+        assert resp.status_code in (200, 302)
+        assert db_session.query(Donation).count() == before, "a refused donation was still recorded"
+
+    def test_the_support_alias_answers_when_donations_are_on(self, client, db_session):
+        """PUB-09. The alias and the page share one gate, both ways."""
+        _vault(db_session, donations_enabled=True, donation_page_enabled=True)
+        resp = client.get("/support-azad")
+        assert resp.status_code == 200
+
+    def test_an_unknown_public_path_is_not_found(self, client):
+        """PUB-26. A missing page is a 404, not a 500."""
+        assert client.get("/this-page-does-not-exist").status_code == 404
+
+    def test_the_language_switch_sets_the_session_language(self, client):
+        """PUB-27."""
+        resp = client.get("/language/set/en?next=/", follow_redirects=False)
+        assert resp.status_code == 302
+        with client.session_transaction() as sess:
+            assert sess.get("language") == "en"

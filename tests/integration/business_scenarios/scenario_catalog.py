@@ -325,7 +325,7 @@ WAVES: tuple[Wave, ...] = (
                 "conversion is a money path that must be idempotent",
             ),
         ),
-        delivered=False,
+        delivered=True,
     ),
     Wave(
         number=10,
@@ -460,7 +460,7 @@ WAVES: tuple[Wave, ...] = (
                 "a public donation must never be creditable to the wrong tenant",
             ),
         ),
-        delivered=False,
+        delivered=True,
     ),
     Wave(
         number=16,
@@ -509,7 +509,7 @@ WAVES: tuple[Wave, ...] = (
                 "maintenance consumes real stock and posts to its own GL sub-ledger",
             ),
         ),
-        delivered=False,
+        delivered=True,
     ),
     Wave(
         number=18,

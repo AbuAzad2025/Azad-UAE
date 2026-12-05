@@ -910,3 +910,20 @@ class TestSHOP67TheShape:
         """SHOP-86. A customer follows a parcel with an order number."""
         resp = client.get(f"/s/{shop['slug']}/track")
         assert resp.status_code in (200, 302), f"the track page answered {resp.status_code}"
+
+
+class TestSHOP87StorefrontLanguageAndOnSaleRule:
+    """SHOP-87..88. The language switch and the on-sale rule on the product page."""
+
+    def test_the_language_switch_redirects_to_the_requested_page(self, client, shop):
+        """SHOP-87. The switch is a redirect back to the page, not a dead link."""
+        target = f"/s/{shop['slug']}/"
+        resp = client.get(f"/language/set/en?next={target}", follow_redirects=False)
+        assert resp.status_code == 302
+        assert resp.headers["Location"].endswith(target)
+
+    def test_an_inactive_product_page_is_not_found(self, client, db_session, demo_tenant, shop):
+        """SHOP-88. The product page follows the same on-sale rule as the cart."""
+        hidden = _product(db_session, demo_tenant, active=False)
+        resp = client.get(f"/s/{shop['slug']}/p/{hidden.id}")
+        assert resp.status_code == 404, f"an inactive product answered {resp.status_code}"

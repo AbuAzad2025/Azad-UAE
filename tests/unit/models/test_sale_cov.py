@@ -35,6 +35,9 @@ def _pay(amount, confirmed=True, method="cash"):
     p.payment_confirmed = confirmed
     p.payment_method = method
     p.amount_aed = Decimal(str(amount))
+    # Explicit None: a pending cheque counts only while it is not rejected,
+    # and MagicMock's auto-attribute would otherwise read as a rejection.
+    p.rejection_reason = None
     return p
 
 

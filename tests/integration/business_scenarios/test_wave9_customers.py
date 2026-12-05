@@ -1328,3 +1328,357 @@ class TestCUS74PartnerDistributionWrites:
     def test_the_partner_list_needs_a_session(self, anonymous_route_guard):
         """CUS-77. A partner list is tenant commercial data."""
         anonymous_route_guard("GET", "/partners/")
+
+
+class TestCUS78LedgerReconciliation:
+    """CUS-78..90. The three counterparty ledgers agree with their GL controls.
+
+    Every scenario drives the real services on a tenant with its chart of
+    accounts and compares an independently derived expectation (the document
+    arithmetic) with the cached balance, the statement and the GL account.
+    """
+
+    @pytest.fixture
+    def demo_tenant(self, db_session, app):
+        from services.gl_service import GLService
+        from tests.factories import TenantFactory
+        from utils.tenanting import without_tenant_scope
+
+        tenant = TenantFactory(name=f"CUS Tenant {uuid.uuid4().hex[:8]}")
+        tenant.enable_tax = False
+        tenant.vat_country = "AE"
+        db_session.commit()
+        with app.app_context():
+            with without_tenant_scope():
+                GLService.ensure_core_accounts(tenant_id=tenant.id)
+            db_session.commit()
+        return tenant
+
+    def _scope(self, app, tenant):
+        import contextlib
+
+        from flask import g
+
+        @contextlib.contextmanager
+        def _ctx():
+            with app.test_request_context():
+                g.active_tenant_id = tenant.id
+                yield
+
+        return _ctx()
+
+    def _customer(self, db_session, tenant, *, ctype="regular"):
+        from models import Customer
+
+        row = Customer(
+            tenant_id=tenant.id,
+            name=f"CUS Probe {uuid.uuid4().hex[:8]}",
+            customer_type=ctype,
+            is_active=True,
+            balance=Decimal("0"),
+            total_purchases=Decimal("0"),
+        )
+        db_session.add(row)
+        db_session.flush()
+        return row
+
+    def _seller(self, db_session, tenant, branch):
+        return _user(db_session, tenant, slug="cus-ledger", permissions=[], branch=branch)
+
+    def _sale(self, app, db_session, tenant, branch, customer, product, seller, qty="5", price="25"):
+        from services.sale_service import SaleService
+
+        with self._scope(app, tenant):
+            sale = SaleService.create_sale(
+                customer=customer,
+                seller=seller,
+                lines_data=[
+                    {"product": product, "quantity": Decimal(qty), "discount_percent": 0, "unit_price": Decimal(price)}
+                ],
+                warehouse_id=branch["warehouse"],
+                currency="AED",
+                tax_rate=0,
+            )
+            db_session.flush()
+        return sale
+
+    def _statement(self, tenant, customer):
+        from services.customer_statement_service import CustomerStatementService
+
+        return CustomerStatementService.build_statement_context(
+            record_id=customer.id,
+            date_from=None,
+            date_to=None,
+            transaction_type="all",
+            default_currency="AED",
+            tenant_id=tenant.id,
+            branch_id=None,
+        )
+
+    def test_customer_balance_statement_and_gl_agree(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product, ledger
+    ):
+        """CUS-78. Sale minus receipt is the same number in all three views."""
+        from services.gl_service import GLService
+        from services.payment_service import PaymentService
+
+        seller = self._seller(db_session, demo_tenant, demo_branch)
+        customer = self._customer(db_session, demo_tenant)
+        product = stocked_product["product"]
+        self._sale(app, db_session, demo_tenant, {"warehouse": demo_warehouse.id}, customer, product, seller)
+        with self._scope(app, demo_tenant):
+            PaymentService.create_receipt(
+                {
+                    "customer_id": customer.id,
+                    "amount": Decimal("50"),
+                    "currency": "AED",
+                    "payment_method": "cash",
+                    "branch_id": demo_branch.id,
+                    "allocate_to_sales": {},
+                }
+            )
+            db_session.flush()
+        statement = self._statement(demo_tenant, customer)
+        ar_code = GLService.get_customer_credit_account(customer, branch_id=demo_branch.id, tenant_id=demo_tenant.id)
+        ar_gl = Decimal(str(ledger.balance(ar_code, demo_tenant.id)))
+        assert Decimal(str(customer.balance)) == Decimal(str(statement["final_balance"]))
+        assert Decimal(str(customer.balance)) == -ar_gl
+        assert Decimal(str(customer.balance)) == Decimal("-75.000")
+
+    def test_supplier_balance_matches_ap_gl(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product, ledger
+    ):
+        """CUS-79. Supplier balance is derived; AP GL must say the same."""
+        from services.gl_service import GLService
+        from services.payment_service import PaymentService
+        from services.purchase_service import PurchaseService
+        from tests.factories import SupplierFactory
+
+        seller = self._seller(db_session, demo_tenant, demo_branch)
+        supplier = SupplierFactory(tenant=demo_tenant)
+        db_session.flush()
+        with self._scope(app, demo_tenant):
+            PurchaseService.create_purchase(
+                user=seller,
+                supplier_data={"supplier_id": supplier.id},
+                lines_data=[
+                    {"product_id": stocked_product["product"].id, "quantity": Decimal("10"), "unit_cost": Decimal("10")}
+                ],
+                warehouse_id=demo_warehouse.id,
+                currency="AED",
+                tax_rate=0,
+            )
+            db_session.flush()
+            ap_code = GLService.get_account_code_for_concept("AP", branch_id=demo_branch.id, tenant_id=demo_tenant.id)
+            ap_after_purchase = Decimal(str(ledger.balance(ap_code, demo_tenant.id)))
+            PaymentService.create_payment(
+                {
+                    "supplier_id": supplier.id,
+                    "amount": Decimal("40"),
+                    "currency": "AED",
+                    "payment_method": "cash",
+                    "branch_id": demo_branch.id,
+                }
+            )
+            db_session.flush()
+            ap_after_payment = Decimal(str(ledger.balance(ap_code, demo_tenant.id)))
+        assert ap_after_purchase == Decimal("-100.0")
+        assert Decimal(str(supplier.get_balance_base())) == Decimal("60")
+        assert Decimal(str(supplier.get_balance_base())) == -ap_after_payment
+
+    def test_partner_statement_reverses_the_commission(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """CUS-80. A returned sale leaves no commission in the partner statement."""
+        from models import Partner, ProductPartner
+        from services.partner_service import PartnerService
+        from services.return_service import ReturnService
+
+        seller = self._seller(db_session, demo_tenant, demo_branch)
+        partner_customer = self._customer(db_session, demo_tenant, ctype="partner")
+        partner = Partner(
+            tenant_id=demo_tenant.id,
+            name=f"CUS Partner {uuid.uuid4().hex[:8]}",
+            customer_id=partner_customer.id,
+            is_active=True,
+            current_balance=Decimal("0"),
+        )
+        db_session.add(partner)
+        db_session.flush()
+        partner_customer.partner_id = partner.id
+        product = stocked_product["product"]
+        db_session.add(
+            ProductPartner(
+                tenant_id=demo_tenant.id,
+                product_id=product.id,
+                partner_customer_id=partner_customer.id,
+                percentage=Decimal("50"),
+            )
+        )
+        db_session.flush()
+        db_session.expire(product, ["partner_shares"])
+        sale = self._sale(
+            app, db_session, demo_tenant, {"warehouse": demo_warehouse.id}, partner_customer, product, seller
+        )
+        with self._scope(app, demo_tenant):
+            ReturnService.create_return(
+                sale.id,
+                [{"sale_line_id": sale.lines[0].id, "quantity": Decimal("5"), "condition": "good"}],
+                user=seller,
+            )
+            db_session.flush()
+        today = datetime.now(UTC).date()
+        statement = PartnerService.get_partner_statement(partner.id, today, today)
+        assert statement["closing_balance"] == 0.0
+        assert statement["net_movement"] == 0.0
+        assert Decimal(str(partner.current_balance)) == Decimal("0")
+
+    def test_cross_tenant_customer_link_is_refused(self, db_session, demo_tenant):
+        """CUS-81. Identity linking may never cross a tenant boundary."""
+        from services.customer_linking_service import CustomerLinkingError, link_existing_customer
+        from tests.factories import SupplierFactory, TenantFactory
+
+        supplier = SupplierFactory(tenant=demo_tenant)
+        other = TenantFactory(name=f"CUS Other {uuid.uuid4().hex[:8]}")
+        db_session.commit()
+        foreign_customer = self._customer(db_session, other)
+        with pytest.raises(CustomerLinkingError):
+            link_existing_customer(supplier, foreign_customer.id)
+
+    def test_statement_contains_only_its_own_customer(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """CUS-82. One customer's statement never carries another's documents."""
+        seller = self._seller(db_session, demo_tenant, demo_branch)
+        first = self._customer(db_session, demo_tenant)
+        second = self._customer(db_session, demo_tenant)
+        product = stocked_product["product"]
+        sale_first = self._sale(app, db_session, demo_tenant, {"warehouse": demo_warehouse.id}, first, product, seller)
+        sale_second = self._sale(
+            app, db_session, demo_tenant, {"warehouse": demo_warehouse.id}, second, product, seller
+        )
+        statement = self._statement(demo_tenant, first)
+        references = {row["reference"] for row in statement["transactions"] if row["type"] == "sale"}
+        assert sale_first.sale_number in references
+        assert sale_second.sale_number not in references
+
+    def test_payment_direction_is_validated(self, db_session, demo_tenant):
+        """CUS-83. An incoming payment cannot be attached to a purchase."""
+        from models import Payment
+
+        with pytest.raises(ValueError):
+            db_session.add(
+                Payment(
+                    tenant_id=demo_tenant.id,
+                    payment_number=f"PAY-CUS-{uuid.uuid4().hex[:8]}",
+                    payment_type="sale_payment",
+                    direction="outgoing",
+                    sale_id=1,
+                    amount=Decimal("1"),
+                    currency="AED",
+                    exchange_rate=Decimal("1"),
+                    base_currency="AED",
+                    amount_aed=Decimal("1"),
+                    payment_method="cash",
+                )
+            )
+            db_session.flush()
+        db_session.rollback()
+
+    def test_type_filter_keeps_the_closing_balance(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """CUS-84. Filtering the display rows must not change the balance."""
+        seller = self._seller(db_session, demo_tenant, demo_branch)
+        customer = self._customer(db_session, demo_tenant)
+        product = stocked_product["product"]
+        self._sale(app, db_session, demo_tenant, {"warehouse": demo_warehouse.id}, customer, product, seller)
+        all_rows = self._statement(demo_tenant, customer)
+        from services.customer_statement_service import CustomerStatementService
+
+        sale_only = CustomerStatementService.build_statement_context(
+            record_id=customer.id,
+            date_from=None,
+            date_to=None,
+            transaction_type="sale",
+            default_currency="AED",
+            tenant_id=demo_tenant.id,
+            branch_id=None,
+        )
+        assert sale_only["final_balance"] == all_rows["final_balance"]
+
+    def test_a_customer_without_history_starts_at_zero(self, db_session, demo_tenant):
+        """CUS-85. No documents means no balance, not a cached leftover."""
+        customer = self._customer(db_session, demo_tenant)
+        statement = self._statement(demo_tenant, customer)
+        assert statement["final_balance"] == 0.0
+        assert statement["transactions"] == []
+
+    def test_classification_follows_total_purchases(self, db_session, demo_tenant):
+        """CUS-86. The derived class is a function of the purchase total."""
+        customer = self._customer(db_session, demo_tenant)
+        customer.total_purchases = Decimal("60000")
+        customer.update_classification()
+        assert customer.customer_classification == "premium"
+        customer.total_purchases = Decimal("120000")
+        customer.update_classification()
+        assert customer.customer_classification == "vip"
+
+    def test_adjust_balance_is_signed_and_cumulative(self, db_session, demo_tenant):
+        """CUS-87. Positive is credit, negative is receivable, and they add up."""
+        customer = self._customer(db_session, demo_tenant)
+        customer.adjust_balance(Decimal("10"))
+        customer.adjust_balance(Decimal("-4"))
+        assert Decimal(str(customer.balance)) == Decimal("6")
+
+    def test_partner_statement_without_ledger_uses_the_cached_balance(self, db_session, demo_tenant):
+        """CUS-88. An empty ledger is the one case the cache is the closing figure."""
+        from models import Partner
+        from services.partner_service import PartnerService
+
+        partner = Partner(
+            tenant_id=demo_tenant.id,
+            name=f"CUS Empty {uuid.uuid4().hex[:8]}",
+            is_active=True,
+            current_balance=Decimal("12"),
+        )
+        db_session.add(partner)
+        db_session.commit()
+        today = datetime.now(UTC).date()
+        statement = PartnerService.get_partner_statement(partner.id, today, today)
+        assert statement["closing_balance"] == 12.0
+
+    def test_supplier_without_purchases_has_zero_balance(self, db_session, demo_tenant):
+        """CUS-89. The derived supplier balance starts from nothing."""
+        from tests.factories import SupplierFactory
+
+        supplier = SupplierFactory(tenant=demo_tenant)
+        db_session.flush()
+        assert Decimal(str(supplier.get_balance_base())) == Decimal("0")
+
+    def test_unallocated_receipt_remainder_appears_once(
+        self, app, db_session, demo_tenant, demo_branch, demo_warehouse, stocked_product
+    ):
+        """CUS-90. A receipt over the invoice is one credit of the remainder."""
+        from services.payment_service import PaymentService
+
+        seller = self._seller(db_session, demo_tenant, demo_branch)
+        customer = self._customer(db_session, demo_tenant)
+        product = stocked_product["product"]
+        sale = self._sale(app, db_session, demo_tenant, {"warehouse": demo_warehouse.id}, customer, product, seller)
+        with self._scope(app, demo_tenant):
+            PaymentService.create_receipt(
+                {
+                    "customer_id": customer.id,
+                    "amount": Decimal("200"),
+                    "currency": "AED",
+                    "payment_method": "cash",
+                    "branch_id": demo_branch.id,
+                    "allocate_to_sales": {sale.id: Decimal("125")},
+                }
+            )
+            db_session.flush()
+        statement = self._statement(demo_tenant, customer)
+        # 125 settles the invoice, the 75 remainder is one customer credit.
+        assert Decimal(str(customer.balance)) == Decimal("75")
+        assert Decimal(str(statement["final_balance"])) == Decimal("75")
