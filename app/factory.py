@@ -24,7 +24,12 @@ from flask import (
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
-from app.bootstrap import _truthy, assert_runtime_role_least_privilege, run_boot_provisioning
+from app.bootstrap import (
+    _truthy,
+    assert_runtime_role_least_privilege,
+    run_boot_provisioning,
+    verify_schema_revision,
+)
 from app.context import register_context_processors
 from app.handlers import register_error_handlers
 from app.integrity import _is_migration_command, run_system_integrity_check
@@ -197,6 +202,16 @@ def create_app(config_class=Config) -> Flask:
     # check failure raises and prevents production startup.
     with app.app_context():
         assert_runtime_role_least_privilege()
+
+    # Production fail-closed: never serve a database whose schema is not this
+    # tree's migration head. Same rule as the runtime-role check above: this is
+    # mandatory, so SKIP_BOOT_PROVISIONING / SKIP_SYSTEM_INTEGRITY must not
+    # bypass it (migration commands are exempt inside the guard itself).
+    if not verify_schema_revision():
+        raise RuntimeError(
+            "Database schema revision does not match this code; refusing to start. "
+            "Run 'flask db upgrade' with the migration role first."
+        )
 
     # Opt-in N+1 profiler (QUERY_PROFILE=1). Off by default and inert when off.
     if os.environ.get("QUERY_PROFILE", "").strip().lower() in {"1", "true", "yes", "on"}:

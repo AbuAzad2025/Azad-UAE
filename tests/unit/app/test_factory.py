@@ -315,3 +315,21 @@ class TestFactoryRoutes:
                     if func.__name__ == "before_request":
                         with pytest.raises(TenantIsolationError):
                             func()
+
+
+class TestSchemaRevisionStartupGuard:
+    def test_schema_revision_mismatch_refuses_startup(self, monkeypatch):
+        """The guard is wired into create_app, not merely defined.
+
+        It runs after extension init; a mismatch must abort the boot instead of
+        letting the application serve models the database cannot satisfy.
+        """
+        monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
+        with pytest.raises(RuntimeError, match="schema revision"):
+            with _minimal_app([patch("app.factory.verify_schema_revision", return_value=False)]):
+                pass
+
+    def test_matching_schema_revision_allows_startup(self, monkeypatch):
+        monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
+        with _minimal_app([patch("app.factory.verify_schema_revision", return_value=True)]) as app:
+            assert app is not None

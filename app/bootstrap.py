@@ -168,6 +168,62 @@ def verify_schema() -> bool:
         return False
 
 
+def code_schema_head() -> str | None:
+    """The Alembic head declared by the migrations in this tree."""
+    from alembic.config import Config as AlembicConfig
+    from alembic.script import ScriptDirectory
+
+    migrations = Path(current_app.root_path).parent / "migrations"
+    cfg = AlembicConfig(str(migrations / "alembic.ini"))
+    cfg.set_main_option("script_location", str(migrations))
+    return ScriptDirectory.from_config(cfg).get_current_head()
+
+
+def _database_schema_revision() -> str | None:
+    """The revision the connected database records, or None when unversioned."""
+    from sqlalchemy import text
+
+    from extensions import db
+
+    with db.engine.connect() as conn:
+        return conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
+
+
+def verify_schema_revision() -> bool:
+    """Fail-closed compatibility guard between this code and the database schema.
+
+    A direct start must never serve a database whose Alembic revision is not
+    this tree's head: the models would query columns the schema does not have
+    (``payments.return_id`` is exactly such a column). ``flask db upgrade`` and
+    ``flask db downgrade`` - run with the dedicated migration role - stay the
+    authorized way to change the schema, and non-production environments are
+    exempt.
+
+    Deliberately independent of ``SKIP_SYSTEM_INTEGRITY`` and
+    ``SKIP_BOOT_PROVISIONING``: a boot-skip flag must not be able to disable
+    this check. A connection failure is a refusal too - an unverifiable schema
+    is not a compatible one.
+    """
+    if _is_migration_command() or not _is_production():
+        return True
+    try:
+        expected = code_schema_head()
+        actual = _database_schema_revision()
+    except Exception as exc:
+        current_app.logger.critical("bootstrap: schema revision could not be verified: %s", exc)
+        return False
+    if not expected or str(actual or "") != str(expected):
+        current_app.logger.critical(
+            "bootstrap: SCHEMA REVISION MISMATCH - database=%s code=%s. "
+            "Run 'flask db upgrade' with the migration role before starting.",
+            actual,
+            expected,
+        )
+        return False
+    current_app.logger.info("bootstrap: schema revision matches the code (%s)", expected)
+    return True
+
+
 _RUNTIME_ROLE_ATTRS = ("superuser", "createdb", "createrole", "replication", "bypassrls")
 
 
