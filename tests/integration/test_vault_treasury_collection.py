@@ -226,6 +226,9 @@ class TestFeeCollectionReal:
 
         with app.app_context():
             fee = db_session.get(AzadPlatformFee, fid)
+            # Confirmation moves a settled fee to paid (the settled-only
+            # filter is what makes the second confirmation a no-op); the
+            # stored value is "paid", never "settled".
             assert fee.status == "paid"
             assert fee.collected_at is not None
             assert fee.confirmed_by == owner.id
