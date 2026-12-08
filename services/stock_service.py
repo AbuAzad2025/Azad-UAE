@@ -1349,10 +1349,11 @@ class StockService:
             # Unit tests drive this with a stubbed session and no bound engine;
             # they exercise the ORM branch, which is what they mock anyway.
             dialect_name = ""
-        if dialect_name == "postgresql":
+        product_id = getattr(product, "id", None)
+        if dialect_name == "postgresql" and isinstance(product_id, int):
             db.session.execute(
                 text("SELECT id FROM products WHERE id = :product_id FOR NO KEY UPDATE"),
-                {"product_id": product.id},
+                {"product_id": product_id},
             )
             return
         db.session.query(Product).filter(Product.id == product.id).with_for_update().first()
