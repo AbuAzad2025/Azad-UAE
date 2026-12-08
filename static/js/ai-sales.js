@@ -386,17 +386,16 @@ $(document).ready(() => {
 	// The form is marked with data-unsaved-guard; a normal submit disables the
 	// prompt so it never fires on the navigation the user just requested.
 	$("form[data-unsaved-guard]").each(function () {
-		const form = this;
 		let submitted = false;
 		const snapshot = () => {
-			const data = new FormData(form);
+			const data = new FormData(this);
 			return Array.from(data.entries())
 				.map(([key, value]) => `${key}=${value}`)
 				.sort()
 				.join("|");
 		};
 		const initial = snapshot();
-		form.addEventListener("submit", () => {
+		this.addEventListener("submit", () => {
 			submitted = true;
 		});
 		window.addEventListener("beforeunload", (e) => {
