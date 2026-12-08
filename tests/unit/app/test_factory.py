@@ -333,3 +333,18 @@ class TestSchemaRevisionStartupGuard:
         monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
         with _minimal_app([patch("app.factory.verify_schema_revision", return_value=True)]) as app:
             assert app is not None
+
+    def test_guard_runs_inside_an_app_context(self, monkeypatch):
+        """The guard reads current_app, so the call site must provide one."""
+        monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
+        seen = {}
+
+        def fake_guard():
+            from flask import has_app_context
+
+            seen["has_context"] = has_app_context()
+            return True
+
+        with _minimal_app([patch("app.factory.verify_schema_revision", side_effect=fake_guard)]):
+            pass
+        assert seen["has_context"] is True
