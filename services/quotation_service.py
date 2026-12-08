@@ -197,30 +197,7 @@ class QuotationService:
         # Conversion produces a draft, not a reservation. When a warehouse is
         # selected, reject already-unfulfillable quantities, but still enforce
         # stock at fulfillment because it may change after this check.
-        if quotation.warehouse_id is not None:
-            from services.stock_service import StockService
-            from utils.branching import get_accessible_warehouses_query
-
-            warehouse = (
-                get_accessible_warehouses_query(user)
-                .filter_by(id=quotation.warehouse_id, tenant_id=quotation.tenant_id)
-                .first()
-            )
-            if warehouse is None:
-                raise ValueError(gettext("المستودع المحدد غير متاح."))
-            quantities = {}
-            for line in quotation.lines:
-                quantities[line.product_id] = quantities.get(line.product_id, Decimal("0")) + Decimal(
-                    str(line.quantity or 0)
-                )
-            for product_id, required in quantities.items():
-                available = StockService.get_product_stock(product_id, warehouse_id=quotation.warehouse_id, user=user)
-                if Decimal(str(available or 0)) < required:
-                    raise ValueError(
-                        gettext(
-                            f"المخزون غير كافٍ لتحويل العرض: منتج #{product_id} مطلوب {required} والمتاح {available}."
-                        )
-                    )
+        cls._assert_warehouse_stock(quotation, user)
 
         from models import Sale, SaleLine
 
@@ -266,6 +243,35 @@ class QuotationService:
         quotation.sale_id = sale.id
         db.session.flush()
         return sale
+
+    @staticmethod
+    def _assert_warehouse_stock(quotation, user):
+        """Reject a conversion whose selected warehouse cannot cover it."""
+        if quotation.warehouse_id is None:
+            return
+
+        from services.stock_service import StockService
+        from utils.branching import get_accessible_warehouses_query
+
+        warehouse = (
+            get_accessible_warehouses_query(user)
+            .filter_by(id=quotation.warehouse_id, tenant_id=quotation.tenant_id)
+            .first()
+        )
+        if warehouse is None:
+            raise ValueError(gettext("المستودع المحدد غير متاح."))
+
+        quantities = {}
+        for line in quotation.lines:
+            quantities[line.product_id] = quantities.get(line.product_id, Decimal("0")) + Decimal(
+                str(line.quantity or 0)
+            )
+        for product_id, required in quantities.items():
+            available = StockService.get_product_stock(product_id, warehouse_id=quotation.warehouse_id, user=user)
+            if Decimal(str(available or 0)) < required:
+                raise ValueError(
+                    gettext(f"المخزون غير كافٍ لتحويل العرض: منتج #{product_id} مطلوب {required} والمتاح {available}.")
+                )
 
     @classmethod
     def duplicate_quotation(cls, quotation, user):

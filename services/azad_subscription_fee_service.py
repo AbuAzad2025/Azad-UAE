@@ -87,13 +87,33 @@ class AzadSubscriptionFeeService:
         from utils.tax_settings import _resolve_main_branch
 
         branch_id = _resolve_main_branch(tenant_id)
+        cls._post_accrual_gl(
+            fee=fee,
+            amount=amount,
+            fee_type=fee_type,
+            tenant_id=int(tenant_id),
+            branch_id=branch_id,
+        )
+        fee.gl_posted = True
+        fee.gl_posted_at = datetime.now(UTC)
+        current_app.logger.info(
+            "Subscription fee accrued: tenant=%s type=%s amount=%s",
+            tenant_id,
+            fee_type,
+            amount,
+        )
+        return fee
+
+    @staticmethod
+    def _post_accrual_gl(*, fee, amount, fee_type, tenant_id, branch_id):
+        """Post the subscription accrual: Dr expense / Cr Azad payable."""
         post_or_fail(
             [
                 {
                     "account": GLService.get_account_code_for_concept(
                         "AZAD_SUBSCRIPTION_EXPENSE",
                         branch_id=branch_id,
-                        tenant_id=int(tenant_id),
+                        tenant_id=tenant_id,
                     ),
                     "concept_code": "AZAD_SUBSCRIPTION_EXPENSE",
                     "debit": amount,
@@ -103,7 +123,7 @@ class AzadSubscriptionFeeService:
                     "account": GLService.get_account_code_for_concept(
                         "AZAD_PLATFORM_PAYABLE",
                         branch_id=branch_id,
-                        tenant_id=int(tenant_id),
+                        tenant_id=tenant_id,
                     ),
                     "concept_code": "AZAD_PLATFORM_PAYABLE",
                     "credit": amount,
@@ -115,18 +135,9 @@ class AzadSubscriptionFeeService:
             reference_id=fee.id,
             exchange_rate=Decimal("1"),
             branch_id=branch_id,
-            tenant_id=int(tenant_id),
-            idempotency_key=f"azad-subscription-accrual:{int(tenant_id)}:{fee.id}",
+            tenant_id=tenant_id,
+            idempotency_key=f"azad-subscription-accrual:{tenant_id}:{fee.id}",
         )
-        fee.gl_posted = True
-        fee.gl_posted_at = datetime.now(UTC)
-        current_app.logger.info(
-            "Subscription fee accrued: tenant=%s type=%s amount=%s",
-            tenant_id,
-            fee_type,
-            amount,
-        )
-        return fee
 
     @classmethod
     def record_payment(
