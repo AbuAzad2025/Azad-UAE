@@ -38,7 +38,7 @@ from utils.api_response import success_response
 from utils.auth_helpers import is_global_owner_user
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import ErrorCategory, refuse
+from utils.error_messages import ErrorCategory, refuse, safe_error
 from utils.feature_guards import install_feature_gate
 from utils.tenanting import get_active_tenant_id, tenant_query
 
@@ -756,7 +756,7 @@ def link_identity_customer(id):
             customer_linking_service.link_existing_customer(partner, raw)
         flash(gettext("تم ربط العميل بنجاح."), "success")
     except customer_linking_service.CustomerLinkingError as exc:
-        flash(gettext("تعذّر ربط العميل: %(error)s", error=str(exc)), "danger")
+        flash(gettext("تعذّر ربط العميل: %(error)s", error=safe_error(exc, context=__name__)), "danger")
     return redirect(url_for("partners.view", id=id))
 
 
@@ -777,7 +777,7 @@ def create_linked_identity_customer(id):
             customer_linking_service.create_linked_customer(partner, name=name)
         flash(gettext("تم إنشاء عميل مرتبط بنجاح."), "success")
     except customer_linking_service.CustomerLinkingError as exc:
-        flash(gettext("تعذّر إنشاء العميل المرتبط: %(error)s", error=str(exc)), "danger")
+        flash(gettext("تعذّر إنشاء العميل المرتبط: %(error)s", error=safe_error(exc, context=__name__)), "danger")
     return redirect(url_for("partners.view", id=id))
 
 

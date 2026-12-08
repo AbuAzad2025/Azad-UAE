@@ -1291,6 +1291,11 @@ def delete_receipt(**kwargs):
             receipt_entries_reversed = False
             if receipt.source_type == "sale" and receipt.source_id:
                 sale = PaymentService.get_sale_for_receipt(receipt)
+                if sale is None:
+                    # The receipt claims a sale that cannot be loaded: the
+                    # reversal cannot be proven complete, so the receipt is
+                    # archived instead of purged (its history survives).
+                    has_links = True
                 if sale:
                     # The invoice was settled by the allocation records, each
                     # carrying the historical receivable at the sale's frozen

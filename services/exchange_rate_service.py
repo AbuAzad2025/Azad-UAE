@@ -670,12 +670,16 @@ class ExchangeRateService:
             # poisoning the caller's money transaction: only the rate write
             # is rolled back, never the sale/checkout around it.
             with db.session.begin_nested():
+                # The unique key is (tenant, pair, effective_date) - it does
+                # NOT include source, so the lookup must not either: filtering
+                # by source let two threads with different sources both miss
+                # the row and both insert, and the loser died on the unique
+                # constraint.
                 existing = ExchangeRateRecord.query.filter_by(
                     tenant_id=tenant_id,
                     from_currency=from_currency,
                     to_currency=to_currency,
                     effective_date=today,
-                    source=source,
                 ).first()
                 if existing:
                     existing.rate = Decimal(str(rate))

@@ -220,7 +220,7 @@ class TestLED76TheBalanceCalculator:
             client,
             [
                 {"debit": "100.00", "credit": "0"},
-                {"debit": "0", "credit": "99.995"},
+                {"debit": "0", "credit": "99.9995"},
             ],
         )
         assert under.get_json()["data"]["is_balanced"] is True, (

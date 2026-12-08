@@ -5,6 +5,8 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 def test_cash_flow_generate_with_string_dates_and_branch():
     from services.cash_flow_service import CashFlowService
@@ -116,10 +118,9 @@ def test_celery_tasks_production_branches():
     from services.celery_tasks import generate_monthly_report, run_inventory_reconciliation
 
     # generate_monthly_report is safety-guarded no-op (should return disabled)
-    with patch("services.celery_tasks.current_app"):
-        result = generate_monthly_report(1, 2026)
-        assert result["success"] is False
-        assert "Disabled" in result["error"]
+    result = generate_monthly_report(1, 2026)
+    assert result["success"] is False
+    assert "Disabled" in result["error"]
 
     # run_inventory_reconciliation with mocked DB and service
     with (
@@ -218,12 +219,14 @@ def test_cheque_accounting_integration_branches():
         patch("services.cheque_accounting_integration.process_cheque_clear") as mock_clear,
         patch("services.cheque_accounting_integration.db"),
         patch("services.cheque_accounting_integration.ChequeAccountingIntegration._scoped_entries") as mock_scoped,
-        patch("services.cheque_accounting_integration.get_system_default_currency", return_value="AED"),
+        patch("services.cheque_accounting_integration.resolve_tenant_base_currency", return_value="AED"),
     ):
         mock_q.get_or_404.return_value = mock_cheque_fx
-        mock_scoped.return_value.order_by.return_value.first.return_value = None  # Dummy entry branch 107
-        entry = ChequeAccountingIntegration.clear_cheque(12, exchange_gain_loss=10)
-        assert entry.entry_number == "—"  # Dummy
+        mock_scoped.return_value.order_by.return_value.first.return_value = None  # branch 107
+        # A clearing entry that cannot be found must be refused, never
+        # reported as a successful clearance with a dummy entry.
+        with pytest.raises(Exception, match="Clearing journal entry was not created"):
+            ChequeAccountingIntegration.clear_cheque(12, exchange_gain_loss=10)
         mock_clear.assert_called_once()
 
     # Bounce branch

@@ -86,7 +86,7 @@ class TestPaymentsCovAUnpaidSalesNoBranch:
     """Arc 116->118: _scoped_customer_unpaid_sales with branch_id None."""
 
     def test_customer_balance_no_branch_scope(self, payments_cov_a_client):
-        customer = SimpleNamespace(id=7, name="NoBranch Customer")
+        customer = SimpleNamespace(id=7, name="NoBranch Customer", tenant_id=1)
         sale = SimpleNamespace(
             id=11,
             sale_number="S-11",
@@ -95,6 +95,7 @@ class TestPaymentsCovAUnpaidSalesNoBranch:
             balance_due=Decimal("200"),
             exchange_rate=Decimal("1"),
             currency="AED",
+            tenant_id=1,
         )
 
         def tenant_query_side(model):

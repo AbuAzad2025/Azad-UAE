@@ -13,7 +13,12 @@ $(document).ready(() => {
 		if (window.AzadUtils && typeof window.AzadUtils.escapeHtml === "function") {
 			return window.AzadUtils.escapeHtml(v);
 		}
-		return String(v == null ? "" : v);
+		return String(v == null ? "" : v)
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			.replace(/"/g, "&quot;")
+			.replace(/'/g, "&#39;");
 	}
 
 	// Server/AI numbers are untrusted: toFixed() on a string or null used to

@@ -599,10 +599,12 @@
     {% if supplier.customer_id %}
       <p class="mb-2">{{ t('تم ربط عميل.') }}</p>
       <form method="post" action="{{ url_for('suppliers.unlink_customer', id=supplier.id) }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-outline-secondary btn-sm">{{ t('إلغاء ربط العميل') }}</button>
       </form>
     {% else %}
       <form method="post" action="{{ url_for('suppliers.link_customer', id=supplier.id) }}" class="mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label class="form-label" for="supplier-link-customer-id">{{ t('ربط بعميل موجود') }}</label>
         <div class="input-group">
           <input type="number" min="1" name="customer_id" id="supplier-link-customer-id" class="form-control" required>
@@ -610,6 +612,7 @@
         </div>
       </form>
       <form method="post" action="{{ url_for('suppliers.create_linked_customer', id=supplier.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label class="form-label" for="supplier-new-linked-customer-name">{{ t('إنشاء عميل مرتبط') }}</label>
         <div class="input-group">
           <input type="text" name="name" id="supplier-new-linked-customer-name" class="form-control" required>

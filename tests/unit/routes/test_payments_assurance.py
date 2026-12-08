@@ -632,9 +632,11 @@ class TestArchiveRestoreDeleteAssurance:
             patch("routes.payments.tenant_get_or_404", return_value=receipt),
             patch("utils.decorators.branch_scope_id", return_value=None),
             patch("models.Sale") as sale_model,
+            patch("models.Payment") as payment_model,
             patch("routes.payments.db.session") as session,
         ):
             sale_model.query.filter_by.return_value.first.return_value = sale
+            payment_model.query.filter.return_value.all.return_value = []
             session.commit = MagicMock()
             resp = payments_client.post("/payments/receipts/1/delete", follow_redirects=False)
         assert resp.status_code == 302
@@ -859,9 +861,11 @@ class TestPaymentsGapCoverage:
             patch("routes.payments.tenant_get_or_404", return_value=receipt),
             patch("utils.decorators.branch_scope_id", return_value=None),
             patch("models.Sale") as sale_model,
+            patch("models.Payment") as payment_model,
             patch("routes.payments.db.session") as session,
         ):
             sale_model.query.filter_by.return_value.first.return_value = sale
+            payment_model.query.filter.return_value.all.return_value = []
             session.commit = MagicMock()
             resp = payments_client.post("/payments/receipts/1/delete", follow_redirects=False)
         assert resp.status_code == 302
@@ -1178,9 +1182,11 @@ class TestPaymentsFinalGaps:
             patch("routes.payments.tenant_get_or_404", return_value=receipt),
             patch("utils.decorators.branch_scope_id", return_value=None),
             patch("models.Sale") as sale_model,
+            patch("models.Payment") as payment_model,
             patch("routes.payments.db.session") as session,
         ):
             sale_model.query.filter_by.return_value.first.return_value = sale
+            payment_model.query.filter.return_value.all.return_value = []
             session.commit = MagicMock()
             resp = payments_client.post("/payments/receipts/1/delete", follow_redirects=False)
         assert resp.status_code == 302

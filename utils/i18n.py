@@ -9398,6 +9398,18 @@ TRANSLATIONS = {
         "ar": '✅ تم حذف العميل "%(name)s" نهائياً!',
         "en": '✅ Customer "%(name)s" has been permanently deleted!',
     },
+    "إلغاء ربط العميل": {"ar": "إلغاء ربط العميل", "en": "Unlink customer"},
+    "إنشاء عميل مرتبط": {"ar": "إنشاء عميل مرتبط", "en": "Create linked customer"},
+    "استرداد نقدي": {"ar": "استرداد نقدي", "en": "Cash refund"},
+    "الأصول الثابتة": {"ar": "الأصول الثابتة", "en": "Fixed assets"},
+    "الإرساليات": {"ar": "الإرساليات", "en": "Shipments"},
+    "الشركاء": {"ar": "الشركاء", "en": "Partners"},
+    "الصيانة": {"ar": "الصيانة", "en": "Maintenance"},
+    "تتبع الضمان": {"ar": "تتبع الضمان", "en": "Warranty tracking"},
+    "تكاملات مخصصة": {"ar": "تكاملات مخصصة", "en": "Custom integrations"},
+    "تم ربط عميل.": {"ar": "تم ربط عميل.", "en": "Customer linked."},
+    "ربط بعميل موجود": {"ar": "ربط بعميل موجود", "en": "Link to an existing customer"},
+    "عميل مرتبط (اختياري)": {"ar": "عميل مرتبط (اختياري)", "en": "Linked customer (optional)"},
 }
 
 

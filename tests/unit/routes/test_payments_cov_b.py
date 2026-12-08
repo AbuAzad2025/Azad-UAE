@@ -254,7 +254,7 @@ class TestPaymentsCovBCreatePaymentCard:
                 return_value=Decimal("1"),
             ),
             patch("utils.helpers.generate_number", return_value="PAY-1001"),
-            patch("routes.payments.resolve_tenant_base_currency", return_value="AED"),
+            patch("utils.currency_utils.resolve_tenant_base_currency", return_value="AED"),
             patch("routes.payments.get_active_tenant_id", return_value=1),
             patch("routes.payments.get_system_default_currency", return_value="AED"),
             patch("routes.payments.post_or_fail"),

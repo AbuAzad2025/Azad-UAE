@@ -721,7 +721,7 @@ def link_customer(id):
             customer_linking_service.link_existing_customer(supplier, raw)
         flash(gettext("تم ربط العميل بنجاح."), "success")
     except customer_linking_service.CustomerLinkingError as exc:
-        flash(gettext("تعذّر ربط العميل: %(error)s", error=str(exc)), "danger")
+        flash(gettext("تعذّر ربط العميل: %(error)s", error=safe_error(exc, context=__name__)), "danger")
     return redirect(url_for("suppliers.view", id=id))
 
 
@@ -744,7 +744,7 @@ def create_linked_customer(id):
             customer_linking_service.create_linked_customer(supplier, name=name)
         flash(gettext("تم إنشاء عميل مرتبط بنجاح."), "success")
     except customer_linking_service.CustomerLinkingError as exc:
-        flash(gettext("تعذّر إنشاء العميل المرتبط: %(error)s", error=str(exc)), "danger")
+        flash(gettext("تعذّر إنشاء العميل المرتبط: %(error)s", error=safe_error(exc, context=__name__)), "danger")
     return redirect(url_for("suppliers.view", id=id))
 
 
