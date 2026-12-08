@@ -6,8 +6,6 @@ public (and selected private) names so every historical import path keeps
 working while there is a single source of truth.
 """
 
-import logging
-
 from ai_knowledge.knowledge import (
     automotive_ecu_knowledge as _automotive_ecu_knowledge,
 )
@@ -55,21 +53,25 @@ from ai_knowledge.knowledge.tax_customs_knowledge import (
     get_tax_info,  # noqa: F401
 )
 
-logger = logging.getLogger(__name__)
-
-# Re-export every name from the live knowledge modules so this module stays a
-# transparent alias. Underscore-prefixed implementation details that callers or
-# tests reference (e.g. the ECU singleton) are included as well.
-for _mod in (
+# Delegate to the live knowledge modules instead of snapshotting them: a
+# copied module global goes stale the moment the source mutates it (the ECU
+# singleton is created on first use), and the alias would then hand out a
+# different object than the module it claims to mirror.
+_MODULES = (
     _company_info,
     _customs,
     _tax_customs_knowledge,
     _parts_knowledge,
     _automotive_ecu_knowledge,
     _system_knowledge,
-):
-    for _name, _value in vars(_mod).items():
-        if not _name.startswith("__"):
-            globals()[_name] = _value
+)
 
-__all__ = sorted(n for n in globals() if not n.startswith("__") and n not in {"logger", "os", "logging"})
+
+def __getattr__(name):
+    for _mod in _MODULES:
+        if name in vars(_mod):
+            return vars(_mod)[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__all__ = sorted({_name for _mod in _MODULES for _name in vars(_mod) if not _name.startswith("_")})
