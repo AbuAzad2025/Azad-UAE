@@ -101,6 +101,11 @@ def test_platform_owner_can_provision_users_beyond_tenant_quota(owner_client, db
     sample_tenant.max_users = 1
     db_session.commit()
 
+    # Earlier tests in the slice can leave a deleted instance in the shared
+    # scoped session; adding a new User then raises InvalidRequestError before
+    # the route does anything. Start the request from a clean session.
+    db_session.remove()
+
     username = _slug("op")
     resp = owner_client.post(
         "/owner/users/create",
