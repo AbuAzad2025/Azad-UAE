@@ -1030,7 +1030,9 @@ def _owner_route_patches(mock_db=None, **overrides):
         # ── Propagate ALL patched routes.owner attributes to submodules ──
         # Submodules do `from routes.owner import X` at module load time,
         # creating local references. Patching routes.owner.X doesn't affect
-        # those local references. Explicitly overwrite them.
+        # those local references. Explicitly overwrite them - and put them
+        # back on exit: an unrestored overwrite leaks the mock into every
+        # later test in the process.
         import routes.owner as _own_mod
 
         _owner_names = {
@@ -1038,6 +1040,7 @@ def _owner_route_patches(mock_db=None, **overrides):
             for name_str, _ in patches
             if name_str.startswith("routes.owner.") and name_str.count(".") == 2
         }
+        _propagated = []
         for _sn in (
             "core",
             "tenants",
@@ -1054,9 +1057,14 @@ def _owner_route_patches(mock_db=None, **overrides):
             _sd = vars(_sm)
             for _an in _owner_names:
                 if _an in _sd:
+                    _propagated.append((_sm, _an, _sd[_an]))
                     setattr(_sm, _an, getattr(_own_mod, _an))
         # ── End propagation ───────────────────────────────────────────────
-        yield
+        try:
+            yield
+        finally:
+            for _sm, _an, _old in reversed(_propagated):
+                setattr(_sm, _an, _old)
 
 
 @pytest.fixture
