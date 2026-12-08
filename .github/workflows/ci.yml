@@ -79,7 +79,7 @@ jobs:
               {"postgres-version":15,"test-group":"scenarios-a","test-path":"tests/integration/business_scenarios/test_wave{0,1,2,2b,3,4,4b,5,6,7}_*.py","cov-flag":"scenarios-a"},
               {"postgres-version":15,"test-group":"scenarios-b","test-path":"tests/integration/business_scenarios/test_wave{8,9}_*.py","cov-flag":"scenarios-b"},
               {"postgres-version":15,"test-group":"scenarios-c","test-path":"tests/integration/business_scenarios/test_wave{10,11,12}_*.py","cov-flag":"scenarios-c"},
-              {"postgres-version":15,"test-group":"scenarios-d","test-path":"tests/integration/business_scenarios/test_wave{13,14,15,16}_*.py","cov-flag":"scenarios-d"},
+              {"postgres-version":15,"test-group":"scenarios-d","test-path":"tests/integration/business_scenarios/test_wave{13,14,15,16}_*.py tests/integration/business_scenarios/test_{concurrent_receipt_allocation,diag_*,gl_partner_attribution,historical_reporting,wave17_maintenance}.py","cov-flag":"scenarios-d"},
               {"postgres-version":15,"test-group":"e2e",     "test-path":"tests/e2e/ tests/e2e_dry_run.py --ignore=tests/e2e/tours/","cov-flag":"e2e"}
             ]}'
           else
@@ -94,7 +94,7 @@ jobs:
               {"postgres-version":16,"test-group":"scenarios-a","test-path":"tests/integration/business_scenarios/test_wave{0,1,2,2b,3,4,4b,5,6,7}_*.py","cov-flag":"scenarios-a"},
               {"postgres-version":16,"test-group":"scenarios-b","test-path":"tests/integration/business_scenarios/test_wave{8,9}_*.py","cov-flag":"scenarios-b"},
               {"postgres-version":16,"test-group":"scenarios-c","test-path":"tests/integration/business_scenarios/test_wave{10,11,12}_*.py","cov-flag":"scenarios-c"},
-              {"postgres-version":16,"test-group":"scenarios-d","test-path":"tests/integration/business_scenarios/test_wave{13,14,15,16}_*.py","cov-flag":"scenarios-d"},
+              {"postgres-version":16,"test-group":"scenarios-d","test-path":"tests/integration/business_scenarios/test_wave{13,14,15,16}_*.py tests/integration/business_scenarios/test_{concurrent_receipt_allocation,diag_*,gl_partner_attribution,historical_reporting,wave17_maintenance}.py","cov-flag":"scenarios-d"},
               {"postgres-version":16,"test-group":"e2e",     "test-path":"tests/e2e/ tests/e2e_dry_run.py --ignore=tests/e2e/tours/","cov-flag":"e2e"}
             ]}'
           fi
