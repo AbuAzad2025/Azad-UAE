@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text as sa_text
+from sqlalchemy.exc import OperationalError
 
 from extensions import db
 from models import Currency
@@ -19,6 +20,7 @@ from utils.db_safety import (
     _txn_depth,
     atomic_transaction,
     release_session,
+    retry_transaction,
     safe_commit,
 )
 
@@ -248,3 +250,126 @@ class TestSessionEndingHelpers:
             mock_db.session.return_value.in_transaction.return_value = True
             assert release_session("dirty") is True
             mock_db.session.return_value.rollback.assert_called_once()
+
+
+def _db_error(code=None, message="database error"):
+    """An OperationalError shaped like psycopg2's (SQLSTATE on .orig)."""
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import OperationalError
+
+    return OperationalError(message, None, SimpleNamespace(pgcode=code))
+
+
+class TestTransientTransactionError:
+    def test_deadlock_is_transient(self):
+        from utils.db_safety import _is_transient_transaction_error
+
+        assert _is_transient_transaction_error(_db_error("40P01", "deadlock detected")) is True
+
+    def test_serialization_failure_is_transient(self):
+        from utils.db_safety import _is_transient_transaction_error
+
+        assert _is_transient_transaction_error(_db_error("40001")) is True
+
+    def test_lock_not_available_is_not_transient(self):
+        from utils.db_safety import _is_transient_transaction_error
+
+        assert _is_transient_transaction_error(_db_error("55P03", "could not obtain lock")) is False
+
+    def test_message_fallback_detects_deadlock_without_sqlstate(self):
+        from utils.db_safety import _is_transient_transaction_error
+
+        assert _is_transient_transaction_error(RuntimeError("deadlock detected")) is True
+        assert _is_transient_transaction_error(RuntimeError("boom")) is False
+
+
+@pytest.fixture
+def retry_db():
+    """Session double used by the retry-transaction tests."""
+    with patch("utils.db_safety.db") as mock_db:
+        mock_db.session.return_value.in_transaction.return_value = True
+        yield mock_db
+
+
+class TestRetryTransaction:
+    def test_retries_deadlock_then_returns_result(self, retry_db):
+        attempts = []
+
+        @retry_transaction("unit_work")
+        def work():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise _db_error("40P01", "deadlock detected")
+            return "done"
+
+        with patch("utils.db_safety.time.sleep") as sleep:
+            assert work() == "done"
+        assert len(attempts) == 2
+        savepoint = retry_db.session.begin_nested.return_value
+        assert savepoint.rollback.call_count == 1
+        assert savepoint.commit.call_count == 1
+        sleep.assert_called_once()
+
+    def test_retries_serialization_failure(self, retry_db):
+        attempts = []
+
+        @retry_transaction("unit_work")
+        def work():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise _db_error("40001", "could not serialize access")
+            return "ok"
+
+        with patch("utils.db_safety.time.sleep"):
+            assert work() == "ok"
+        assert len(attempts) == 2
+
+    def test_non_transient_error_is_not_retried(self, retry_db):
+        attempts = []
+
+        @retry_transaction("unit_work")
+        def work():
+            attempts.append(1)
+            raise ValueError("business refusal")
+
+        with pytest.raises(ValueError, match="business refusal"):
+            work()
+        assert len(attempts) == 1
+        retry_db.session.begin_nested.return_value.rollback.assert_called_once()
+        retry_db.session.begin_nested.return_value.commit.assert_not_called()
+
+    def test_exhausted_attempts_reraises_last_error(self, retry_db):
+        attempts = []
+
+        @retry_transaction("unit_work", max_attempts=3)
+        def work():
+            attempts.append(1)
+            raise _db_error("40P01", "deadlock detected")
+
+        with patch("utils.db_safety.time.sleep"), pytest.raises(OperationalError):
+            work()
+        assert len(attempts) == 3
+
+    def test_no_active_transaction_runs_once_without_savepoint(self, retry_db):
+        retry_db.session.return_value.in_transaction.return_value = False
+        attempts = []
+
+        @retry_transaction("unit_work")
+        def work():
+            attempts.append(1)
+            raise _db_error("40P01", "deadlock detected")
+
+        with pytest.raises(OperationalError):
+            work()
+        assert len(attempts) == 1
+        retry_db.session.begin_nested.assert_not_called()
+
+    def test_success_first_attempt_releases_savepoint(self, retry_db):
+        @retry_transaction("unit_work")
+        def work():
+            return 42
+
+        assert work() == 42
+        retry_db.session.begin_nested.return_value.commit.assert_called_once()
+        retry_db.session.begin_nested.return_value.rollback.assert_not_called()

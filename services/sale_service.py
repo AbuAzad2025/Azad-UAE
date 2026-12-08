@@ -20,6 +20,7 @@ from utils.currency_utils import (
     resolve_default_currency,
     resolve_tenant_base_currency,
 )
+from utils.db_safety import retry_transaction
 from utils.field_validators import (
     canonical_payment_type,
     validate_currency_code,
@@ -201,6 +202,7 @@ class SaleService:
             )
 
     @staticmethod
+    @retry_transaction("create_sale")
     def create_sale(
         customer,
         seller,

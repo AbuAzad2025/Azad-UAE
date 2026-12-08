@@ -4,6 +4,7 @@ Ensures all multi-step financial operations are atomic.
 """
 
 import contextvars
+import functools
 import logging
 import random
 import time
@@ -164,6 +165,92 @@ def atomic_transaction(description: str = "unnamed"):
         # caught inner failure would leave depth > 0, turn the next independent
         # call into a savepoint, and silently stop committing its work.
         _txn_depth.reset(token)
+
+
+# SQLSTATEs PostgreSQL raises when it aborts a transaction but the work is
+# safe to replay: 40P01 deadlock victim, 40001 serialization failure.
+_TRANSIENT_TRANSACTION_SQLSTATES = frozenset({"40P01", "40001"})
+
+
+def _sqlstate_of(exc: BaseException) -> str | None:
+    """Return the PostgreSQL SQLSTATE carried by ``exc`` or its DBAPI cause."""
+    for candidate in (exc, getattr(exc, "orig", None)):
+        if candidate is None:
+            continue
+        code = getattr(candidate, "pgcode", None) or getattr(candidate, "sqlstate", None)
+        if code:
+            return str(code)
+    return None
+
+
+def _is_transient_transaction_error(exc: BaseException) -> bool:
+    """True when ``exc`` aborted the transaction but replaying it is safe.
+
+    Only deadlocks and serialization failures qualify. A lock-not-available
+    error (55P03) is not included: it is handled where the lock is taken, and
+    retrying it here would replay unrelated work.
+    """
+    if _sqlstate_of(exc) in _TRANSIENT_TRANSACTION_SQLSTATES:
+        return True
+    text = str(exc).lower()
+    return "deadlock detected" in text or "could not serialize access" in text
+
+
+def retry_transaction(
+    description: str,
+    *,
+    max_attempts: int = 4,
+    base_delay: float = 0.05,
+    max_delay: float = 1.0,
+):
+    """Retry a service function as one transaction step on 40P01/40001.
+
+    PostgreSQL resolves a deadlock by aborting one victim; the loser's work is
+    gone but nothing is corrupt, so replaying the unit of work is the correct
+    recovery. The retry must wrap the whole unit, not one statement: a row lock
+    taken after the failed statement cannot see the transaction state the unit
+    started from.
+
+    When the caller already owns a transaction (the normal service case) each
+    attempt runs inside its own SAVEPOINT, so ``ROLLBACK TO SAVEPOINT`` releases
+    everything the failed attempt did (including the FK KEY SHARE locks taken
+    by its INSERTs) while the caller's earlier work survives. Outside a
+    transaction there is no boundary to replay safely, so the function runs
+    once and is not retried.
+    """
+
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            session = db.session()
+            if not session.in_transaction():
+                return func(*args, **kwargs)
+            for attempt in range(1, max_attempts + 1):
+                savepoint = db.session.begin_nested()
+                try:
+                    result = func(*args, **kwargs)
+                except Exception as exc:
+                    savepoint.rollback()
+                    if attempt >= max_attempts or not _is_transient_transaction_error(exc):
+                        raise
+                    delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
+                    delay += random.uniform(0, delay)  # nosec B311 - jitter only
+                    logger.warning(
+                        "Transient transaction conflict in %s (attempt %d/%d) - retrying in %.3fs",
+                        description,
+                        attempt,
+                        max_attempts,
+                        delay,
+                    )
+                    time.sleep(delay)
+                else:
+                    savepoint.commit()
+                    return result
+            raise RuntimeError(f"Transaction retry exhausted for {description}")  # pragma: no cover
+
+        return wrapper
+
+    return decorator
 
 
 def release_session(description: str = "unnamed") -> bool:
