@@ -1133,8 +1133,11 @@ class TestStockCoverage:
             with pytest.raises(ValueError, match="المنتج غير موجود"):
                 StockService.transfer_stock(product_id=99999, from_warehouse_id=1, to_warehouse_id=2, quantity=-5)
 
-        # same warehouse
-        mocker.patch("extensions.db.session.get", return_value=MagicMock(tenant_id=1))
+        # same warehouse. The product needs real scalar attributes (the row
+        # lock builds a query from its id) and the lock itself is a database
+        # concern, not this unit's subject.
+        mocker.patch("extensions.db.session.get", return_value=MagicMock(tenant_id=1, id=1))
+        mocker.patch.object(StockService, "_lock_product")
         wh = MagicMock()
         wh.id = 1
         q = MagicMock()

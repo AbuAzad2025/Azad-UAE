@@ -5,6 +5,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from flask import current_app
 from flask_babel import gettext
 from flask_login import current_user
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from extensions import db
@@ -1333,7 +1334,21 @@ class StockService:
         of failing under contention, and the aggregate it reads afterwards
         already includes the committed change. Product is fetched fresh under
         the lock by the caller's later queries.
+
+        PostgreSQL only: ``FOR NO KEY UPDATE``, not ``FOR UPDATE``. A sale line
+        (or any child row) inserted before this lock holds a KEY SHARE lock on
+        the product it references; ``FOR UPDATE`` conflicts with KEY SHARE, so
+        two concurrent checkouts of the same product deadlock upgrading their
+        own keys. ``FOR NO KEY UPDATE`` still excludes every other writer (and
+        itself) but is compatible with KEY SHARE, so the writers serialize
+        instead of deadlocking. The product's key is never changed here.
         """
+        if db.engine.dialect.name == "postgresql":
+            db.session.execute(
+                text("SELECT id FROM products WHERE id = :product_id FOR NO KEY UPDATE"),
+                {"product_id": product.id},
+            )
+            return
         db.session.query(Product).filter(Product.id == product.id).with_for_update().first()
 
     @staticmethod
