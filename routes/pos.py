@@ -1151,6 +1151,12 @@ def api_carts_park():
     session, session_error = _require_active_session_guard()
     if session_error:
         return session_error
+    # A terminal-bound session must present its token before a cart is
+    # written (the resume/delete paths already enforce it); otherwise the
+    # payload is trusted from an unauthenticated terminal.
+    token_error = _require_session_token(session, payload)
+    if token_error:
+        return token_error
 
     try:
         with atomic_transaction("pos_cart_park"):

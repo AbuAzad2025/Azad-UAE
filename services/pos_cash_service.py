@@ -22,6 +22,7 @@ from models import PosCashMovement
 from services.gl_posting import post_or_fail
 from services.gl_service import GLService
 from services.logging_core import LoggingCore
+from utils.currency_utils import resolve_tenant_base_currency
 from utils.gl_reference_types import GLRef
 from utils.pos_helpers import resolve_pos_cash_account_code
 from utils.tenanting import get_active_tenant_id, tenant_query
@@ -84,6 +85,12 @@ class PosCashMovementService:
             branch_id=session.branch_id,
             user_id=user.id,
             tenant_id=tenant_id,
+            # Amounts here are tenant base currency (see the module docstring)
+            # and the GL stores base currency only. Name it explicitly so the
+            # posting is not read as the tenant's default currency and refused
+            # for a missing exchange rate when the two differ.
+            currency=resolve_tenant_base_currency(tenant_id=tenant_id),
+            exchange_rate=Decimal("1"),
         )
 
     @staticmethod

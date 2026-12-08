@@ -18,7 +18,7 @@ from utils.branching import (
     get_active_branch_id,
     get_branch_stock_map,
 )
-from utils.currency_utils import convert_and_quantize_aed
+from utils.currency_utils import convert_and_quantize_aed, resolve_tenant_base_currency
 from utils.helpers import generate_number_and_save
 from utils.numeric_input import parse_decimal_field
 from utils.tenanting import get_active_tenant_id, tenant_query
@@ -678,6 +678,13 @@ def _post_session_difference_gl(session: PosSession, closing_cash: Decimal):
         branch_id=session.branch_id,
         user_id=session.user_id,
         tenant_id=tenant_id,
+        # The difference is already computed in the tenant's base currency
+        # (expected balance is built from base-currency payment amounts), and
+        # the GL stores base currency only. Naming it explicitly keeps the
+        # posting from being read as the tenant's *default* currency and
+        # refused for a missing exchange rate when the two differ.
+        currency=resolve_tenant_base_currency(tenant_id=tenant_id),
+        exchange_rate=Decimal("1"),
     )
 
 
