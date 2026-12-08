@@ -516,10 +516,6 @@ class GLService:
 
         entry.total_debit = total_debit
         entry.total_credit = total_credit
-        # ``lines`` is a dynamic relationship: until the lines are flushed they
-        # are invisible to any query that reads the entry back (validation
-        # included). Flush-only - the caller still owns the transaction.
-        db.session.flush()
 
         if abs(total_debit - total_credit) > gl_helpers.balance_tolerance(currency):
             from services.gl_posting import UnbalancedJournalEntryError
@@ -536,6 +532,12 @@ class GLService:
             )
             raise UnbalancedJournalEntryError(gettext(f"القيد غير متوازن: مدين={total_debit} دائن={total_credit}"))
 
+        # ``lines`` is a dynamic relationship: until the lines are flushed they
+        # are invisible to any query that reads the entry back (validation
+        # included). Flush after the balance gate - flushing an unbalanced
+        # entry would trip the model's own flush-time balance guard before the
+        # telemetry above is written - and only inside the caller's transaction.
+        db.session.flush()
         return entry
 
     @staticmethod
