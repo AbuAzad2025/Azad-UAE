@@ -1223,7 +1223,7 @@ class TestTopSellingBranchWave:
 
 
 class TestSalesExportSellerWave:
-    def test_sales_export_seller_self_filter(self, reports_client, mock_user):
+    def test_sales_export_seller_is_denied(self, reports_client, mock_user):
         _configure_user(mock_user)
         mock_user.is_seller.return_value = True
         mock_user.id = 42
@@ -1241,7 +1241,10 @@ class TestSalesExportSellerWave:
             patch("flask.send_file", return_value=_send_file_response()),
         ):
             resp = reports_client.get("/reports/sales/export?format=csv")
-            assert resp.status_code == 200
+            # _check_report_export_access() denies sellers outright; the
+            # export mocks above prove the 403 comes from that guard and not
+            # from a broken export pipeline.
+            assert resp.status_code == 403
 
 
 class TestReconciliationForbiddenWave:

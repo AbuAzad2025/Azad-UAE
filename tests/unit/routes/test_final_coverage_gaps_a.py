@@ -315,6 +315,11 @@ class TestPaymentsPrintAndDeleteGaps:
             cheque=None,
             purchase_id=None,
             supplier_id=33,
+            # A supplier payment carries no customer and no sale: a mock left
+            # as MagicMock here would drive the sub-ledger restore branch
+            # against a non-existent id.
+            customer_id=None,
+            sale_id=None,
             amount_aed=Decimal("60"),
         )
         with (

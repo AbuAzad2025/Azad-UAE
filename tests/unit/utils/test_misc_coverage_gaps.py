@@ -274,7 +274,8 @@ class TestPosHelpersRemainingBranches:
 class TestModelSmallGaps:
     """The remaining branch/serialization lines in small models."""
 
-    def test_sale_recalculate_guards_bad_exchange_rate_and_fx_failure(self):
+    def test_sale_recalculate_rejects_bad_exchange_rate(self):
+        """A non-positive rate is invalid data, refused rather than divided by."""
         from models import Payment, Sale
 
         sale = Sale(
@@ -282,6 +283,23 @@ class TestModelSmallGaps:
             currency="USD",
             base_currency="AED",
             exchange_rate=Decimal("-1"),
+            amount_aed=Decimal("100"),
+            payment_status="unpaid",
+        )
+        payment = Payment(payment_confirmed=True, amount_aed=Decimal("100"), payment_method="cash")
+        sale.payments = [payment]
+        with pytest.raises(ValueError, match="Invalid exchange rate"):
+            sale.recalculate_payment_status()
+
+    def test_sale_recalculate_survives_fx_failure(self):
+        """A failed settlement revaluation must not lose the payment status."""
+        from models import Payment, Sale
+
+        sale = Sale(
+            tenant_id=1,
+            currency="USD",
+            base_currency="AED",
+            exchange_rate=Decimal("1"),
             amount_aed=Decimal("100"),
             payment_status="unpaid",
         )

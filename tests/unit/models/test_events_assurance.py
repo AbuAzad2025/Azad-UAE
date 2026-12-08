@@ -523,7 +523,11 @@ class TestAdvancedSaleListener:
             events_mod.register_advanced_sale_listener()
             target = SimpleNamespace(customer_id=9, is_active=True, status="confirmed")
             for fn in handlers.get("Sale", []):
-                fn(None, conn, target)
+                # The listener logs the failure and propagates it so the
+                # surrounding transaction rolls back - it never swallows a
+                # failed balance update.
+                with pytest.raises(RuntimeError, match="db"):
+                    fn(None, conn, target)
             err.assert_called()
         finally:
             events_mod._ADVANCED_SALE_LISTENER_ALLOWED = prev

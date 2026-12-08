@@ -157,6 +157,9 @@ class TestBuildPlatformOverview:
         tenant_q = MagicMock()
         tenant_q.filter.return_value.order_by.return_value.limit.return_value.all.return_value = [nasrallah]
         mocker.patch("utils.owner_panel.Tenant.query", tenant_q)
+        # The assertion reads the English text; translate() follows the UI
+        # language, so pin it to identity instead of depending on the locale.
+        mocker.patch("utils.owner_panel.translate", side_effect=lambda s: s)
         from utils.owner_panel import build_platform_overview
 
         with app.app_context():
@@ -369,6 +372,9 @@ class TestBuildCompanyDashboardContext:
         session.get.return_value = tenant
         mocker.patch("utils.owner_panel.resolve_tenant_branding", return_value={})
         mocker.patch("utils.owner_panel.branding_path_warnings", return_value=[])
+        # The assertion reads the English text; translate() follows the UI
+        # language, so pin it to identity instead of depending on the locale.
+        mocker.patch("utils.owner_panel.translate", side_effect=lambda s: s)
         sales_q = MagicMock()
         sales_q.filter.return_value = sales_q
         sales_q.first.return_value = (0, Decimal("0"))

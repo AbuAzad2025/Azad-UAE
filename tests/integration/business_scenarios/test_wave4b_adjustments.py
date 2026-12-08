@@ -201,10 +201,20 @@ class TestS26StockAdjustment:
         """
         import pytest as _pytest
 
+        from models import ProductWarehouseCost
         from services.stock_service import StockService
 
         product = counted_product["product"]
         product.cost_price = None
+        # An issue is costed from the shelf's moving average first, so a product
+        # that merely lacks a standard cost is still safely valued. Remove the
+        # warehouse valuation too, or this would assert a refusal the service
+        # must not make.
+        ProductWarehouseCost.query.filter_by(
+            tenant_id=demo_tenant.id,
+            product_id=product.id,
+            warehouse_id=counted_product["warehouse"].id,
+        ).delete()
         db_session.flush()
 
         qty_before = Decimal(
