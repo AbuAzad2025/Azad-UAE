@@ -544,8 +544,10 @@ class TestReturnServiceRemaining:
         from services.return_service import ReturnService
 
         commission_query = MagicMock()
-        commission_query.filter_by.return_value.all.return_value = [MagicMock(commission_amount_aed=Decimal("10"))]
-        mocker.patch("services.return_service.PartnerCommissionEntry.query", commission_query)
+        commission_query.filter_by.return_value.all.return_value = [
+            MagicMock(commission_amount_aed=Decimal("10"), partner_customer=MagicMock(partner_id=7))
+        ]
+        mocker.patch("services.commission_gl_service.PartnerCommissionEntry.query", commission_query)
         line = MagicMock(quantity=Decimal("1"), id=5)
         assert ReturnService._commission_reversal_total(line, 3, 1) == Decimal("10.000")
 
@@ -604,8 +606,11 @@ class TestReturnServiceRemaining:
         ensure_core = mocker.patch("services.return_service.GLService.ensure_core_accounts")
         posted = mocker.patch("services.return_service.post_or_fail")
         commission_query = MagicMock()
-        commission_query.filter_by.return_value.all.return_value = [MagicMock(commission_amount_aed=Decimal("5"))]
-        mocker.patch("services.return_service.PartnerCommissionEntry.query", commission_query)
+        commission_query.filter_by.return_value.all.return_value = [
+            MagicMock(commission_amount_aed=Decimal("5"), partner_customer=MagicMock(partner_id=7))
+        ]
+        mocker.patch("services.commission_gl_service.PartnerCommissionEntry.query", commission_query)
+        mocker.patch("services.commission_gl_service.reverse_partner_commissions")
         user = MagicMock(is_authenticated=True, id=10, tenant_id=1)
         user.is_seller = MagicMock(return_value=False)
 

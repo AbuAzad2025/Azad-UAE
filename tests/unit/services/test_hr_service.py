@@ -436,12 +436,15 @@ class TestHrEdgeCases:
         assert isinstance(records, list)
 
     def test_list_leaves_user_filter(self, db_session, hr_user, sample_tenant, leave_type, mocker):
+        from datetime import date, timedelta
+
         mocker.patch("services.hr_service.get_active_tenant_id", return_value=sample_tenant.id)
+        start = date.today() + timedelta(days=30)
         HRService.request_leave(
             {
                 "leave_type_id": leave_type.id,
-                "date_from": "2026-12-01",
-                "date_to": "2026-12-02",
+                "date_from": start.isoformat(),
+                "date_to": (start + timedelta(days=1)).isoformat(),
             },
             hr_user,
         )

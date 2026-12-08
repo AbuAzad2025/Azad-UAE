@@ -143,7 +143,10 @@ class TestProductServiceExtra:
     def test_stock_transfer_same_warehouse_raises(self):
         from services.stock_service import StockService
 
-        with patch("extensions.db.session.get", return_value=MagicMock(tenant_id=1)):
+        with (
+            patch("extensions.db.session.get", return_value=MagicMock(tenant_id=1, id=1)),
+            patch.object(StockService, "_lock_product"),
+        ):
             wh = MagicMock()
             wh.id = 1
             q = MagicMock()

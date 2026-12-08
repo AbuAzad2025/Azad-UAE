@@ -9,6 +9,12 @@ def _slug(prefix):
     return f"{prefix}-{uuid.uuid4().hex[:10]}"
 
 
+def _flashes(client):
+    """Flash messages queued by the last request, for failure diagnostics."""
+    with client.session_transaction() as session:
+        return session.get("_flashes", [])
+
+
 def test_owner_sync_package_persists_to_fresh_session(owner_client, db_session, sample_tenant):
     """The owner 'sync package' action owns a commit boundary (D1)."""
     from sqlalchemy import text
@@ -109,5 +115,5 @@ def test_platform_owner_can_provision_users_beyond_tenant_quota(owner_client, db
         },
         follow_redirects=False,
     )
-    assert resp.status_code == 302, resp.get_data(as_text=True)[-1200:]
+    assert resp.status_code == 302, _flashes(owner_client)
     assert db_session.query(User).filter_by(username=username).one().tenant_id == sample_tenant.id
