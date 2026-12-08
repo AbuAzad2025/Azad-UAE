@@ -190,7 +190,7 @@ class TestFulfillSale:
             mock_db.add.assert_called()
             sale.customer.apply_receipt.assert_called()
 
-    def test_fulfill_negative_payment_raises(self, app):
+    def test_fulfill_negative_exchange_rate_raises(self, app):
         from services.sale_service import SaleService
 
         sale = _sale()
@@ -205,7 +205,7 @@ class TestFulfillSale:
             patch("services.sale_service.StockService") as stock,
         ):
             stock.check_availability_in_warehouse.return_value = (True, "")
-            with pytest.raises(ValueError, match="مبلغ الدفع"):
+            with pytest.raises(ValueError, match="Invalid exchange rate"):
                 SaleService.fulfill_sale(sale, payment_data=payment_data)
 
     def test_fulfill_vat_inclusive_gl(self, app):

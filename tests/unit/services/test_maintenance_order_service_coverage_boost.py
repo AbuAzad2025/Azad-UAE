@@ -618,7 +618,7 @@ class TestReturns:
                 10, 7, returned_by=5, reason="r", quantities={"return_qty_21": Decimal("1")}
             )
         order = self._return_order()
-        order.returns = [SimpleNamespace(lines=[SimpleNamespace(order_service_id=31)])]
+        order.returns = [SimpleNamespace(lines=[SimpleNamespace(order_service_id=31, quantity=Decimal("1"))])]
         queries({MaintenanceOrder: _q(mocker, first=order), User: _q(mocker, first=_user())})
         with pytest.raises(ValueError, match="الخدمة"):
             MaintenanceService.create_return(

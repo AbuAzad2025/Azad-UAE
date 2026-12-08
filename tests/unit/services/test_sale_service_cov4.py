@@ -144,7 +144,7 @@ class TestSplitPayments:
             SaleService.prepare_split_payments([{"amount": "0", "payment_method": "cash", "currency": "AED"}])
 
     def test_bad_rate_raises(self):
-        with pytest.raises(ValueError, match="الصرف"):
+        with pytest.raises(ValueError, match="Invalid exchange rate"):
             SaleService.prepare_split_payments(
                 [{"amount": "10", "payment_method": "cash", "currency": "AED", "exchange_rate": "0"}]
             )

@@ -478,6 +478,10 @@ def test_lookup_queries_do_not_scale_with_payload_size(db_session, sample_tenant
         upper = normalised.upper()
         if "PRODUCT_WAREHOUSE_STOCK" in upper and "FOR UPDATE" in upper:
             return
+        # The product-row lock is per movement by design (it serializes every
+        # stock writer of that product); it is a lock, not a lookup.
+        if "FROM PRODUCTS" in upper and ("FOR UPDATE" in upper or "FOR NO KEY UPDATE" in upper):
+            return
         if normalised.startswith("SELECT coalesce(sum(product_warehouse_stock"):
             return
         counts.append(normalised)

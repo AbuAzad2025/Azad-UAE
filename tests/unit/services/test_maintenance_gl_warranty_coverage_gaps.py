@@ -70,7 +70,7 @@ def gl_env(mocker):
 
 
 def _invoice(*, total="105", tax="5", with_order=True):
-    order = SimpleNamespace(branch_id=None) if with_order else None
+    order = SimpleNamespace(branch_id=None, warehouse_id=None) if with_order else None
     return SimpleNamespace(
         tenant_id=7,
         id=12,
@@ -94,7 +94,7 @@ def _receipt(*, amount="100", mode="cash"):
     return SimpleNamespace(
         tenant_id=7,
         id=13,
-        order=SimpleNamespace(branch_id=None, currency="AED", exchange_rate=Decimal("1")),
+        order=SimpleNamespace(branch_id=None, warehouse_id=None, currency="AED", exchange_rate=Decimal("1")),
         amount=Decimal(amount),
         payment_mode=mode,
         receipt_number="PR-GAP",
@@ -109,6 +109,7 @@ def _purchase_order(*, net="100", tax="5", total="105"):
     return SimpleNamespace(
         tenant_id=7,
         branch_id=None,
+        warehouse_id=None,
         id=9,
         taxable_amount=Decimal(net),
         tax_amount=Decimal(tax),
@@ -124,7 +125,7 @@ def _purchase_order(*, net="100", tax="5", total="105"):
 def _maintenance_return(*, gross="105", tax="5", cost="40"):
     return SimpleNamespace(
         tenant_id=7,
-        order=SimpleNamespace(branch_id=None, currency="AED", exchange_rate=Decimal("1")),
+        order=SimpleNamespace(branch_id=None, warehouse_id=None, currency="AED", exchange_rate=Decimal("1")),
         id=11,
         total_value=Decimal(gross),
         total_value_tax=Decimal(tax),
@@ -657,8 +658,8 @@ class TestStockValuationBranches:
     def _fefo_transfer_env(mocker, *, lots, consumed_qty):
         """A two-warehouse transfer with FEFO enabled and stubbed valuation."""
         product = MagicMock(id=1, tenant_id=1, name="P")
-        from_wh = MagicMock(id=10, tenant_id=1, name="A", name_ar="أ", is_active=True)
-        to_wh = MagicMock(id=11, tenant_id=1, name="B", name_ar="ب", is_active=True)
+        from_wh = MagicMock(id=10, tenant_id=1, name="A", name_ar="أ", is_active=True, branch_id=None)
+        to_wh = MagicMock(id=11, tenant_id=1, name="B", name_ar="ب", is_active=True, branch_id=None)
         src_pwc = MagicMock(total_quantity=Decimal("20"), total_value=Decimal("200"), average_cost=Decimal("10"))
         dest_pwc = MagicMock(total_quantity=Decimal("5"), total_value=Decimal("50"), average_cost=Decimal("10"))
         q_pwc = MagicMock()
@@ -674,6 +675,10 @@ class TestStockValuationBranches:
         mocker.patch.object(StockBatchService, "batches_enabled", return_value=True)
         mocker.patch.object(StockBatchService, "_fefo_query").return_value.all.return_value = lots
         mocker.patch.object(StockBatchService, "consume_fefo", return_value=(consumed_qty, Decimal("80")))
+        # The GL leg is not what this unit measures, and its lines carry the
+        # mocked warehouse ids as dimensions - a real insert would violate the
+        # warehouse FK.
+        mocker.patch("services.gl_posting.post_or_fail")
         return mocker.patch.object(StockBatchService, "record_receipt")
 
     def test_transfer_moves_fefo_lots_between_warehouses(self, mocker):

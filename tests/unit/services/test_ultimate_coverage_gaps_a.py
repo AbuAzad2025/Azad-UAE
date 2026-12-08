@@ -562,6 +562,11 @@ def _return_setup(
         "services.return_service.ReturnService._commission_reversal_total",
         return_value=Decimal(commission),
     )
+    mocker.patch(
+        "services.commission_gl_service.partner_commission_reversal_amounts",
+        return_value={7: Decimal(commission)} if Decimal(commission) > 0 else {},
+    )
+    mocker.patch("services.commission_gl_service.reverse_partner_commissions")
     mocker.patch("utils.currency_utils.convert_and_quantize_aed", return_value=Decimal("100"))
     mocker.patch("services.einvoice_service.EInvoiceService.generate_for_return")
     cost_history = mocker.patch("models.ProductCostHistory")

@@ -472,8 +472,8 @@ class TestUnifiedGuards:
 
 class TestCommissionReversal:
     def test_partial_return_reverses_same_ratio(self, mocker):
-        entry = MagicMock(commission_amount_aed=Decimal("10"))
-        E = mocker.patch("services.return_service.PartnerCommissionEntry")
+        entry = MagicMock(commission_amount_aed=Decimal("10"), partner_customer=MagicMock(partner_id=7))
+        E = mocker.patch("services.commission_gl_service.PartnerCommissionEntry")
         E.query.filter_by.return_value.all.return_value = [entry]
         sale_line = MagicMock(id=11, quantity=Decimal("4"))
         from services.return_service import ReturnService
@@ -481,7 +481,7 @@ class TestCommissionReversal:
         assert ReturnService._commission_reversal_total(sale_line, Decimal("1"), tenant_id=1) == Decimal("2.500")
 
     def test_zero_quantity_no_reversal(self, mocker):
-        mocker.patch("services.return_service.PartnerCommissionEntry")
+        mocker.patch("services.commission_gl_service.PartnerCommissionEntry")
         sale_line = MagicMock(id=11, quantity=Decimal("4"))
         from services.return_service import ReturnService
 

@@ -744,6 +744,10 @@ class TestSalesComplianceDocuments:
                 "routes.sales.db.session.query",
                 return_value=MagicMock(all=MagicMock(return_value=[product])),
             ),
+            patch(
+                "utils.tax_settings.normalize_tax_rate",
+                side_effect=lambda x, *a: Decimal(str(x)),
+            ),
         ):
             resp = sales_client.post(
                 "/sales/api/calculate-totals",
@@ -878,7 +882,13 @@ class TestSalesDeleteArchive:
 
 class TestSalesCalculateTotals:
     def test_calculate_totals_ex_vat(self, sales_client):
-        with _sales_patches():
+        with (
+            _sales_patches(),
+            patch(
+                "utils.tax_settings.normalize_tax_rate",
+                side_effect=lambda x, *a: Decimal(str(x)),
+            ),
+        ):
             resp = sales_client.post(
                 "/sales/api/calculate-totals",
                 json={
@@ -895,7 +905,13 @@ class TestSalesCalculateTotals:
         assert data["total"] > 0
 
     def test_calculate_totals_vat_inclusive(self, sales_client):
-        with _sales_patches():
+        with (
+            _sales_patches(),
+            patch(
+                "utils.tax_settings.normalize_tax_rate",
+                side_effect=lambda x, *a: Decimal(str(x)),
+            ),
+        ):
             resp = sales_client.post(
                 "/sales/api/calculate-totals",
                 json={

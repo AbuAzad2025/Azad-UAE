@@ -65,7 +65,7 @@ class TestActivatePurchasedPackageValidation:
 
 
 class TestActivatePurchasedPackageDurations:
-    def test_monthly_sets_30_day_window(self, db_session, sample_tenant, sample_package):
+    def test_monthly_uses_a_calendar_month(self, db_session, sample_tenant, sample_package):
         result = SaaSProvisioningService.activate_purchased_package(
             tenant_id=sample_tenant.id, package_id=sample_package.id
         )
@@ -74,9 +74,11 @@ class TestActivatePurchasedPackageDurations:
         assert result["subscription_plan_duration"] == "monthly"
         assert result["is_trial"] is False
         delta = tenant.subscription_end - tenant.subscription_start
-        assert delta == timedelta(days=30)
+        # A calendar month, not a fixed 30-day window: 28..31 depending on the
+        # month it starts in.
+        assert timedelta(days=28) <= delta <= timedelta(days=31)
 
-    def test_annual_sets_365_day_window(self, db_session, sample_tenant, sample_package):
+    def test_annual_uses_a_calendar_year(self, db_session, sample_tenant, sample_package):
         SaaSProvisioningService.activate_purchased_package(
             tenant_id=sample_tenant.id,
             package_id=sample_package.id,
@@ -85,7 +87,8 @@ class TestActivatePurchasedPackageDurations:
         tenant = db_session.get(type(sample_tenant), sample_tenant.id)
         assert tenant.subscription_plan_duration == "annual"
         assert tenant.is_trial is False
-        assert tenant.subscription_end - tenant.subscription_start == timedelta(days=365)
+        delta = tenant.subscription_end - tenant.subscription_start
+        assert timedelta(days=365) <= delta <= timedelta(days=366)
 
     def test_trial_sets_7_day_window_and_flag(self, db_session, sample_tenant, sample_package):
         result = SaaSProvisioningService.activate_purchased_package(

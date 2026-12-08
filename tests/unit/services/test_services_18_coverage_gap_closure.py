@@ -507,7 +507,8 @@ class TestChequeServiceProcessGaps:
 
         process_cheque_issue(cheque)
 
-    def test_clear_exchange_rate_fallback(self, mocker):
+    def test_clear_exchange_rate_failure_propagates(self, mocker):
+        """A clearance rate that cannot be resolved must not fall back to the issue rate."""
         cheque = self._outgoing_cheque()
         cheque.currency = "USD"
         cheque.exchange_rate = Decimal("3.67")
@@ -521,7 +522,8 @@ class TestChequeServiceProcessGaps:
         mocker.patch("models.Receipt")
         from services.cheque_service import process_cheque_clear
 
-        process_cheque_clear(cheque)
+        with pytest.raises(RuntimeError, match="no rate"):
+            process_cheque_clear(cheque)
 
     def test_bounce_customer_balance_adjust_failure_propagates(self, mocker):
         cheque = MagicMock(

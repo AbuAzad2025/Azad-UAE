@@ -117,7 +117,7 @@ class TestPrepareSplitPayments:
             SaleService.prepare_split_payments(_chunks(("10", "bitcoin", "AED", "1")))
 
     def test_invalid_rate_rejected(self):
-        with pytest.raises(ValueError, match="سعر الصرف"):
+        with pytest.raises(ValueError, match="Invalid exchange rate"):
             SaleService.prepare_split_payments(_chunks(("10", "cash", "AED", "0")))
 
     def test_bank_alias_normalized(self):

@@ -129,6 +129,8 @@ def api_credentials(app):
         subscription_plan="basic",
         default_currency="AED",
         base_currency="AED",
+        # The route decorator gates external API access on the entitlement.
+        enable_api=True,
     )
     db.session.add(tenant)
     db.session.flush()
