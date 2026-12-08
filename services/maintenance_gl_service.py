@@ -874,7 +874,7 @@ class MaintenanceGLService:
                         "description": gettext("إرجاع قطع الصيانة إلى المخزون - {number}").format(
                             number=maintenance_return.return_number
                         ),
-                        "warehouse_id": order.warehouse_id,
+                        "warehouse_id": order.warehouse_id if order is not None else None,
                     },
                     {
                         "account": cogs_account,
