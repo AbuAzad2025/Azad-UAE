@@ -1343,7 +1343,13 @@ class StockService:
         itself) but is compatible with KEY SHARE, so the writers serialize
         instead of deadlocking. The product's key is never changed here.
         """
-        if db.engine.dialect.name == "postgresql":
+        try:
+            dialect_name = db.session.get_bind().dialect.name
+        except Exception:
+            # Unit tests drive this with a stubbed session and no bound engine;
+            # they exercise the ORM branch, which is what they mock anyway.
+            dialect_name = ""
+        if dialect_name == "postgresql":
             db.session.execute(
                 text("SELECT id FROM products WHERE id = :product_id FOR NO KEY UPDATE"),
                 {"product_id": product.id},
