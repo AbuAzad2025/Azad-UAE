@@ -141,14 +141,6 @@ class AdvancedJournalEntryManager:
         errors = []
         # 1. Balance check
         try:
-            # ``entry.lines`` is a dynamic relationship, so it queries the
-            # database: a line still pending in the session is invisible until
-            # it is flushed. A caller may run with autoflush disabled (the
-            # vault collection flow does, to keep its tenant-less receipt from
-            # being stamped with the active tenant), and validation would then
-            # judge a half-written entry. Flush first - flush only, never a
-            # commit - so the balance check sees every line of the entry.
-            db.session.flush()
             lines_data = [{"debit": str(line.debit or 0), "credit": str(line.credit or 0)} for line in entry.lines]
             assert_balanced_lines(lines_data, currency=entry.currency)
         except Exception as exc:

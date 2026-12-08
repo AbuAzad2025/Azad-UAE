@@ -516,6 +516,10 @@ class GLService:
 
         entry.total_debit = total_debit
         entry.total_credit = total_credit
+        # ``lines`` is a dynamic relationship: until the lines are flushed they
+        # are invisible to any query that reads the entry back (validation
+        # included). Flush-only - the caller still owns the transaction.
+        db.session.flush()
 
         if abs(total_debit - total_credit) > gl_helpers.balance_tolerance(currency):
             from services.gl_posting import UnbalancedJournalEntryError
