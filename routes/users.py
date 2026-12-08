@@ -108,9 +108,12 @@ def _assert_tenant_user_scope(role, *, branch_id=None, allowed_roles=None, targe
 
     slug = getattr(role, "slug", None)
     if role is None or is_platform_role_slug(slug):
-        abort(403, description=f"platform-role:{slug}")
+        # The raw slug stays in the log; the page gets an Arabic sentence.
+        current_app.logger.warning("platform role refused on tenant user surface: %s", slug)
+        abort(403, description=gettext("لا يمكن إسناد دور منصة (مثل super_admin) لمستخدم تينانت."))
     if allowed_roles is not None and role.id not in {getattr(r, "id", None) for r in allowed_roles}:
-        abort(403, description=f"role-out-of-scope:{slug}:{role.id}")
+        current_app.logger.warning("role out of scope: %s (id=%s)", slug, role.id)
+        abort(403, description=gettext("الدور المختار خارج نطاق صلاحياتك."))
 
     scoped_branch_id = branch_scope_id_for(current_user)
     if branch_id is not None:
@@ -283,7 +286,15 @@ def create():
             try:
                 check_users_limit()
             except TenantLimitError as e:
-                flash(safe_error(e, context=__name__), "warning")
+                # The message is written for the user (limit, current count,
+                # upgrade contact) - showing a crash reference instead hides
+                # the one fact that lets them act. The exception may embed an
+                # HTML link, which an escaped flash cannot render, so keep the
+                # plain part and append the contact as a bare URL.
+                plain = str(e).split("\n\n")[0]
+                if TenantLimitError.wa_upgrade_link:
+                    plain += " " + TenantLimitError.wa_upgrade_link
+                flash(plain, "warning")
                 return _create_form_context(roles, branches, form_values)
 
             conflict = UserService.find_username_conflict(username)

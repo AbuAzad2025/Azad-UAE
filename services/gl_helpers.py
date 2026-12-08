@@ -164,6 +164,21 @@ def next_entry_number(tenant_id, entry_date=None):
         # posting paths always pass one explicitly.
         tenant_id = resolve_tenant_id()
     entry_date = entry_date or datetime.now(UTC)
+
+    # Journal numbers are unique per tenant for the life of the tenant. The
+    # yearly reset infers "last period" from the row's wall-clock updated_at,
+    # so a posting dated in a year the clock has not reached yet (the
+    # fiscal-closing entry is dated the first day of the new year) reset the
+    # counter on every call and re-proposed JE-{year}-0001 - a duplicate key
+    # that also blocked reversing the closing entry (AUD-029). A monotonic
+    # counter keeps the posting year inside the number while making it
+    # collision-free across years, reopenings and concurrent writers;
+    # allocation stays the same locked, transactional counter.
+    seq = DocumentSequenceService.get_or_create(int(tenant_id), "gl_entry", prefix="JE")
+    if seq is not None and seq.counter_reset != "never":
+        seq.counter_reset = "never"
+        db.session.flush()
+
     return DocumentSequenceService.next_number(
         tenant_id=int(tenant_id),
         code="gl_entry",

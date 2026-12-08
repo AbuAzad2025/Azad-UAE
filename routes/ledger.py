@@ -595,12 +595,9 @@ def manual_entry():
             # show its translated message instead of hiding it behind a reference.
             refuse(e, context="ledger.manual_entry", category=ErrorCategory.VALIDATION)
         except ValueError as e:
-            flash(
-                gettext(
-                    f"❌ خطأ: {safe_error(e, context='ledger.manual_entry')}\n💡 تحقق من البيانات المدخلة وحاول مرة أخرى."
-                ),
-                "danger",
-            )
+            # A closed period or a refused amount carries an Arabic reason
+            # written for the user; a crash reference would hide it.
+            refuse(e, context="ledger.manual_entry", category=ErrorCategory.VALIDATION)
         except Exception as e:
             flash(
                 gettext(

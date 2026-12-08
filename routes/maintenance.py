@@ -376,7 +376,11 @@ def change_status(order_id):
                 "success",
             )
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        # A refused transition (warranty not checked, illegal state move) is
+        # the user's next instruction, not a crash: show its Arabic reason.
+        from utils.error_messages import ErrorCategory, refuse
+
+        refuse(e, context="maintenance status", category=ErrorCategory.BUSINESS)
 
     return redirect(url_for("maintenance.detail", order_id=order_id))
 

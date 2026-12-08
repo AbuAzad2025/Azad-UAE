@@ -4281,9 +4281,12 @@ body.pos-layout .pos-page .form-check-label {
 
 /* Final authority for widths <=1200 (the Review-pane tab is ~1082px). */
 @media (max-width: 1200px) {
+	/* The centre title reserves 480px on tablets, but a phone is narrower
+	   than that: forcing it widened the whole document to 506px at 390px
+	   (horizontal scroll on /pos/held-carts and every POS page). */
 	.pos-app .pos-topbar-center {
-		flex-basis: 480px;
-		min-width: 480px;
+		flex-basis: auto;
+		min-width: 0;
 	}
 
 	.pos-app .pos-action-tiles {
@@ -4524,5 +4527,14 @@ body.pos-layout .pos-page .form-check-label {
 .pos-app #stockLow,
 .pos-app #stockOut {
 	font-size: 12px;
+}
+
+
+/* Tablet keeps the centre-title reserve; phones do not (see the 1200px block). */
+@media (min-width: 768px) and (max-width: 1200px) {
+	.pos-app .pos-topbar-center {
+		flex-basis: 480px;
+		min-width: 480px;
+	}
 }
 

@@ -28,6 +28,9 @@
 
       <form class="needs-validation" method="post" action="{{ url_for('shop.checkout', slug=store.store_slug) }}" id="checkout-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+        {# The route issues a single-use token on render and consumes it on POST;
+           without this field every first submission was rejected as a duplicate. #}
+        <input type="hidden" name="checkout_token" value="{{ checkout_token or '' }}" aria-label="checkout token">
         <div class="ps-hp" aria-hidden="true">
           <label for="input_website">Website</label>
           <input type="text" name="website" tabindex="-1" autocomplete="off" id="input_website" aria-label="website">

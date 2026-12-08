@@ -26,7 +26,7 @@ from services.logging_core import LoggingCore
 from services.payment_service import PaymentService
 from utils.api_response import success_response
 from utils.branching import should_show_all_branch_columns
-from utils.currency_utils import get_system_default_currency, resolve_default_currency, resolve_tenant_base_currency
+from utils.currency_utils import get_system_default_currency, resolve_default_currency
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
 from utils.error_messages import BusinessRuleError, ErrorCategory, refuse, report_system_error
@@ -724,6 +724,14 @@ def create_voucher():
     preselected_direction = request.args.get("direction", "incoming")
     preselected_party_type = request.args.get("party_type", "customer")
     preselected_party_id = request.args.get("party_id", type=int) or request.args.get("customer_id", type=int)
+    # A "refund this return" link carries the return; the submit then caps the
+    # refund by what that return still owes.
+    preselected_return_id = request.args.get("return_id", type=int)
+    # One key per logical submission: a retry of this rendered form keeps it,
+    # and a new form (an independent partial refund) gets a new one.
+    from uuid import uuid4
+
+    idempotency_key = uuid4().hex
     preselected_amount = request.args.get("amount", type=float)
     preselected_currency = request.args.get("currency")
     preselected_exchange_rate = request.args.get("exchange_rate", type=float)
@@ -739,6 +747,8 @@ def create_voucher():
         preselected_amount=preselected_amount,
         preselected_currency=preselected_currency,
         preselected_exchange_rate=preselected_exchange_rate,
+        preselected_return_id=preselected_return_id,
+        idempotency_key=idempotency_key,
     )
 
 
@@ -790,8 +800,26 @@ def create_voucher_submit():
         cheque_date = request.form.get("cheque_date")
         bank_name = request.form.get("bank_name")
 
-        if not party_id or not amount:
+        if not party_id or amount is None:
             flash(gettext("يرجى تعبئة جميع الحقول الإلزامية"), "warning")
+            return redirect(url_for("payments.create_voucher"))
+        if amount <= 0:
+            # A negative "refund" would debit cash and credit the customer: a
+            # hidden receipt under the wrong document type. The input's min=0
+            # is a browser hint, not a server-side rule.
+            flash(gettext("المبلغ يجب أن يكون أكبر من صفر"), "warning")
+            return redirect(url_for("payments.create_voucher"))
+
+        return_id = request.form.get("return_id", type=int)
+        idempotency_key = (request.form.get("idempotency_key") or "").strip()
+        if return_id and not idempotency_key:
+            # A return-linked refund without its submission key could be sent
+            # twice and refund the same return twice; the key is never
+            # generated on POST (a retry must carry the original one).
+            flash(gettext("الاسترداد المرتبط بمرتجع يتطلب مفتاح إرسال صالحاً."), "danger")
+            return redirect(url_for("payments.create_voucher"))
+        if idempotency_key and len(idempotency_key) > 128:
+            flash(gettext("مفتاح الإرسال غير صالح."), "danger")
             return redirect(url_for("payments.create_voucher"))
 
         if direction == "incoming":
@@ -843,7 +871,7 @@ def create_voucher_submit():
                     # The service resolves the rate (user rate included) and
                     # the base amount inside the transaction — resolving them
                     # here twice produced a second, different value.
-                    payment = PaymentService.create_supplier_refund(
+                    PaymentService.create_supplier_refund(
                         supplier_id=supplier.id,
                         amount=amount_decimal,
                         currency=currency,
@@ -862,8 +890,6 @@ def create_voucher_submit():
         elif direction == "outgoing":
             from decimal import Decimal
 
-            from utils.helpers import generate_number
-
             exchange_rate = _resolve_transaction_rate(currency, user_exchange_rate)
             amount_decimal = Decimal(str(amount))
             from utils.currency_utils import convert_and_quantize_aed
@@ -877,7 +903,7 @@ def create_voucher_submit():
                     return redirect(url_for("payments.create_voucher"))
                 tenant_id = getattr(supplier, "tenant_id", None) or get_active_tenant_id(current_user)
                 with atomic_transaction("supplier_payment_creation"):
-                    payment = PaymentService.create_payment(
+                    PaymentService.create_payment(
                         {
                             "supplier_id": supplier.id,
                             "amount": amount_decimal,
@@ -915,113 +941,27 @@ def create_voucher_submit():
                     flash(gettext("العميل المحدد خارج نطاق الفرع الحالي"), "danger")
                     return redirect(url_for("payments.create_voucher"))
                 tenant_id = getattr(customer, "tenant_id", None) or get_active_tenant_id(current_user)
+                # One canonical implementation (branch stamping, credit cap,
+                # GL posting, cheque handling and the balance movement) lives
+                # in the service; the route only validates and reports.
                 with atomic_transaction("customer_refund_creation"):
-                    base_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
-                    payment = Payment(
-                        tenant_id=tenant_id,
-                        payment_number=generate_number(
-                            "PAY",
-                            Payment,
-                            "payment_number",
-                            branch_id=branch_id,
-                            tenant_id=tenant_id,
-                        ),
-                        payment_type="refund",
-                        direction="outgoing",
+                    PaymentService.create_customer_refund(
                         customer_id=customer.id,
                         amount=amount_decimal,
                         currency=currency,
                         exchange_rate=exchange_rate,
-                        base_currency=base_currency,
                         amount_aed=amount_aed,
                         payment_method=payment_method,
-                        notes=notes,
-                        cheque_number=(cheque_number if payment_method == "cheque" else None),
-                        cheque_date=cheque_date if payment_method == "cheque" else None,
-                        bank_name=bank_name if payment_method == "cheque" else None,
-                        user_id=current_user.id,
+                        notes=notes or "",
+                        cheque_number=cheque_number or "",
+                        cheque_date=cheque_date,
+                        bank_name=bank_name or "",
+                        date_str=date_str or "",
                         branch_id=branch_id,
+                        tenant_id=tenant_id,
+                        return_id=return_id,
+                        idempotency_key=idempotency_key or None,
                     )
-                    db.session.add(payment)
-                    db.session.flush()  # Flush to get ID
-
-                    if payment_method == "cheque" and cheque_number:
-                        from models import Cheque
-
-                        cheque = Cheque(
-                            tenant_id=tenant_id,
-                            cheque_number=cheque_number,
-                            cheque_bank_number=cheque_number,
-                            cheque_type="outgoing",
-                            customer_id=customer.id,
-                            payment_id=payment.id,
-                            amount=payment.amount,
-                            currency=payment.currency,
-                            exchange_rate=payment.exchange_rate,
-                            amount_aed=payment.amount_aed,
-                            issue_date=(
-                                datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else datetime.now().date()
-                            ),
-                            due_date=(
-                                datetime.strptime(cheque_date, "%Y-%m-%d").date()
-                                if cheque_date
-                                else datetime.now().date()
-                            ),
-                            bank_name=bank_name,
-                            payee_name=customer.name,
-                            status="pending",
-                            notes=notes,
-                            user_id=current_user.id,
-                            branch_id=branch_id,
-                        )
-                        db.session.add(cheque)
-                        db.session.flush()
-                        payment.cheque_id = cheque.id
-                        payment.payment_confirmed = False
-
-                        process_cheque_issue(cheque)
-
-                    else:
-                        from services.gl_service import GLService
-
-                        GLService.ensure_core_accounts(tenant_id=tenant_id)
-                        credit_account = GLService.get_payment_credit_account(
-                            payment_method,
-                            branch_id=payment.branch_id,
-                            tenant_id=tenant_id,
-                        )
-                        debit_account = GLService.get_customer_credit_account(
-                            customer,
-                            branch_id=payment.branch_id,
-                            tenant_id=tenant_id,
-                        )
-                        lines = [
-                            {
-                                "account": debit_account,
-                                "concept_code": GLService.get_customer_credit_concept(customer),
-                                "debit": payment.amount,
-                                "description": gettext(f"سداد/سحب {customer.name}"),
-                            },
-                            {
-                                "account": credit_account,
-                                "concept_code": GLService.get_payment_credit_concept(payment_method),
-                                "credit": payment.amount,
-                                "description": gettext(f"سند صرف {payment.payment_number}"),
-                            },
-                        ]
-                        post_or_fail(
-                            lines,
-                            description=f"Payment {payment.payment_number}",
-                            reference_type=GLRef.PAYMENT,
-                            reference_id=payment.id,
-                            currency=currency,
-                            exchange_rate=exchange_rate,
-                            branch_id=payment.branch_id,
-                            tenant_id=tenant_id,
-                            idempotency_key=f"customer-refund-{payment.id}",
-                        )
-
-                    customer.apply_receipt(-Decimal(str(payment.amount_aed or 0)))
 
                 flash(gettext("تم إنشاء سند صرف لعميل/شريك بنجاح"), "success")
                 return redirect(url_for("payments.receipts"))
@@ -1338,13 +1278,20 @@ def delete_receipt(**kwargs):
 
     try:
         with atomic_transaction("receipt_delete"):
+            from decimal import Decimal
+
+            from models import Customer, Payment
+            from services.gl_service import GLService
+
+            # What the receipt credited to the customer sub-ledger, so the
+            # hard delete can reverse exactly that. Allocations settle the
+            # historical receivable at each invoice's frozen rate; only the
+            # genuinely unallocated remainder is valued at the receipt rate.
+            customer_credit_to_reverse = Decimal(str(receipt.amount_aed or 0))
+            receipt_entries_reversed = False
             if receipt.source_type == "sale" and receipt.source_id:
                 sale = PaymentService.get_sale_for_receipt(receipt)
                 if sale:
-                    from decimal import Decimal
-
-                    from models import Payment
-
                     # The invoice was settled by the allocation records, each
                     # carrying the historical receivable at the sale's frozen
                     # rate - not by the cash amount on the receipt. Remove
@@ -1357,17 +1304,13 @@ def delete_receipt(**kwargs):
                         Payment.payment_type == "sale_payment",
                     ).all()
                     if allocations:
-                        credit_to_reverse = PaymentService.receipt_unallocated_base(
+                        customer_credit_to_reverse = PaymentService.receipt_unallocated_base(
                             receipt, allocations, tenant_id=receipt.tenant_id
                         ) + sum((Decimal(str(p.amount_aed or 0)) for p in allocations), Decimal("0"))
-                        if receipt.customer:
-                            receipt.customer.adjust_balance(-credit_to_reverse)
                         for allocation in allocations:
                             db.session.delete(allocation)
                         db.session.flush()
                         sale.recalculate_payment_status()
-                        from services.gl_service import GLService
-
                         for ref_type in (GLRef.RECEIPT, GLRef.FX_GAIN_LOSS, GLRef.CHEQUE_RECEIVE):
                             GLService.reverse_entry(
                                 reference_type=ref_type,
@@ -1375,6 +1318,7 @@ def delete_receipt(**kwargs):
                                 description=f"Reverse Receipt {receipt.receipt_number} (Deleted)",
                                 tenant_id=receipt.tenant_id,
                             )
+                        receipt_entries_reversed = True
                     else:
                         # Legacy manual receipts without allocation records.
                         sale.paid_amount -= receipt.amount
@@ -1409,14 +1353,23 @@ def delete_receipt(**kwargs):
                     "warning",
                 )
             else:
-                from services.gl_service import GLService
+                # The allocation branch above already reversed every entry of
+                # this receipt. Reversing again would reverse the reversal and
+                # restore the original posting, leaving the ledger describing
+                # a receipt the sub-ledger no longer has.
+                if not receipt_entries_reversed:
+                    GLService.reverse_entry(
+                        reference_type=GLRef.RECEIPT,
+                        reference_id=receipt.id,
+                        description=f"Reverse Receipt {receipt.receipt_number} (Deleted)",
+                        tenant_id=receipt.tenant_id,
+                    )
 
-                GLService.reverse_entry(
-                    reference_type=GLRef.RECEIPT,
-                    reference_id=receipt.id,
-                    description=f"Reverse Receipt {receipt.receipt_number} (Deleted)",
-                    tenant_id=receipt.tenant_id,
-                )
+                # The GL reversal alone leaves the customer sub-ledger
+                # inflating by a receipt that no longer exists.
+                customer = db.session.get(Customer, receipt.customer_id) if receipt.customer_id else None
+                if customer is not None:
+                    customer.adjust_balance(-customer_credit_to_reverse)
 
                 PaymentService.delete_receipt(receipt)
                 LoggingCore.log_audit("delete", "receipts", record_id)
@@ -1492,7 +1445,22 @@ def delete_payment(**kwargs):
                     if supplier:
                         supplier.apply_payment(-Decimal(str(payment.amount_aed or 0)))
 
+                # The GL reversal alone leaves the customer sub-ledger and the
+                # invoice's payment status describing a payment that no longer
+                # exists. Mirror the creation effect exactly: an incoming
+                # receipt raised the balance, an outgoing refund lowered it.
+                from models import Customer, Sale
+
+                customer = db.session.get(Customer, payment.customer_id) if payment.customer_id else None
+                if customer is not None:
+                    amount_aed = Decimal(str(payment.amount_aed or 0))
+                    customer.adjust_balance(amount_aed if (payment.direction or "") == "outgoing" else -amount_aed)
+                sale = db.session.get(Sale, payment.sale_id) if payment.sale_id else None
+
                 PaymentService.delete_payment(payment)
+                if sale is not None:
+                    db.session.flush()
+                    sale.recalculate_payment_status(post_settlement_adjustments=False)
                 LoggingCore.log_audit("delete", "payments", record_id)
                 flash(
                     gettext(f'تم حذف سند الصرف "{payment.payment_number}" نهائياً'),

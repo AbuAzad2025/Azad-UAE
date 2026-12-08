@@ -139,7 +139,16 @@ def company_dashboard():
 
     tid = get_active_tenant_id(current_user)
     scoped_branch_id = branch_scope_id()
-    ctx = build_company_dashboard_context(int(tid or 0), scoped_branch_id)
+    # A platform owner with no tenant selected has no company to show: the
+    # context builder returns {} for tenant 0 and the template then reads
+    # ``tenant`` as undefined, which is a 500. Send them to pick a tenant.
+    if not tid:
+        flash(gettext("اختر تينانتاً لعرض لوحة الشركة"), "warning")
+        return redirect(url_for("owner.tenants_list"))
+    ctx = build_company_dashboard_context(int(tid), scoped_branch_id)
+    if not ctx:
+        flash(gettext("التينانت المحدد غير موجود"), "warning")
+        return redirect(url_for("owner.tenants_list"))
     return render_template(
         "owner/dashboard_company.html",
         panel_mode="company",

@@ -390,6 +390,7 @@ class CustomerStatementService:
                     "balance_due": float(sale.balance_due or 0),
                     "status": sale.payment_status,
                     "sale": sale_data,
+                    "_created": getattr(sale, "created_at", None),
                     "_debit_exact": Decimal(str(sale.amount_aed or 0)),
                     "_credit_exact": Decimal("0"),
                 }
@@ -412,7 +413,11 @@ class CustomerStatementService:
                     "credit": credit_amount,
                     "balance": 0,
                     "description": gettext(
-                        f"دفعة - {payment.get_method_display('ar') if hasattr(payment, 'get_method_display') else payment.payment_method}"
+                        "استرداد - {method}" if payment.payment_type == "refund" else "دفعة - {method}"
+                    ).format(
+                        method=payment.get_method_display("ar")
+                        if hasattr(payment, "get_method_display")
+                        else payment.payment_method
                     ),
                     "currency": payment.currency or default_currency,
                     "exchange_rate": float(payment.exchange_rate or 1),
@@ -458,6 +463,7 @@ class CustomerStatementService:
                         "cheque_due_date": (cheque.due_date if cheque else payment.cheque_date),
                         "cheque_clearance_date": cheque.clearance_date if cheque else None,
                     },
+                    "_created": getattr(payment, "created_at", None),
                     "_debit_exact": payment_amount_dec if not is_incoming else Decimal("0"),
                     "_credit_exact": payment_amount_dec if is_incoming else Decimal("0"),
                 }
@@ -490,6 +496,7 @@ class CustomerStatementService:
                     "payment_method": receipt.payment_method,
                     "payment_confirmed": receipt.payment_confirmed,
                     "rejection_reason": getattr(receipt, "rejection_reason", None),
+                    "_created": getattr(receipt, "created_at", None),
                     "_debit_exact": Decimal("0"),
                     "_credit_exact": unallocated,
                 }
@@ -510,6 +517,7 @@ class CustomerStatementService:
                     "paid_amount": 0,
                     "balance_due": 0,
                     "status": gettext("معتمد"),
+                    "_created": getattr(ret, "created_at", None),
                     "_debit_exact": Decimal("0"),
                     "_credit_exact": Decimal(str(ret.amount_aed or 0)),
                 }
@@ -533,6 +541,7 @@ class CustomerStatementService:
                     "status": gettext("مؤكدة"),
                     "order_number": order.order_number if order else None,
                     "device": (f"{order.device_brand or ''} {order.device_model or ''}".strip() if order else None),
+                    "_created": getattr(maintenance_invoice, "created_at", None),
                     "_debit_exact": Decimal(str(maintenance_invoice.amount_aed or 0)),
                     "_credit_exact": Decimal("0"),
                 }
@@ -569,6 +578,7 @@ class CustomerStatementService:
                     "payment_confirmed": True,
                     "rejection_reason": None,
                     "order_number": order.order_number if order else None,
+                    "_created": getattr(maintenance_receipt, "created_at", None),
                     "_debit_exact": receipt_base if is_refund else Decimal("0"),
                     "_credit_exact": Decimal("0") if is_refund else receipt_base,
                 }
@@ -592,18 +602,29 @@ class CustomerStatementService:
                     "balance_due": 0,
                     "status": gettext("معتمد"),
                     "order_number": order.order_number if order else None,
+                    "_created": getattr(maintenance_return, "created_at", None),
                     "_debit_exact": Decimal("0"),
                     "_credit_exact": return_base,
                 }
             )
 
         def _sort_key(trans):
-            # Every transaction date comes from a non-nullable column with a
-            # Python default, so a None date cannot reach this sorter.
+            # Business date first; then the row's creation time. A voucher
+            # stores its chosen date at midnight, so ordering by the raw
+            # timestamp put a receipt created in the evening before a sale
+            # made in the morning of the same day. The creation time is the
+            # actual accounting order within a day.
             d = trans.get("date")
             if isinstance(d, datetime):
-                return d.replace(tzinfo=None) if d.tzinfo else d
-            return datetime(d.year, d.month, d.day)  # pragma: no cover - ORM columns are always DateTime
+                day = (d.replace(tzinfo=None) if d.tzinfo else d).date()
+            else:  # pragma: no cover - ORM columns are always DateTime
+                day = datetime(d.year, d.month, d.day).date()
+            created = trans.get("_created") or trans.get("date")
+            if isinstance(created, datetime):
+                created = created.replace(tzinfo=None) if created.tzinfo else created
+            else:  # pragma: no cover - a transaction always has a date
+                created = datetime.combine(day, datetime.min.time())
+            return (day, created)
 
         transactions.sort(key=_sort_key)
 

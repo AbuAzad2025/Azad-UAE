@@ -1659,7 +1659,23 @@ def api_shift_close():
     shifts_denied = _pos_feature_denied("pos_shifts")
     if shifts_denied:
         return shifts_denied
-    shift = _get_active_shift(current_user)
+    # _get_active_shift() means "the shift a checkout may post to", i.e. open.
+    # A reconciled shift is exactly the one this endpoint exists to close, so
+    # looking it up through the open-only helper made close unreachable: the
+    # reconcile always turned the row to "reconciled" and close then 404'd.
+    session = get_active_session(current_user)
+    shift = None
+    if session:
+        shift = (
+            tenant_query(PosShift)
+            .filter(
+                PosShift.session_id == session.id,
+                PosShift.user_id == current_user.id,
+                PosShift.status.in_([PosShift.SHIFT_OPEN, PosShift.SHIFT_RECONCILED]),
+            )
+            .order_by(PosShift.id.desc())
+            .first()
+        )
     if not shift:
         return error_response(message=gettext("لا توجد وردية مفتوحة."), status_code=404)
 

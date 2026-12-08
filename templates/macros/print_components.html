@@ -189,6 +189,7 @@
      final_balance   — float
 ─────────────────────────────────────────────────────────────────────────────── #}
 {% macro render_ledger_table(transactions, currency='AED', final_balance=0) %}
+<div class="table-responsive">
 <table class="print-table">
   <thead>
     <tr>
@@ -227,6 +228,7 @@
     </tr>
   </tbody>
 </table>
+</div>
 {% endmacro %}
 
 

@@ -146,6 +146,7 @@ def _model_field_to_sequence_code(model, field_name: str) -> str | None:
         "sale": "sale",
         "purchase": "purchase",
         "purchasereturn": "return",
+        "productreturn": "return",
         "payment": "payment",
         "receipt": "receipt",
         "cheque": "cheque",
@@ -158,6 +159,7 @@ def _model_field_to_sequence_code(model, field_name: str) -> str | None:
         "bankreconciliation": "bank_reconciliation",
         "budget": "budget",
         "warehousetransfer": "transfer",
+        "expense": "expense",
     }
 
     return model_to_code.get(model_name)

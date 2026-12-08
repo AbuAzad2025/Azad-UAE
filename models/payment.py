@@ -45,6 +45,11 @@ class Payment(db.Model):
 
     sale_id = db.Column(db.Integer, db.ForeignKey("sales.id", ondelete="RESTRICT"), index=True)
     customer_id = db.Column(db.Integer, db.ForeignKey("customers.id", ondelete="RESTRICT"), index=True)
+    # The return a refund settles (outgoing customer payments only). A refund
+    # may never exceed what the linked return still owes, even when the
+    # customer holds unrelated credit. NULL for every other payment and for
+    # all historical rows (no association is ever invented for them).
+    return_id = db.Column(db.Integer, db.ForeignKey("product_returns.id", ondelete="RESTRICT"), index=True)
 
     # معلومات المورد (لسندات الصرف)
     supplier_id = db.Column(db.Integer, db.ForeignKey("suppliers.id", ondelete="RESTRICT"), index=True)

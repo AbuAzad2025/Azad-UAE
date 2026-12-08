@@ -60,6 +60,11 @@
   </div>
   <form class="needs-validation" method="POST" action="{{ url_for('payments.create_voucher_submit') }}" id="voucherForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+    {# Set by the "refund this return" link: the service then caps the refund
+       by what that return still owes, not by the aggregate credit alone. #}
+    <input type="hidden" name="return_id" value="{{ preselected_return_id or '' }}">
+    {# One key per rendered form: a retry keeps it, a new partial refund gets a new one. #}
+    <input type="hidden" name="idempotency_key" value="{{ idempotency_key or '' }}">
     
     <div class="card-body">
       

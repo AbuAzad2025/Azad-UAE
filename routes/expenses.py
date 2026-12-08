@@ -19,7 +19,7 @@ from services.cheque_service import ChequeService, process_cheque_issue
 from services.currency_service import CurrencyService
 from services.exchange_rate_service import ExchangeRateService
 from services.expense_service import ExpenseService
-from services.gl_posting import post_or_fail
+from services.gl_posting import GlPostingError, post_or_fail
 from services.gl_service import GLService
 from services.logging_core import LoggingCore
 from utils.api_response import error_response, success_response
@@ -219,8 +219,20 @@ def create():
                 if expense_branch_id is None:
                     expense_branch_id = warehouse.branch_id
 
+            payment_method = request.form.get("payment_method") or ""
+            if expense_branch_id is None and payment_method:
+                # A tenant-wide poster has no branch, but the only cash/bank
+                # account may be branch-scoped: the money has exactly one
+                # drawer, so stamp its branch on the expense and the entry
+                # (the same rule the payment voucher applies). GLService is the
+                # module-level import - a local import here would shadow it
+                # for the whole function and break later uses.
+                liquidity_kind = {"cash": "cash", "bank_transfer": "bank", "card": "bank"}.get(payment_method.lower())
+                if liquidity_kind:
+                    expense_branch_id = GLService.resolve_liquidity_branch(liquidity_kind, None, tenant_id)
+
             applies_wht = request.form.get("is_service_to_nonresident") == "on"
-            if applies_wht and request.form.get("payment_method") == "cheque":
+            if applies_wht and payment_method == "cheque":
                 raise ValueError(gettext("الاستقطاع على مصروف مدفوع بشيك غير متاح حالياً."))
 
             with atomic_transaction("expense_create"):
@@ -235,7 +247,7 @@ def create():
                     currency=currency,
                     exchange_rate=exchange_rate,
                     amount_aed=convert_and_quantize_aed(amount, currency, exchange_rate, tenant_id=tenant_id),
-                    payment_method=request.form.get("payment_method"),
+                    payment_method=payment_method,
                     reference_number=request.form.get("reference_number"),
                     cheque_number=request.form.get("cheque_number"),
                     cheque_date=cheque_date_obj,
@@ -336,6 +348,10 @@ def create():
 
         except ValueError as e:
             refuse(e, context="expense create", category=ErrorCategory.VALIDATION)
+        except GlPostingError as e:
+            # A closed accounting period or an unmapped account is a business
+            # state with an Arabic explanation - not a crash reference.
+            refuse(e, context="expense create", category=ErrorCategory.BUSINESS)
         except Exception as e:
             refuse(e, context="expense create")
 
@@ -688,7 +704,8 @@ def create_category():
                 status_code=400,
             )
 
-        refuse(e, context="expense category write")
+        error_category = ErrorCategory.VALIDATION if isinstance(e, ValueError) else None
+        refuse(e, context="expense category write", category=error_category)
         return redirect(url_for("expenses.categories"))
 
 

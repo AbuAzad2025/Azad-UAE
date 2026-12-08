@@ -10,6 +10,12 @@
     <a href="{{ url_for('returns.index') }}" class="btn btn-secondary">
       <i class="fas fa-arrow-right {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i>{{ t('back_to_list') }}
     </a>
+    {% if product_return.status == 'approved' and product_return.customer_id %}
+    <a class="btn btn-warning"
+       href="{{ url_for('payments.create_voucher', direction='outgoing', party_type='customer', party_id=product_return.customer_id, return_id=product_return.id) }}">
+      <i class="fas fa-money-bill-wave {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i>{{ t('استرداد نقدي') }}
+    </a>
+    {% endif %}
     <a href="{{ url_for('main.dashboard') }}" class="btn btn-outline-secondary">
       <i class="fas fa-home {% if is_rtl %}ml-2{% else %}mr-2{% endif %}" aria-hidden="true"></i>{{ t('main_dashboard') }}
     </a>

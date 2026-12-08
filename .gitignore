@@ -221,3 +221,5 @@ audit_output/
 # Vendor source maps (do not ship/expose)
 static/adminlte/**/*.map
 static/datatables/**/*.map
+
+audit_browser/

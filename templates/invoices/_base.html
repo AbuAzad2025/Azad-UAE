@@ -176,6 +176,7 @@
 {% if sale.payments %}
 <div class="payments-block">
   <h4>💰 {{ t('الدفعات') }}</h4>
+  <div class="table-responsive">
   <table class="payments-table">
     <thead>
       <tr>
@@ -208,6 +209,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </div>
 {% endif %}
 

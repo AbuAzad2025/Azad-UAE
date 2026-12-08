@@ -412,11 +412,15 @@ class TestCreatePaymentAndRefunds:
         with pytest.raises(ValueError, match="رقم الشيك مطلوب"):
             PaymentService.create_customer_refund(4, Decimal("10"), "AED", Decimal("1"), Decimal("10"), "cheque")
 
-        customer = _customer()
+        customer = _customer(balance=Decimal("100"))
         with (
             patch(f"{MODULE}.db.session.get", return_value=customer),
             patch(f"{MODULE}.assert_caller_tenant") as guard,
             patch(f"{MODULE}.generate_number", return_value="PAY-R"),
+            # The service re-reads the customer under a row lock; a unit test
+            # has no real row to lock, so the lock is a no-op here. The real
+            # lock is exercised by the integration suite.
+            patch("utils.db_safety.lock_row_for_update"),
             patch(f"{MODULE}.db.session.add"),
             patch("services.cheque_service.ChequeService.create_cheque", return_value=SimpleNamespace(id=17)) as cheque,
             patch("services.cheque_service.process_cheque_issue") as issue,
@@ -435,11 +439,14 @@ class TestCreatePaymentAndRefunds:
     def test_customer_refund_non_cheque_posts_gl(self):
         from services.payment_service import PaymentService
 
-        customer = _customer()
+        customer = _customer(balance=Decimal("100"))
         with (
             patch(f"{MODULE}.db.session.get", return_value=customer),
             patch(f"{MODULE}.assert_caller_tenant"),
             patch(f"{MODULE}.generate_number", return_value="PAY-R"),
+            # The service re-reads the customer under a row lock; a unit test
+            # has no real row to lock, so the lock is a no-op here.
+            patch("utils.db_safety.lock_row_for_update"),
             patch(f"{MODULE}.db.session.add"),
             patch("services.gl_service.GLService") as gl,
             patch(f"{MODULE}.post_or_fail") as post,

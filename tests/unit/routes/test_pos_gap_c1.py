@@ -905,20 +905,16 @@ class TestShiftLifecycle:
 
     def test_close_before_reconcile_rejected(self, pg_client):
         shift = MagicMock(status="open")
-        with (
-            _pos_api_patches(),
-            patch("routes.pos._get_active_shift", return_value=shift),
-        ):
+        # The close lookup must see the open shift (the old open-only helper
+        # made the reconciled one invisible instead).
+        with _pos_api_patches(shift=shift):
             resp = pg_client.post("/pos/api/shift/close", json={})
         assert resp.status_code == 400
 
     def test_close_success(self, pg_client):
         shift = MagicMock(status="reconciled")
         shift.to_dict.return_value = {"status": "closed"}
-        with (
-            _pos_api_patches(),
-            patch("routes.pos._get_active_shift", return_value=shift),
-        ):
+        with _pos_api_patches(shift=shift):
             resp = pg_client.post("/pos/api/shift/close", json={})
         assert resp.status_code == 200
         shift.close.assert_called_once()

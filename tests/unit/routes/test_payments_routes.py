@@ -1168,6 +1168,8 @@ class TestPaymentsDeepCoverage:
             patch("utils.decorators.branch_scope_id", return_value=None),
             patch("services.archive_service.ArchiveService") as arch_cls,
             patch("models.Sale") as sale_model,
+            # The route imports Payment locally from models inside the branch.
+            patch("models.Payment") as payment_model,
             patch("routes.payments.db.session") as session,
         ):
             sale = MagicMock(
@@ -1177,6 +1179,10 @@ class TestPaymentsDeepCoverage:
                 balance_due=Decimal("100"),
             )
             sale_model.query.filter_by.return_value.first.return_value = sale
+            # No allocation records: this is the legacy manual receipt the
+            # assertions describe. An unconfigured mock would drive the
+            # allocation branch instead (and fail on mocked FX rates).
+            payment_model.query.filter.return_value.all.return_value = []
             arch_cls.return_value.archive_record = MagicMock()
             session.commit = MagicMock()
             resp = payments_client.post("/payments/receipts/1/delete", follow_redirects=False)
@@ -1192,6 +1198,8 @@ class TestPaymentsDeepCoverage:
             patch("utils.decorators.branch_scope_id", return_value=None),
             patch("services.archive_service.ArchiveService") as arch_cls,
             patch("models.Sale") as sale_model,
+            # The route imports Payment locally from models inside the branch.
+            patch("models.Payment") as payment_model,
             patch("routes.payments.db.session") as session,
         ):
             sale = MagicMock(
@@ -1201,6 +1209,7 @@ class TestPaymentsDeepCoverage:
                 balance_due=Decimal("0"),
             )
             sale_model.query.filter_by.return_value.first.return_value = sale
+            payment_model.query.filter.return_value.all.return_value = []
             arch_cls.return_value.archive_record = MagicMock()
             session.commit = MagicMock()
             resp = payments_client.post("/payments/receipts/1/delete", follow_redirects=False)

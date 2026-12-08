@@ -1166,9 +1166,26 @@ class PaymentService:
         date_str: str = "",
         branch_id: int | None = None,
         tenant_id: int | None = None,
+        return_id: int | None = None,
+        idempotency_key: str | None = None,
     ):
-        """Create outgoing payment (refund to customer) with GL posting and optional cheque."""
+        """Create outgoing payment (refund to customer) with GL posting and optional cheque.
+
+        ``return_id`` attributes the refund to the return it settles: the
+        refundable amount is then capped by what that return still owes, so
+        the same return cannot be refunded twice even while the customer has
+        unrelated credit. Historical payments carry no association.
+
+        ``idempotency_key`` is one key per logical refund form submission
+        (the same key on retries, a new key for each independent partial
+        refund). The tenant-scoped row is written in this same transaction,
+        so a rollback frees the key and a replay never creates a second
+        payment or a second GL entry.
+        """
+        from decimal import Decimal
+
         from models import Customer, Payment
+        from utils.db_safety import lock_row_for_update
 
         if payment_method == "cheque" and not cheque_number:
             raise ValueError(gettext("رقم الشيك مطلوب لسند الصرف بشيك. أدخل رقم الشيك وتاريخ الاستحقاق واسم البنك."))
@@ -1180,6 +1197,98 @@ class PaymentService:
         # A caller-supplied tenant must be the active tenant and the customer's
         # own tenant; otherwise this writes a customer refund cross-tenant.
         assert_caller_tenant(tenant_id or customer.tenant_id)
+        tenant_id = tenant_id or customer.tenant_id
+
+        # The customer's credit (positive balance) is the only legitimate
+        # source of a cash refund. Lock the row so two concurrent refunds
+        # cannot both pass the check and pay the same credit twice.
+        # Idempotent replay first (read-only): a retried submission returns the
+        # payment it already created, before any credit or return guard runs.
+        idem_record = None
+        if idempotency_key:
+            from services.idempotency_service import IdempotencyService, hash_request_payload
+
+            request_hash = hash_request_payload(
+                {
+                    "customer_id": customer.id,
+                    "amount_aed": str(amount_aed),
+                    "currency": (currency or "").upper(),
+                    "return_id": int(return_id) if return_id else None,
+                }
+            )
+            replay = IdempotencyService.replay_if_completed(
+                tenant_id=customer.tenant_id,
+                endpoint="payments.customer_refund",
+                key=str(idempotency_key),
+                request_hash=request_hash,
+            )
+            if replay is not None:
+                payload = replay[0] or {}
+                existing = db.session.get(Payment, int(payload["payment_id"])) if payload.get("payment_id") else None
+                if existing is not None:
+                    return existing
+            # Reserve the key inside a savepoint: a concurrent request with the
+            # same key must not abort this transaction, it must be told to
+            # retry (the winner is still in flight).
+            from sqlalchemy.exc import IntegrityError
+
+            sp = db.session.begin_nested()
+            try:
+                idem_record, stored = IdempotencyService.begin(
+                    tenant_id=customer.tenant_id,
+                    endpoint="payments.customer_refund",
+                    key=str(idempotency_key),
+                    user_id=(current_user.id if current_user and current_user.is_authenticated else None),
+                    request_hash=request_hash,
+                )
+                sp.commit()
+            except IntegrityError:
+                sp.rollback()
+                raise ValueError(gettext("طلب استرداد قيد التنفيذ بنفس المفتاح، أعد المحاولة.")) from None
+            if stored is not None:
+                payload = stored[0] or {}
+                existing = db.session.get(Payment, int(payload["payment_id"])) if payload.get("payment_id") else None
+                if existing is not None:
+                    return existing
+
+        lock_row_for_update(Customer, customer.id, label=f"Customer({customer.id})")
+        available_credit = Decimal(str(customer.balance or 0))
+        refund_aed = Decimal(str(amount_aed or 0))
+        if refund_aed <= 0:
+            raise ValueError(gettext("مبلغ الاسترداد يجب أن يكون أكبر من صفر"))
+        if available_credit <= 0 or refund_aed > available_credit:
+            raise ValueError(gettext("مبلغ الاسترداد يتجاوز رصيد العميل الدائن"))
+
+        if return_id:
+            # Same lock order everywhere (customer, then return), so two
+            # refunds of the same return serialise instead of deadlocking.
+            from sqlalchemy import func
+
+            from models import ProductReturn
+
+            linked = lock_row_for_update(ProductReturn, int(return_id), label=f"ProductReturn({return_id})")
+            if int(linked.tenant_id or 0) != int(customer.tenant_id or 0) or linked.customer_id != customer.id:
+                raise ValueError(gettext("المرتجع لا يخص العميل المحدد"))
+            if (linked.status or "") not in ("approved", "completed"):
+                raise ValueError(gettext("لا يمكن استرداد مرتجع غير معتمد"))
+            already_refunded = (
+                db.session.query(func.coalesce(func.sum(Payment.amount_aed), 0))
+                .filter(
+                    Payment.tenant_id == customer.tenant_id,
+                    Payment.return_id == linked.id,
+                )
+                .scalar()
+            )
+            remaining = Decimal(str(linked.amount_aed or 0)) - Decimal(str(already_refunded or 0))
+            if remaining <= 0:
+                raise ValueError(gettext("تم استرداد هذا المرتجع بالكامل"))
+            if refund_aed > remaining:
+                raise ValueError(gettext(f"مبلغ الاسترداد يتجاوز المتبقي من المرتجع ({remaining} AED)"))
+
+        # A tenant-wide poster has no branch, but the liquidity account is
+        # branch-scoped: stamp the drawer's branch so the entry is accepted
+        # instead of failing the branch validator (same rule as receipts).
+        branch_id = PaymentService._liquidity_destination_branch(payment_method, branch_id, tenant_id)
 
         payment_number = generate_number("PAY", Payment, "payment_number", branch_id=branch_id, tenant_id=tenant_id)
         payment = Payment(
@@ -1188,6 +1297,7 @@ class PaymentService:
             payment_type="refund",
             direction="outgoing",
             customer_id=customer.id,
+            return_id=(int(return_id) if return_id else None),
             amount=amount,
             currency=currency,
             exchange_rate=exchange_rate,
@@ -1271,6 +1381,15 @@ class PaymentService:
         # so the stored balance must lose the same amount - otherwise the
         # customer card and the statement disagree.
         customer.adjust_balance(-Decimal(str(payment.amount_aed or 0)))
+
+        if idem_record is not None:
+            # Same transaction as the payment and its GL entry: a rollback
+            # frees the key, and a retry can never see a completed key without
+            # its payment.
+            IdempotencyService.complete(
+                idem_record,
+                {"payment_id": payment.id, "payment_number": payment.payment_number},
+            )
 
         return payment
 

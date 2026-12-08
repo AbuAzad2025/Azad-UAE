@@ -94,7 +94,21 @@ class SupplierService:
             Payment.supplier_id.isnot(None),
             Payment.branch_id == branch_id,
         )
-        return query.filter(Supplier.id.in_(purchase_ids.union(payment_ids)))
+        # A supplier with no activity in ANY branch is tenant master data that
+        # belongs to no branch yet. Hiding it from every branch made a newly
+        # created supplier unusable for its first purchase: the create form's
+        # search returned nothing and the submit refused it as out of scope
+        # (the only way out was a tenant-wide account). It stays visible to
+        # every branch until its first purchase/payment links it to one, and
+        # is branch-scoped from then on.
+        has_purchase = select(Purchase.id).where(Purchase.supplier_id == Supplier.id).exists()
+        has_payment = select(Payment.id).where(Payment.supplier_id == Supplier.id).exists()
+        return query.filter(
+            db.or_(
+                Supplier.id.in_(purchase_ids.union(payment_ids)),
+                db.and_(~has_purchase, ~has_payment),
+            )
+        )
 
     @staticmethod
     def supplier_in_branch_scope(supplier_id, branch_id=None):

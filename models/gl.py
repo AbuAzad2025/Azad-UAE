@@ -362,7 +362,15 @@ class GLJournalEntry(db.Model):
         if tid is None:
             raise ValueError("Cannot reverse a journal entry without a tenant.")
         now = datetime.now(UTC)
-        assert_period_open(now, tid, allow_closed_period=allow_closed_period)
+        # A fiscal-year closing entry is dated on the first day of the NEW
+        # year (the close requires the old year's twelve periods to be closed),
+        # so a reversal dated "now" can fall inside the closed year and the
+        # documented recovery path ("reverse the closing entry first") would
+        # dead-end. For closing entries only, keep the reversal in the entry's
+        # own period; every other reversal keeps today's date.
+        is_closing = str(self.reference_type or "").lower() == "closing"
+        reversal_date = (self.entry_date or now) if is_closing else now
+        assert_period_open(reversal_date, tid, allow_closed_period=allow_closed_period)
 
         lines = []
         total_debit = Decimal("0")
@@ -400,7 +408,7 @@ class GLJournalEntry(db.Model):
             description=description or f"عكس قيد: {self.description}",
             reference_type=self.reference_type,
             reference_id=self.reference_id,
-            date=now,
+            date=reversal_date,
             currency=resolve_tenant_base_currency(tenant_id=tid),
             exchange_rate=1,
             branch_id=self.branch_id,

@@ -326,12 +326,17 @@ class TestCustomerRefund:
     def test_cheque_path(self):
         from services.payment_service import PaymentService
 
-        customer = MagicMock(id=5, name="Cust")
+        # A refund must be backed by customer credit (the service refuses
+        # otherwise), so the fixture carries a positive balance.
+        customer = MagicMock(id=5, name="Cust", balance=Decimal("100"))
         cheque = MagicMock(id=11)
         with (
             patch(f"{MOD}.current_user", new=_user_mock()),
             patch(f"{MOD}.db") as mock_db,
             patch("services.payment_service.generate_number", return_value="PAY-RF1"),
+            # The service re-reads the customer under a row lock; a unit test
+            # has no real row to lock, so the lock is a no-op here.
+            patch("utils.db_safety.lock_row_for_update"),
             patch("services.cheque_service.ChequeService.create_cheque", return_value=cheque) as mk,
             patch("services.cheque_service.process_cheque_issue") as issue,
         ):
@@ -345,11 +350,14 @@ class TestCustomerRefund:
     def test_gl_path(self):
         from services.payment_service import PaymentService
 
-        customer = MagicMock(id=5, name="Cust")
+        customer = MagicMock(id=5, name="Cust", balance=Decimal("100"))
         with (
             patch(f"{MOD}.current_user", new=_user_mock()),
             patch(f"{MOD}.db") as mock_db,
             patch("services.payment_service.generate_number", return_value="PAY-RF2"),
+            # The service re-reads the customer under a row lock; a unit test
+            # has no real row to lock, so the lock is a no-op here.
+            patch("utils.db_safety.lock_row_for_update"),
             # create_customer_refund imports GLService locally
             patch("services.gl_service.GLService") as gl,
             patch(f"{MOD}.post_or_fail", return_value=MagicMock(id=52)) as post,

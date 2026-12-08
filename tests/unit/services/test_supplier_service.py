@@ -78,9 +78,32 @@ class TestSupplierServiceBranchScope:
     def test_supplier_in_branch_scope_no_branch_always_true(self):
         assert SupplierService.supplier_in_branch_scope(1, branch_id=None) is True
 
-    def test_supplier_in_branch_scope_false_when_no_transactions(self, db_session, sample_tenant, sample_branch):
-        s = SupplierService.create_supplier(name="ScopeFalse", tenant_id=sample_tenant.id)
+    def test_supplier_in_branch_scope_true_when_no_transactions(self, db_session, sample_tenant, sample_branch):
+        """AUD-026: master-data supplier with no branch activity is visible everywhere.
+
+        Hiding it from every branch made a newly created supplier unusable for
+        its first purchase from a branch account (a closed loop).
+        """
+        s = SupplierService.create_supplier(name="ScopeNoActivity", tenant_id=sample_tenant.id)
         db_session.flush()
+        db_session.commit()
+        result = SupplierService.supplier_in_branch_scope(s.id, branch_id=sample_branch.id)
+        assert result is True
+
+    def test_supplier_in_branch_scope_false_when_activity_is_in_another_branch(
+        self, db_session, sample_tenant, sample_branch
+    ):
+        """Once activity links the supplier to a branch, other branches stop seeing it."""
+        from tests.factories import BranchFactory, PurchaseFactory
+
+        s = SupplierService.create_supplier(name="ScopeOtherBranch", tenant_id=sample_tenant.id)
+        other_branch = BranchFactory(tenant=sample_tenant)
+        PurchaseFactory(
+            tenant=sample_tenant,
+            supplier=s,
+            branch_id=other_branch.id,
+            status="confirmed",
+        )
         db_session.commit()
         result = SupplierService.supplier_in_branch_scope(s.id, branch_id=sample_branch.id)
         assert result is False
