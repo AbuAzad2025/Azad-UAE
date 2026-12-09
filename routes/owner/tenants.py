@@ -429,10 +429,9 @@ def tenant_create():
             # A package-less tenant starts with the package-granted modules off;
             # the plan chosen below turns them on from its own template.
             from models.package import TENANT_FLAG_COLUMNS as _PACKAGE_FLAG_COLUMNS
-            from models.package import Package as _Package
 
             package_pk = request.form.get("package_id", type=int)
-            if not package_pk and isinstance(_Package.query.filter_by(is_active=True).first(), _Package):
+            if not package_pk and OwnerOpsService.active_packages_sorted():
                 # A tenant never starts unplanned while a catalog exists; the
                 # owner can still customise every limit afterwards from the
                 # tenant edit page.
