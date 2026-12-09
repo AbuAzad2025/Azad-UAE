@@ -738,6 +738,12 @@ TRANSLATIONS = {
     "Update_2": {"ar": "التحديث", "en": "Update_2"},
     "Upload": {"ar": "رفع", "en": "Upload"},
     "Upload_2": {"ar": "الرفع", "en": "Upload_2"},
+    "Choose_File": {"ar": "اختيار ملف", "en": "Choose file"},
+    "Restore_From_File": {"ar": "استعادة من ملف نسخة احتياطية", "en": "Restore from a backup file"},
+    "Upload_Backup_Hint": {
+        "ar": "يُخزَّن الملف في مجلد النسخ الاحتياطية ثم تُفتح صفحة أوامر الاستعادة الآمنة.",
+        "en": "The file is stored in the backups directory, then the safe-restore instructions open.",
+    },
     "User": {"ar": "المستخدم", "en": "User"},
     "User_2": {"ar": "مستخدم", "en": "User_2"},
     "Users": {"ar": "المستخدمين", "en": "Users"},

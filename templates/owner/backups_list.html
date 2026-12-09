@@ -247,7 +247,26 @@
         </div>
         
         <hr class="my-3">
-        
+
+        {% if is_platform_owner %}
+        <form method="POST" action="{{ url_for('owner.upload_backup') }}" enctype="multipart/form-data" class="mb-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+          <label for="backup_upload_file" class="font-weight-bold mb-2">
+            <i class="fas fa-upload text-secondary mr-1" aria-hidden="true"></i>
+            {{ t('Restore_From_File') }}
+          </label>
+          <div class="input-group">
+            <input type="file" name="backup_file" id="backup_upload_file" class="form-control-file"
+                   accept=".tar.gz,application/gzip" required aria-label="backup file">
+            <div class="input-group-append">
+              <button type="submit" class="btn btn-outline-secondary">
+                <i class="fas fa-folder-open mr-1" aria-hidden="true"></i> {{ t('Choose_File') }}
+              </button>
+            </div>
+          </div>
+          <small class="form-text text-muted">{{ t('Upload_Backup_Hint') }}</small>
+        </form>
+        {% endif %}
         
         <div class="text-center">
           <button class="btn btn-info" data-action="reload-page">
@@ -370,6 +389,7 @@
              class="btn btn-success"
              title="{{ t('Download_Backup') }}"
              download
+             data-save-backup="{{ backup.get('filename') }}"
              aria-label="{{ t('Download_Backup') }}">
             <i class="fas fa-download mr-1" aria-hidden="true"></i> {{ t('Download') }}
           </a>
@@ -505,7 +525,36 @@ const i18n = {{ {
   'confirm_delete': t('Confirm_Delete')
 }|tojson }};
 
+// Manual backups open the OS save dialog so the operator chooses where the
+// archive lands; automatic backups stay in the fixed server directory.
+async function saveBackupToChosenLocation(url, filename) {
+  if (!window.showSaveFilePicker) { window.location.href = url; return; }
+  let handle;
+  try {
+    handle = await window.showSaveFilePicker({ suggestedName: filename });
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    window.location.href = url;
+    return;
+  }
+  try {
+    const resp = await fetch(url, { credentials: 'same-origin' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const writable = await handle.createWritable();
+    await writable.write(await resp.blob());
+    await writable.close();
+  } catch (err) {
+    window.location.href = url;
+  }
+}
+
 document.addEventListener('click', (e) => {
+  const saveEl = e.target.closest('[data-save-backup]');
+  if (saveEl) {
+    e.preventDefault();
+    saveBackupToChosenLocation(saveEl.href, saveEl.dataset.saveBackup);
+    return;
+  }
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const action = el.dataset.action;

@@ -507,6 +507,42 @@ def download_backup(filename):
         return redirect(url_for("owner.list_backups"))
 
 
+@owner_bp.route("/backups/upload", methods=["POST"])
+@owner_required
+def upload_backup():
+    """Accept a backup archive from the operator's disk for restore review."""
+    from datetime import UTC, datetime
+
+    from werkzeug.utils import secure_filename
+
+    from services.backup_service import BackupService
+    from utils.auth_helpers import is_global_owner_user
+
+    if not is_global_owner_user(current_user):
+        flash(gettext("❌ غير مصرح"), "danger")
+        return redirect(url_for("owner.list_backups"))
+    # The global request cap is sized for ordinary forms; a backup archive is
+    # legitimately larger and this owner-only route streams it to disk.
+    request.max_content_length = 4 * 1024 * 1024 * 1024
+    uploaded = request.files.get("backup_file")
+    if uploaded is None or not uploaded.filename:
+        flash(gettext("❌ اختر ملف نسخة احتياطية."), "danger")
+        return redirect(url_for("owner.list_backups"))
+    safe = secure_filename(uploaded.filename)
+    if not safe.endswith(".tar.gz"):
+        flash(gettext("❌ صيغة الملف غير مدعومة (tar.gz فقط)."), "danger")
+        return redirect(url_for("owner.list_backups"))
+    os.makedirs(BackupService.BACKUP_DIR, exist_ok=True)
+    if os.path.exists(os.path.join(BackupService.BACKUP_DIR, safe)):
+        stem = safe[: -len(".tar.gz")]
+        safe = f"{stem}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.tar.gz"
+    dest = os.path.join(BackupService.BACKUP_DIR, safe)
+    uploaded.save(dest)
+    _audit_owner_db_action("upload_backup", {"filename": safe, "size": os.path.getsize(dest)})
+    flash(gettext(f"✅ تم رفع النسخة الاحتياطية: {safe}"), "success")
+    return redirect(url_for("owner.prepare_restore_backup", filename=safe))
+
+
 @owner_bp.route("/scheduled-backups", methods=["GET", "POST"])
 @owner_required
 def scheduled_backups():
