@@ -397,7 +397,7 @@ BASE_ACCOUNTS = [
         "Platform Subscription Expense",
         "مصروف اشتراك المنصة",
         "expense",
-        2,
+        1,
         False,
         "6000",
     ),
