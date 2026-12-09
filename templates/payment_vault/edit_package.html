@@ -184,11 +184,12 @@
                     <div class="row">
                         <div class="col-md-6">
                             <div class="form-group">
-                                <label for="edit_tier_level">{{ _('Level') }} (10 / 20 / 30)</label>
+                                <label for="edit_tier_level">{{ _('Level') }} (10 / 20 / 30 / 40)</label>
                                 <select class="form-control" name="tier_level" id="edit_tier_level" aria-label="tier level">
                                     <option value="10" {% if package.tier_level == 10 %}selected{% endif %}>10 — Basic</option>
                                     <option value="20" {% if package.tier_level == 20 %}selected{% endif %}>20 — Pro</option>
                                     <option value="30" {% if package.tier_level == 30 %}selected{% endif %}>30 — Enterprise</option>
+                                    <option value="40" {% if package.tier_level == 40 %}selected{% endif %}>40 — Enterprise+</option>
                                 </select>
                             </div>
                         </div>
