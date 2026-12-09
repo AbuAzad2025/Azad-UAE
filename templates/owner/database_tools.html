@@ -144,23 +144,11 @@
                     <i class="fas fa-eye" aria-hidden="true"></i> {{ t('Browse') }}
                   </a>
                   {% if table.name not in ['alembic_version'] %}
-                  <a href="{{ url_for('owner.edit_table_data', table_name=table.name) }}" 
-                     class="btn btn-edit"
-                     title="{{ t('Visual_Edit_Medium_Risk') }}">
-                    <i class="fas fa-edit" aria-hidden="true"></i> {{ t('Visual_Edit') }}
-                  </a>
                   <a href="{{ url_for('owner.sql_console') }}" 
                      class="btn btn-sql"
                      title="{{ t('Advanced_SQL_Dangerous') }}">
                     <i class="fas fa-code" aria-hidden="true"></i> SQL
                   </a>
-                  {% endif %}
-                  {% if table.name not in ['users', 'alembic_version', 'system_settings'] %}
-                  <button class="btn btn-danger"
-                          data-action="truncate-table" data-table-name="{{ table.name }}"
-                          title="{{ t('Delete_All_Data_Very_Dangerous') }}">
-                    <i class="fas fa-trash" aria-hidden="true"></i> {{ t('Truncate_All') }}
-                  </button>
                   {% endif %}
                 </td>
               </tr>
@@ -185,11 +173,6 @@
                 <i class="fas fa-file-export" aria-hidden="true"></i> {{ t('Export_JSON') }}
               </button>
             </form>
-          </div>
-          <div class="col-md-4">
-            <a href="{{ url_for('owner.convert_database') }}" class="btn btn-warning btn-block btn-lg">
-              <i class="fas fa-exchange-alt" aria-hidden="true"></i> {{ t('Convert_Database') }}
-            </a>
           </div>
         </div>
 
@@ -231,98 +214,6 @@
           </div>
         </div>
 
-        <hr class="mt-4 mb-4">
-
-        <div class="row">
-          <div class="col-md-4">
-            <form class="needs-validation" action="{{ url_for('owner.maintenance_run_default_tenant_maintenance') }}" method="POST"
-                  data-action="confirm-maintenance" data-key="RUN_DEFAULT_TENANT_MAINTENANCE">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-              <div class="custom-control custom-checkbox mb-2">
-                <input type="checkbox" class="custom-control-input" id="maint_dry_run" name="dry_run">
-                <label class="custom-control-label text-muted small" for="maint_dry_run">
-                  {{ t('Dry_Run_Only') }}
-                </label>
-              </div>
-              <button type="submit" class="btn btn-secondary btn-block btn-lg">
-                <i class="fas fa-user-shield mr-2" aria-hidden="true"></i> {{ t('Default_Tenant_Maintenance') }}
-              </button>
-              <small class="form-text text-muted d-block mt-2 text-center">
-                {{ t('Desc_Default_Tenant_Maintenance') }}
-                <br>{{ t('Requires_Typing') }} <kbd>RUN_DEFAULT_TENANT_MAINTENANCE</kbd>
-              </small>
-            </form>
-          </div>
-          <div class="col-md-4">
-            <form class="needs-validation" action="{{ url_for('owner.maintenance_cleanup_test_dbs') }}" method="POST"
-                  data-action="confirm-maintenance" data-key="CLEANUP_TEST_DBS">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-              <div class="custom-control custom-checkbox mb-2">
-                <input type="checkbox" class="custom-control-input" id="cleanup_dry_run" name="dry_run">
-                <label class="custom-control-label text-muted small" for="cleanup_dry_run">
-                  {{ t('Dry_Run_Only') }}
-                </label>
-              </div>
-              <button type="submit" class="btn btn-danger btn-block btn-lg">
-                <i class="fas fa-trash-alt mr-2" aria-hidden="true"></i> {{ t('Cleanup_Test_Databases') }}
-              </button>
-              <small class="form-text text-muted d-block mt-2 text-center">
-                {{ t('Desc_Cleanup_Test_DBs') }}
-                <br>{{ t('Requires_Typing') }} <kbd>CLEANUP_TEST_DBS</kbd>
-              </small>
-            </form>
-          </div>
-          <div class="col-md-4">
-            <form class="needs-validation" action="{{ url_for('owner.maintenance_fix_default_tenant') }}" method="POST"
-                  data-action="confirm-maintenance" data-key="FIX_DEFAULT_TENANT">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-              <div class="custom-control custom-checkbox mb-2">
-                <input type="checkbox" class="custom-control-input" id="fix_dry_run" name="dry_run">
-                <label class="custom-control-label text-muted small" for="fix_dry_run">
-                  {{ t('Dry_Run_Only') }}
-                </label>
-              </div>
-              <div class="custom-control custom-checkbox mb-2">
-                <input type="checkbox" class="custom-control-input" id="fix_no_backup" name="no_backup">
-                <label class="custom-control-label text-muted small" for="fix_no_backup">
-                  {{ t('Skip_Backup_Regeneration') }}
-                </label>
-              </div>
-              <button type="submit" class="btn btn-dark btn-block btn-lg">
-                <i class="fas fa-database mr-2" aria-hidden="true"></i> {{ t('Fix_Default_Tenant_Only') }}
-              </button>
-              <small class="form-text text-muted d-block mt-2 text-center">
-                {{ t('Desc_Fix_Default_Tenant') }}
-                <br>{{ t('Requires_Typing') }} <kbd>FIX_DEFAULT_TENANT</kbd>
-              </small>
-            </form>
-          </div>
-        </div>
-
-        <hr class="mt-4 mb-4">
-
-        <div class="row">
-          <div class="col-md-6">
-            <form class="needs-validation" action="{{ url_for('owner.maintenance_regenerate_default_backup') }}" method="POST"
-                  data-action="confirm-maintenance" data-key="REGENERATE_DEFAULT_BACKUP">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-              <div class="custom-control custom-checkbox mb-2">
-                <input type="checkbox" class="custom-control-input" id="backup_dry_run" name="dry_run">
-                <label class="custom-control-label text-muted small" for="backup_dry_run">
-                  {{ t('Dry_Run_Only') }}
-                </label>
-              </div>
-              <button type="submit" class="btn btn-success btn-block btn-lg">
-                <i class="fas fa-sync-alt mr-2" aria-hidden="true"></i> {{ t('Regenerate_Default_Tenant_Backup') }}
-              </button>
-              <small class="form-text text-muted d-block mt-2 text-center">
-                {{ t('Desc_Regenerate_Default_Backup') }}
-                <br>{{ t('Requires_Typing') }} <kbd>REGENERATE_DEFAULT_BACKUP</kbd>
-              </small>
-            </form>
-          </div>
-        </div>
-
         <div class="row mt-4 d-none" id="maintenance-audit-log">
           <div class="col-12">
             <div class="card">
@@ -355,11 +246,6 @@
   </div>
 </div>
 
-<form id="truncateForm" method="POST" action="{{ url_for('owner.truncate_table') }}" class="ic-2">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-  <input type="hidden" name="table_name" id="truncateTableName" aria-label="table name" minlength="2" maxlength="100">
-  <input type="hidden" name="confirm" id="truncateConfirm" aria-label="confirm">
-</form>
 {% endblock %}
 
 {% block extra_js %}
@@ -379,8 +265,7 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const action = el.dataset.action;
-  if (action === 'truncate-table') truncateTable(el.dataset.tableName);
-  else if (action === 'refresh-audit-log') refreshAuditLog();
+  if (action === 'refresh-audit-log') refreshAuditLog();
 });
 
 document.addEventListener('submit', (e) => {
@@ -388,38 +273,6 @@ document.addEventListener('submit', (e) => {
   if (!el) return;
   if (!confirmMaintenance(el, el.dataset.key)) e.preventDefault();
 });
-
-function truncateTable(tableName) {
-  Swal.fire({
-    title: i18n.warning + '!',
-    html: `
-      <p>{{ t('Truncate_Confirm_Prefix') }} <strong>{{ t('All') }}</strong> {{ t('Truncate_Confirm_Mid') }}</p>
-      <h3 class="ic-3">${tableName}</h3>
-      <p>{{ t('Truncate_Confirm_Irreversible') }}</p>
-      <p>{{ t('Type') }} <code>YES_DELETE_ALL</code> {{ t('To_Confirm') }}</p>
-    `,
-    input: 'text',
-    inputPlaceholder: 'YES_DELETE_ALL',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#d33',
-    cancelButtonColor: '#3085d6',
-    confirmButtonText: i18n.yes_delete,
-    cancelButtonText: i18n.cancel,
-    preConfirm: (value) => {
-      if (value !== 'YES_DELETE_ALL') {
-        Swal.showValidationMessage('{{ t('Must_Type_YES_DELETE_ALL') }}');
-      }
-      return value;
-    }
-  }).then((result) => {
-    if (result.isConfirmed && result.value === 'YES_DELETE_ALL') {
-      document.getElementById('truncateTableName').value = tableName;
-      document.getElementById('truncateConfirm').value = result.value;
-      document.getElementById('truncateForm').submit();
-    }
-  });
-}
 
 function confirmMaintenance(form, requiredWord) {
   const userInput = prompt(
