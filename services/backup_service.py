@@ -557,11 +557,26 @@ class BackupService:
         return [r for r in roots if os.path.isdir(r)]
 
     @classmethod
+    def _upload_archive_base(cls, root_dir: str) -> str:
+        """Archive prefix for one upload root, stable across Windows drives.
+
+        ``os.path.relpath`` raises ValueError when the upload root and the code
+        base are on different drives (production keeps uploads on C: and the
+        application on D:), which used to abort every System backup.
+        """
+        try:
+            rel = os.path.relpath(root_dir, cls._BASEDIR)
+        except ValueError:
+            drive, tail = os.path.splitdrive(os.path.abspath(root_dir))
+            rel = os.path.join("external", drive.rstrip(":") or "root", tail.lstrip("\\/"))
+        return rel.replace("\\", "/")
+
+    @classmethod
     def _build_uploads_archive(cls, dest_path: str) -> dict[str, Any]:
         file_count = 0
         with tarfile.open(dest_path, "w:gz") as tar:
             for root_dir in cls._upload_roots():
-                base_name = os.path.relpath(root_dir, cls._BASEDIR).replace("\\", "/")
+                base_name = cls._upload_archive_base(root_dir)
                 for dirpath, dirnames, filenames in os.walk(root_dir):
                     dirnames[:] = [d for d in dirnames if d != "__pycache__" and not d.startswith(".")]
                     for fn in filenames:
