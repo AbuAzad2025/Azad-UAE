@@ -81,20 +81,25 @@ class MaintenanceService:
             dict: Result with keys 'dropped_index' (bool), 'deleted_rows' (int)
         """
         with _maintenance_engine() as engine:
-            result: dict = {"dropped_index": False, "deleted_rows": 0}
+            result: dict = {"dropped_index": False, "deleted_rows": 0, "index_error": None}
             with engine.begin() as conn:
-                # Drop old unique index on code
-                try:
-                    conn.execute(text("DROP INDEX IF EXISTS ix_cost_centers_code"))
-                    result["dropped_index"] = True
-                    print("✅ Dropped old unique index on code")
-                except Exception as e:
-                    print(f"Note: {e}")
+                exists = conn.execute(
+                    text("SELECT 1 FROM pg_indexes WHERE indexname = 'ix_cost_centers_code' LIMIT 1")
+                ).scalar()
+                if exists:
+                    # The application role owns DML, not DDL. A refused DROP used
+                    # to abort the transaction and made the DELETE below fail
+                    # with InFailedSqlTransaction; the savepoint isolates it.
+                    try:
+                        with conn.begin_nested():
+                            conn.execute(text("DROP INDEX ix_cost_centers_code"))
+                        result["dropped_index"] = True
+                    except Exception as e:
+                        result["index_error"] = str(e)
 
                 # Delete existing cost centers (they have NULL tenant_id)
                 r = conn.execute(text("DELETE FROM cost_centers WHERE tenant_id IS NULL"))
                 result["deleted_rows"] = r.rowcount
-                print("✅ Deleted old cost centers with NULL tenant_id")
             return result
 
     @staticmethod
@@ -134,7 +139,12 @@ class MaintenanceService:
             # whole rebuild rolls back — no half tree is committed. When an
             # HTTP route already owns a boundary, this becomes a SAVEPOINT and
             # the route keeps the single commit.
-            with atomic_transaction("rebuild_maintenance_gl_tree"):
+            from utils.tenanting import without_tenant_scope
+
+            # Platform maintenance runs across every tenant while the actor is
+            # the owner (often with no active tenant), so the write guard must
+            # be told this is a deliberate cross-tenant operation.
+            with atomic_transaction("rebuild_maintenance_gl_tree"), without_tenant_scope():
                 for tenant in tenants:
                     print(f"\nProcessing Tenant: {tenant.name} (ID: {tenant.id}, Slug: {tenant.slug})")
                     print("-" * 80)
@@ -409,7 +419,13 @@ class MaintenanceService:
             failed = []
 
             with engine.connect() as conn:
+                existing = {row[0] for row in conn.execute(text("SELECT datname FROM pg_database")).fetchall()}
                 for db in MaintenanceService.STALE_TEST_DATABASES:
+                    if db not in existing:
+                        # The list is a candidate list, not proof the database
+                        # exists: never report (or attempt) a drop that is a
+                        # no-op, or the dry run lies about what will happen.
+                        continue
                     try:
                         if not dry_run:
                             conn.execute(text(f"DROP DATABASE IF EXISTS {db} WITH (FORCE)"))

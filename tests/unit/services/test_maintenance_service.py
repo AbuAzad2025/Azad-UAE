@@ -90,10 +90,13 @@ class TestRunDefaultTenantMaintenance:
 
 
 class TestCleanupTestDatabases:
-    def test_dry_run_lists_targets_without_dropping(self, db_session):
-        """dry_run=True issues no DROP statements; only the listing query runs."""
+    def test_dry_run_lists_only_existing_targets(self, db_session):
+        """dry_run=True issues no DROP statements and reports only real databases."""
+        from sqlalchemy import text
+
         result = MaintenanceService.cleanup_test_databases(dry_run=True)
-        assert result["dropped"] == MaintenanceService.STALE_TEST_DATABASES
+        existing = {row[0] for row in db_session.execute(text("SELECT datname FROM pg_database")).fetchall()}
+        assert result["dropped"] == [db for db in MaintenanceService.STALE_TEST_DATABASES if db in existing]
         assert result["failed"] == []
         assert isinstance(result["remaining"], list)
         # The live test database itself must still exist (proof nothing dropped).
@@ -103,7 +106,10 @@ class TestCleanupTestDatabases:
     def test_non_dry_run_issues_drop_statements(self, mocker):
         """Non-dry-run is verified only through a mocked engine boundary."""
         conn = MagicMock(name="conn")
-        conn.execute.return_value.fetchall.return_value = [("azad_uae",)]
+        conn.execute.return_value.fetchall.side_effect = [
+            [("azadexa_dev",), ("azadexa_test",)],
+            [("azadexa_dev",), ("azadexa_test",), ("azad_full2026_prod",)],
+        ]
         engine = MagicMock(name="engine")
         engine.connect.return_value.__enter__.return_value = conn
         engine.connect.return_value.__exit__.return_value = False
@@ -112,10 +118,11 @@ class TestCleanupTestDatabases:
         result = MaintenanceService.cleanup_test_databases(dry_run=False)
 
         statements = [str(call.args[0]) for call in conn.execute.call_args_list]
-        for db_name in MaintenanceService.STALE_TEST_DATABASES:
+        expected = ["azadexa_dev", "azadexa_test"]
+        for db_name in expected:
             assert any(f"DROP DATABASE IF EXISTS {db_name} WITH (FORCE)" in stmt for stmt in statements)
-        assert result["dropped"] == MaintenanceService.STALE_TEST_DATABASES
-        assert result["remaining"] == ["azad_uae"]
+        assert result["dropped"] == expected
+        assert result["remaining"] == ["azadexa_dev", "azadexa_test", "azad_full2026_prod"]
 
 
 class TestRebuildGlTree:
