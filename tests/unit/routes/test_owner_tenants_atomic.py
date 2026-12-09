@@ -248,25 +248,45 @@ def _cleanup_tenant(tenant_id):
 
 
 class TestRealDatabaseBoundary:
-    def test_default_users_are_persisted_without_a_package(self, db_client, seeded_default_roles):
+    def test_default_users_are_persisted_with_a_package(self, db_client, seeded_default_roles):
+        from decimal import Decimal
+
+        from extensions import db
         from models import Tenant, User
+        from models.package import Package
+
+        package = Package(
+            name_ar="باقة اختبار",
+            name_en="W3F Package",
+            slug=f"w3f-pkg-{uuid4().hex[:8]}",
+            price=Decimal("1.000"),
+            is_active=True,
+            enable_pos=True,
+            enable_gl=True,
+            enable_maintenance=False,
+        )
+        db.session.add(package)
+        db.session.commit()
+        package_id = package.id
 
         slug = f"w3f-real-{uuid4().hex[:8]}"
-        response = db_client.post(
-            "/owner/tenants/create",
-            data=_form(
-                slug,
-                admin_password="TestPass123!",
-                enable_pos="on",
-                enable_gl="on",
-            ),
-        )
-        assert response.status_code == 302
-
-        tenant = Tenant.query.filter_by(slug=slug).first()
-        assert tenant is not None
-        tenant_id = tenant.id
+        tenant_id = None
         try:
+            response = db_client.post(
+                "/owner/tenants/create",
+                data=_form(
+                    slug,
+                    admin_password="TestPass123!",
+                    package_id=str(package_id),
+                    subscription_plan_duration="monthly",
+                ),
+            )
+            assert response.status_code == 302
+
+            tenant = Tenant.query.filter_by(slug=slug).first()
+            assert tenant is not None
+            tenant_id = tenant.id
+
             users = User.query.filter_by(tenant_id=tenant_id).all()
             usernames = {u.username for u in users}
             assert f"{slug}-admin" in usernames
@@ -274,7 +294,10 @@ class TestRealDatabaseBoundary:
             assert f"{slug}-accountant" in usernames
             assert all(u.check_password("TestPass123!") for u in users)
         finally:
-            _cleanup_tenant(tenant_id)
+            if tenant_id is not None:
+                _cleanup_tenant(tenant_id)
+            db.session.delete(package)
+            db.session.commit()
 
     def test_failure_after_users_rolls_back_tenant_chart_and_users(self, db_client, seeded_default_roles):
         from decimal import Decimal

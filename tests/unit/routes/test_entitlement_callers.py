@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 
 
 class TestPackagePortalContract:
-    def test_tenant_form_only_offers_real_slugs(self, owner_client, sample_tenant):
+    def test_tenant_form_only_offers_real_slugs(self, owner_client, sample_tenant, db_session):
+        import re
+
+        from models.package import Package
+
+        package = Package(
+            name_ar="باقة احترافية",
+            name_en="Professional Probe",
+            slug=f"professional-{uuid.uuid4().hex[:6]}",
+            price=Decimal("10"),
+            is_active=True,
+        )
+        db_session.add(package)
+        db_session.commit()
+
         html = owner_client.get(f"/owner/tenants/{sample_tenant.id}/edit").get_data(as_text=True)
-        assert 'value="pro"' in html
-        assert 'value="professional"' not in html
-        assert 'value="standard"' not in html
+        block = re.search(r'<select name="subscription_plan".*?</select>', html, re.S)
+        assert block, "the tenant edit form has no plan select"
+        offered = set(re.findall(r'value="([^"]*)"', block.group(0))) - {""}
+        active = {p.slug for p in Package.query.filter_by(is_active=True).all()}
+        assert offered == active, f"the form offers {offered}, the catalog has {active}"
+        assert package.slug in offered
 
 
 class TestPackagePurchaseProvisioning:

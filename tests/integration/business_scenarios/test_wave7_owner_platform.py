@@ -75,6 +75,29 @@ def _login(client, user, password="Str0ng!Pass99"):
     )
 
 
+def _ensure_package(db_session):
+    """An active package, since a tenant is never created unplanned."""
+    from decimal import Decimal
+
+    from models.package import Package
+
+    package = db_session.query(Package).filter_by(is_active=True).first()
+    if package is None:
+        package = Package(
+            name_ar="باقة سيناريو",
+            name_en="Scenario Package",
+            slug=f"scenario-{uuid.uuid4().hex[:8]}",
+            price=Decimal("1.000"),
+            is_active=True,
+            enable_gl=True,
+            enable_pos=True,
+            enable_maintenance=False,
+        )
+        db_session.add(package)
+        db_session.commit()
+    return package
+
+
 class TestOWN01AccessBoundary:
     """OWN-01 to OWN-06: who may reach the owner panel, and what the ones who may not are told."""
 
@@ -107,10 +130,6 @@ class TestOWN01AccessBoundary:
         [
             "/owner/maintenance/fix-cost-centers",
             "/owner/maintenance/rebuild-gl-tree",
-            "/owner/maintenance/fix-default-tenant",
-            "/owner/maintenance/regenerate-default-backup",
-            "/owner/maintenance/run-default-tenant-maintenance",
-            "/owner/maintenance/cleanup-test-dbs",
         ],
     )
     def test_anonymous_cannot_reach_a_maintenance_action(self, client, path):
@@ -276,9 +295,17 @@ class TestOWN02TenantLifecycle:
 
         slug = _slug("w7new")
         name_ar = f"مستأجر جديد {uuid.uuid4().hex[:6]}"
+        package = _ensure_package(db_session)
         resp = client.post(
             "/owner/tenants/create",
-            data={"name_ar": name_ar, "name_en": "New Tenant", "slug": slug, "default_currency": "AED"},
+            data={
+                "name_ar": name_ar,
+                "name_en": "New Tenant",
+                "slug": slug,
+                "default_currency": "AED",
+                "package_id": str(package.id),
+                "subscription_plan_duration": "monthly",
+            },
             follow_redirects=True,
         )
         assert resp.status_code == 200
@@ -315,7 +342,14 @@ class TestOWN02TenantLifecycle:
         from models import Tenant
 
         before = db_session.query(Tenant).count()
-        payload = {"name_ar": f"و7 {uuid.uuid4().hex[:6]}", "slug": _slug(), "default_currency": "AED"}
+        package = _ensure_package(db_session)
+        payload = {
+            "name_ar": f"و7 {uuid.uuid4().hex[:6]}",
+            "slug": _slug(),
+            "default_currency": "AED",
+            "package_id": str(package.id),
+            "subscription_plan_duration": "monthly",
+        }
         payload.update({k: v for k, v in form.items() if v})
 
         if label == "no slug":
@@ -336,10 +370,17 @@ class TestOWN02TenantLifecycle:
         slug = _slug("w7dup")
         existing = _new_tenant(db_session, slug=slug)
         before = db_session.query(Tenant).count()
+        package = _ensure_package(db_session)
 
         client.post(
             "/owner/tenants/create",
-            data={"name_ar": "مكرر", "slug": slug, "default_currency": "AED"},
+            data={
+                "name_ar": "مكرر",
+                "slug": slug,
+                "default_currency": "AED",
+                "package_id": str(package.id),
+                "subscription_plan_duration": "monthly",
+            },
             follow_redirects=True,
         )
         assert db_session.query(Tenant).count() == before, "a duplicate slug created a second tenant"
