@@ -23,7 +23,6 @@ import importlib
 import sys
 import uuid
 from collections import defaultdict
-from datetime import datetime
 from decimal import Decimal
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -757,7 +756,7 @@ class TestMasterLoginDateFormatFallback:
         monkeypatch.setattr(ml, "_get_daily_seed", lambda: "seed-value")
         monkeypatch.setattr(ml, "_daily_date_format", lambda: 12345)
         # non-string format → strftime raises → fallback "%Y@%m@%d" used for each day
-        cleartext = f"seed-value@{datetime.now().strftime('%Y@%m@%d')}"
+        cleartext = f"seed-value@{ml._master_now().strftime('%Y@%m@%d')}"
         assert ml.verify_daily_master_key(cleartext) is True
 
     def test_build_today_cleartext_strftime_fallback(self, monkeypatch):
