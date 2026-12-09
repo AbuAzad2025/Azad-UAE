@@ -22,6 +22,7 @@ import pytest
 # maintenance_service
 from services import maintenance_service as ms_module
 from services.maintenance_service import MaintenanceService
+from services.pos_rma_service import PosRmaService, _money
 
 
 class TestMaintenanceCoverage:
@@ -48,10 +49,13 @@ class TestMaintenanceCoverage:
     def test_fix_cost_centers_index_handles_execute_exception(self, mocker):
         # Simulate DROP INDEX raising, DELETE still runs
         conn = MagicMock()
-        # first execute raises, second returns rowcount
+        # first execute: the index-existence probe; second: DROP raises;
+        # third: DELETE returns rowcount
+        probe = MagicMock()
+        probe.scalar.return_value = 1
         second = MagicMock()
         second.rowcount = 2
-        conn.execute.side_effect = [Exception("lock timeout"), second]
+        conn.execute.side_effect = [probe, Exception("lock timeout"), second]
         engine = MagicMock()
         engine.begin.return_value.__enter__.return_value = conn
         engine.begin.return_value.__exit__.return_value = False

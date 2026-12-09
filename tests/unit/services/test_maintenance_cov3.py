@@ -99,7 +99,3 @@ class TestDefaultForTypeExtra:
         assert MaintenanceService._default_for_type("decimal") == 0
         assert MaintenanceService._default_for_type("float") == 0
         assert MaintenanceService._default_for_type("character varying(50)") == ""
-
-
-class TestFixDefaultTenantMetadataBranches:
-class TestCleanupFailure:
