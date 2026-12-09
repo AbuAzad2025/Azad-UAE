@@ -58,7 +58,6 @@ class TestMaintenanceImportFallbackCov2:
                 sys.modules.pop("services.maintenance_service", None)
 
 
-class TestMaintenanceActionNeededCov2:
 class TestDemoTenantGuardCov2:
     def test_demo_tenant_payment_vault_blueprint_aborts_404(self, monkeypatch):
         """Targets app/factory.py line 253 (demo tenant blocked from vault).
