@@ -521,15 +521,28 @@ def tenant_create():
                 admin_password = (request.form.get("admin_password") or "").strip()
 
                 default_users = []
+                # Default users follow the features the tenant will actually
+                # have: the chosen package's template when one is selected (it
+                # is applied later in this same transaction), otherwise the
+                # flags the owner submitted. A feature that is off gets no
+                # default user - it can be created manually later.
+                from models.package import Package as _Package
+
+                _effective_package = db.session.get(_Package, package_pk) if package_pk else None
+
+                def _feature_enabled(flag):
+                    source = _effective_package if _effective_package is not None else tenant
+                    return bool(getattr(source, flag, False))
+
                 if admin_password:
                     default_users.append(
                         ("super_admin", f"{slug}-admin", "مدير الشركة", "Company Admin")
                     )  # i18n-ignore
-                    if request.form.get("enable_pos") == "on":
+                    if _feature_enabled("enable_pos"):
                         default_users.append(("cashier", f"{slug}-cashier", "أمين الصندوق", "Cashier"))  # i18n-ignore
-                    if request.form.get("enable_gl") == "on" or request.form.get("enable_reports") == "on":
+                    if _feature_enabled("enable_gl") or _feature_enabled("enable_reports"):
                         default_users.append(("accountant", f"{slug}-accountant", "محاسب", "Accountant"))  # i18n-ignore
-                    if getattr(tenant, "enable_maintenance", True):
+                    if _feature_enabled("enable_maintenance"):
                         default_users.extend(
                             [
                                 (
