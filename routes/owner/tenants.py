@@ -876,7 +876,12 @@ def tenant_edit(tenant_id):
 
     from utils.tax_settings import VAT_COUNTRY_LABELS
 
-    return render_template("owner/tenant_edit.html", tenant=tenant, vat_countries=VAT_COUNTRY_LABELS)
+    return render_template(
+        "owner/tenant_edit.html",
+        tenant=tenant,
+        vat_countries=VAT_COUNTRY_LABELS,
+        packages=OwnerOpsService.active_packages_sorted(),
+    )
 
 
 @owner_bp.route("/tenants/<int:tenant_id>/delete", methods=["POST"])

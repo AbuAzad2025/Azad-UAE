@@ -455,9 +455,9 @@
                 <div class="form-text">{{ _('تغيير الباقة يطبّق قالب الباقة وقد يستبدل الحدود والإعدادات اليدوية.') }}</div>
                 <select name="subscription_plan" id="input_plan" class="form-select" aria-label="subscription plan">
                   <option value="">{{ t('No_Change') }}</option>
-                  <option value="basic" {% if tenant.subscription_plan == 'basic' %}selected{% endif %}>Basic</option>
-                  <option value="pro" {% if tenant.subscription_plan == 'pro' %}selected{% endif %}>Pro</option>
-                  <option value="enterprise" {% if tenant.subscription_plan == 'enterprise' %}selected{% endif %}>Enterprise</option>
+                  {% for pkg in packages %}
+                  <option value="{{ pkg.slug }}" {% if tenant.subscription_plan == pkg.slug %}selected{% endif %}>{{ pkg.name_ar }} — {{ pkg.price }} USD</option>
+                  {% endfor %}
                 </select>
               </div>
               <div class="col-6">
