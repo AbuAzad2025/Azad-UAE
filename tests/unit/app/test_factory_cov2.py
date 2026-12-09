@@ -59,20 +59,6 @@ class TestMaintenanceImportFallbackCov2:
 
 
 class TestMaintenanceActionNeededCov2:
-    def test_maintenance_action_needed(self, monkeypatch):
-        """Targets app/factory.py line 113 (action_needed True branch)."""
-        monkeypatch.delenv("SKIP_SYSTEM_INTEGRITY", raising=False)
-        with _minimal_app(
-            [
-                patch(
-                    "services.maintenance_service.run_default_tenant_maintenance_api",
-                    return_value={"action_needed": True, "detail": "cov2"},
-                )
-            ]
-        ):
-            pass
-
-
 class TestDemoTenantGuardCov2:
     def test_demo_tenant_payment_vault_blueprint_aborts_404(self, monkeypatch):
         """Targets app/factory.py line 253 (demo tenant blocked from vault).

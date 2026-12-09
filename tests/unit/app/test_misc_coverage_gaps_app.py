@@ -229,11 +229,3 @@ class TestFactoryFallbackBranches:
         monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
         with patch("app.bootstrap.verify_schema", return_value=False), _minimal_app() as app:
             assert app.extensions.get("schema_ready") is False
-
-    def test_maintenance_failure_is_not_fatal(self, monkeypatch):
-        with (
-            patch.object(bs, "_is_migration_command", return_value=False),
-            patch("services.maintenance_service.run_default_tenant_maintenance_api", side_effect=RuntimeError("boom")),
-            _minimal_app() as app,
-        ):
-            assert app is not None

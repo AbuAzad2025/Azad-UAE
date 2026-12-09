@@ -9,9 +9,7 @@ Provides internal API endpoints for the Owner Dashboard database maintenance too
 
 import os
 
-from sqlalchemy import MetaData, Table, create_engine, func, select, text, update
-
-from utils.safe_sql import assert_known_column
+from sqlalchemy import create_engine, text
 
 
 def _maintenance_engine(*, autocommit: bool = False):
@@ -258,192 +256,17 @@ class MaintenanceService:
             return str(uuid.uuid4())
         return ""
 
-    @staticmethod
-    def fix_default_tenant_metadata(dry_run: bool = False) -> list:
-        """
-        Fill NOT NULL columns (no DB default) that are NULL on the default tenant row.
 
-        Args:
-            dry_run: If True, only report what would be done without making changes
 
-        Returns:
-            list: List of columns that were/would be patched
-        """
-        with _maintenance_engine() as engine:
-            fixed = []
-            with engine.begin() as conn:
-                cols = conn.execute(
-                    text(
-                        "SELECT column_name, data_type, column_default FROM "
-                        "information_schema.columns WHERE table_schema='public' "
-                        "AND table_name='tenants' AND is_nullable='NO'"
-                    )
-                ).fetchall()
-                tenants_tbl = Table("tenants", MetaData(), autoload_with=engine)
-                # ``scalar()`` is None both when the column is NULL and when no
-                # row matches. Without this guard an install that has no
-                # 'default' tenant reports every NOT NULL column as repaired
-                # on every boot, even though no UPDATE matched a single row.
-                default_tenant_id = conn.execute(
-                    select(tenants_tbl.c.id).where(tenants_tbl.c.slug == "default").limit(1)
-                ).scalar()
-                if default_tenant_id is None:
-                    return []
-                for name, dtype, default in cols:
-                    if default is not None and str(default).upper() != "NULL":
-                        continue  # DB will supply the default on insert/update
-                    assert_known_column(engine, "tenants", name)
-                    cur = conn.execute(
-                        select(tenants_tbl.c[name]).where(tenants_tbl.c.slug == "default").limit(1)
-                    ).scalar()
-                    if cur is None:
-                        val = MaintenanceService._default_for_type(dtype)
-                        fixed.append(f"tenants.{name} <- {val!r} ({dtype})")
-                        if not dry_run:
-                            if isinstance(val, str) and val == "now()":
-                                conn.execute(
-                                    update(tenants_tbl)
-                                    .where(tenants_tbl.c.slug == "default")
-                                    .values({name: func.now()})
-                                )
-                            else:
-                                conn.execute(
-                                    update(tenants_tbl).where(tenants_tbl.c.slug == "default").values({name: val})
-                                )
-            return fixed
 
-    @staticmethod
-    def regenerate_default_backup(dry_run: bool = False) -> str:
-        """Create a fresh, schema-current scoped backup of the default tenant."""
-        from flask import current_app
 
-        from services.backup_service import BackupService
 
-        app = current_app._get_current_object() if current_app else None  # type: ignore[attr-defined]
-        if app is None:
-            from app import create_app
 
-            app = create_app()
-        with app.app_context():
-            BackupService.initialize()
-            if dry_run:
-                return "(skipped: --check mode)"
-            # Find default tenant
-            from models.tenant import Tenant
 
-            demo = Tenant.query.filter_by(slug="default").first()
-            if not demo:
-                return "No default tenant found"
-            result = BackupService.create_backup(scope="tenant", tenant_id=demo.id, manual=True)
-        if isinstance(result, dict):
-            return result.get("filename") or result.get("manifest", {}).get("backup_scope") or str(result)
-        return str(result)
 
-    @staticmethod
-    def run_default_tenant_maintenance(dry_run: bool = False) -> dict:
-        """
-        Run full default tenant maintenance (patch + backup).
 
-        Args:
-            dry_run: If True, only report what would be done
 
-        Returns:
-            dict: Maintenance result with keys:
-                - 'patched': list of columns patched
-                - 'backup_regenerated': str or None
-                - 'action_needed': bool
-                - 'conflicts': list of conflicts
-        """
 
-        with _maintenance_engine() as engine:
-            # Check for conflicts
-            conflicts = []
-            with engine.connect() as conn:
-                dup_slug = conn.execute(
-                    text(
-                        "SELECT count(*) FROM tenants WHERE slug = 'default' "
-                        "AND id <> (SELECT id FROM tenants WHERE slug = 'default' LIMIT 1)"
-                    )
-                ).scalar()
-                if dup_slug:
-                    conflicts.append(f"{dup_slug} other tenant(s) also use slug 'default'")
-
-            fixed = MaintenanceService.fix_default_tenant_metadata(dry_run=dry_run)
-
-            backup_fn = None
-            if not dry_run:
-                backup_fn = MaintenanceService.regenerate_default_backup(dry_run=dry_run)
-
-            # ``regenerate_default_backup`` reports "No default tenant found"
-            # as a human-readable string, not a backup that was made. Counting
-            # it as an action made every boot claim maintenance had run.
-            no_default = backup_fn == "No default tenant found"
-            return {
-                "patched": fixed,
-                "backup_regenerated": backup_fn,
-                "action_needed": len(fixed) > 0 or (bool(backup_fn) and not no_default),
-                "conflicts": conflicts,
-            }
-
-        # Test Database Cleanup
-
-    STALE_TEST_DATABASES = [
-        "azadexa_dev",
-        "azadexa_test",
-        "azad_accounting_sys_dev",
-        "azad_diag_restore",
-        "azad_diag2",
-        "azad_repro",
-        "azad_verify_live",
-        "azad_verify_dry",
-        "azad_uae_loadtest",
-        "azad_uae_test",
-    ]
-
-    @staticmethod
-    def cleanup_test_databases(dry_run: bool = False) -> dict:
-        """
-        Drop stale test databases, keeping only the main production DB.
-
-        Args:
-            dry_run: If True, only report what would be dropped
-
-        Returns:
-            dict: Results with keys:
-                - 'dropped': list of dropped databases
-                - 'failed': list of (db, error) tuples
-                - 'remaining': list of remaining azad databases
-        """
-        with _maintenance_engine(autocommit=True) as engine:
-            dropped = []
-            failed = []
-
-            with engine.connect() as conn:
-                existing = {row[0] for row in conn.execute(text("SELECT datname FROM pg_database")).fetchall()}
-                for db in MaintenanceService.STALE_TEST_DATABASES:
-                    if db not in existing:
-                        # The list is a candidate list, not proof the database
-                        # exists: never report (or attempt) a drop that is a
-                        # no-op, or the dry run lies about what will happen.
-                        continue
-                    try:
-                        if not dry_run:
-                            conn.execute(text(f"DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
-                        dropped.append(db)
-                    except Exception as e:
-                        failed.append((db, str(e)))
-
-                # List remaining azad databases
-                result = conn.execute(text("SELECT datname FROM pg_database WHERE datname LIKE '%azad%'")).fetchall()
-                remaining = [r[0] for r in result]
-
-            return {
-                "dropped": dropped,
-                "failed": failed,
-                "remaining": remaining,
-            }
-
-    # Entry points for dashboard API
 
 
 def fix_cost_centers_index_api():
@@ -456,21 +279,15 @@ def rebuild_gl_tree_api(cleanup_extra=False):
     return MaintenanceService.rebuild_gl_tree(cleanup_extra=cleanup_extra)
 
 
-def fix_default_tenant_metadata_api(dry_run=False):
-    """API endpoint for owner dashboard to fix default tenant metadata."""
-    return MaintenanceService.fix_default_tenant_metadata(dry_run=dry_run)
 
 
-def regenerate_default_backup_api(dry_run=False):
-    """API endpoint for owner dashboard to regenerate default tenant backup."""
-    return MaintenanceService.regenerate_default_backup(dry_run=dry_run)
 
 
-def run_default_tenant_maintenance_api(dry_run=False):
-    """API endpoint for owner dashboard to run full default tenant maintenance."""
-    return MaintenanceService.run_default_tenant_maintenance(dry_run=dry_run)
 
 
-def cleanup_test_databases_api(dry_run=False):
-    """API endpoint for owner dashboard to cleanup stale test databases."""
-    return MaintenanceService.cleanup_test_databases(dry_run=dry_run)
+
+
+
+
+
+

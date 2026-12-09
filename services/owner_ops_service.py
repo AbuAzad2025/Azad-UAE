@@ -303,12 +303,8 @@ class OwnerOpsService:
         data = [dict(zip(columns, row, strict=False)) for row in rows]
         return data, len(data)
 
-    @staticmethod
-    def truncate_table_rows(table_name, *, db=None):
-        from utils.safe_sql import delete_all_query
 
-        d = OwnerOpsService._db(db)
-        d.session.execute(delete_all_query(d.engine, table_name))
+
 
     @staticmethod
     def select_table_page(table_name, page, per_page, *, db=None):
@@ -348,13 +344,6 @@ class OwnerOpsService:
         columns = {col["name"] for col in inspector.get_columns(table_name)}
         pk_cols = inspector.get_pk_constraint(table_name).get("constrained_columns") or []
         return columns, pk_cols
-
-    @staticmethod
-    def execute_table_row_update(table_name, pk_name, row_id, safe_updates, *, db=None):
-        from utils.safe_sql import update_row_query
-
-        d = OwnerOpsService._db(db)
-        d.session.execute(update_row_query(d.engine, table_name, pk_name, row_id, safe_updates))
 
     @staticmethod
     def run_select_matrix(sql_query, *, db=None):

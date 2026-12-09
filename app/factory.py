@@ -32,7 +32,7 @@ from app.bootstrap import (
 )
 from app.context import register_context_processors
 from app.handlers import register_error_handlers
-from app.integrity import _is_migration_command, run_system_integrity_check
+from app.integrity import run_system_integrity_check
 from config import Config, assert_production_sanity, ensure_runtime_dirs
 from extensions import db, init_extensions
 from services.logging_core import LoggingCore
@@ -237,36 +237,6 @@ def create_app(config_class=Config) -> Flask:
         print("Running system integrity check...")
         run_system_integrity_check(app)
         print("System integrity check passed")
-
-    # Default tenant maintenance check at startup
-    #
-    # Skipped for migration commands and when the schema is not ready. It queries
-    # the tenants table, so running it against an unmigrated database raised
-    # UndefinedTable inside create_app and killed the boot - which is how a CI
-    # step that legitimately does `create_app()` before `db.create_all()` could
-    # never reach its own create_all. It is a data repair, not a precondition:
-    # skipping it on a database with no tables loses nothing.
-    if schema_ready and not _truthy(os.environ.get("SKIP_SYSTEM_INTEGRITY")) and not _is_migration_command():
-        run_default_tenant_maintenance_api = None
-        try:
-            from services.maintenance_service import run_default_tenant_maintenance_api  # type: ignore[assignment]
-        except ImportError:
-            app.logger.debug("maintenance_service unavailable", exc_info=True)
-
-        if run_default_tenant_maintenance_api is not None:
-            try:
-                with app.app_context():
-                    result = run_default_tenant_maintenance_api()
-                if result.get("action_needed"):
-                    app.logger.info(f"[OK] Default tenant maintenance completed: {result}")
-                else:
-                    app.logger.info("[OK] Default tenant maintenance check passed - no action needed")
-            except Exception:
-                # Never fatal: a maintenance repair failing must not stop the
-                # application from serving traffic.
-                app.logger.warning("Default tenant maintenance failed; continuing", exc_info=True)
-        else:
-            app.logger.info("Default tenant maintenance service not available - skipping")
 
     # Zero-touch provisioning, phase 2: report the credential state *after*
     # seeding, so the operator sees the account that actually exists rather than

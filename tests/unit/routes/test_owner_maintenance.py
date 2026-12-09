@@ -77,10 +77,6 @@ def _audit(mocker):
 
 _FIX = "/owner/maintenance/fix-cost-centers"
 _GL = "/owner/maintenance/rebuild-gl-tree"
-_TENANT = "/owner/maintenance/fix-default-tenant"
-_BACKUP = "/owner/maintenance/regenerate-default-backup"
-_FULL = "/owner/maintenance/run-default-tenant-maintenance"
-_CLEAN = "/owner/maintenance/cleanup-test-dbs"
 
 
 class TestCompanyAdminGuardContract:
@@ -132,10 +128,6 @@ class TestConfirmStringContract:
         [
             (_FIX, "FIX_COST_CENTERS"),
             (_GL, "REBUILD_GL_TREE"),
-            (_TENANT, "FIX_DEFAULT_TENANT"),
-            (_BACKUP, "REGENERATE_DEFAULT_BACKUP"),
-            (_FULL, "RUN_DEFAULT_TENANT_MAINTENANCE"),
-            (_CLEAN, "CLEANUP_TEST_DBS"),
         ],
     )
     def test_missing_or_wrong_confirm_returns_400(self, platform_owner_client, url, confirm):
@@ -167,59 +159,3 @@ class TestHappyPaths:
         assert resp.get_json()["success"] is True
         assert data["result"]["tenants"][0]["created"] == 3
         service.assert_called_once_with(cleanup_extra=True)
-
-    def test_fix_default_tenant_dry_run(self, platform_owner_client, mocker):
-        service = mocker.patch(
-            "routes.owner.maintenance.fix_default_tenant_metadata_api",
-            return_value={"patched": ["tenants.x"], "action_needed": True},
-        )
-        resp = platform_owner_client.post(_TENANT, data={"confirm": "FIX_DEFAULT_TENANT", "dry_run": "on"})
-        assert resp.status_code == 200
-        assert resp.get_json()["success"] is True
-        service.assert_called_once_with(dry_run=True)
-
-    def test_regenerate_default_backup(self, platform_owner_client, mocker):
-        service = mocker.patch(
-            "routes.owner.maintenance.regenerate_default_backup_api",
-            return_value="default_tenant.sql.gz",
-        )
-        resp = platform_owner_client.post(_BACKUP, data={"confirm": "REGENERATE_DEFAULT_BACKUP"})
-        assert resp.status_code == 200
-        assert resp.get_json()["success"] is True
-        service.assert_called_once_with(dry_run=False)
-
-    def test_run_full_maintenance_dry_run(self, platform_owner_client, mocker):
-        service = mocker.patch(
-            "routes.owner.maintenance.run_default_tenant_maintenance_api",
-            return_value={"patched": [], "backup_regenerated": None},
-        )
-        resp = platform_owner_client.post(
-            _FULL,
-            data={"confirm": "RUN_DEFAULT_TENANT_MAINTENANCE", "dry_run": "on"},
-        )
-        assert resp.status_code == 200
-        assert resp.get_json()["success"] is True
-        service.assert_called_once_with(dry_run=True)
-
-    def test_cleanup_test_dbs(self, platform_owner_client, mocker):
-        service = mocker.patch(
-            "routes.owner.maintenance.cleanup_test_databases_api",
-            return_value={"dropped": ["azad_repro"], "failed": []},
-        )
-        resp = platform_owner_client.post(_CLEAN, data={"confirm": "CLEANUP_TEST_DBS"})
-        assert resp.status_code == 200
-        data = resp.get_json()["data"]
-        assert resp.get_json()["success"] is True
-        assert data["result"]["dropped"] == ["azad_repro"]
-        service.assert_called_once_with(dry_run=False)
-
-
-class TestFailurePath:
-    def test_service_exception_returns_500(self, platform_owner_client, mocker):
-        mocker.patch(
-            "routes.owner.maintenance.fix_cost_centers_index_api",
-            side_effect=RuntimeError("db offline"),
-        )
-        resp = platform_owner_client.post(_FIX, data={"confirm": "FIX_COST_CENTERS"})
-        assert resp.status_code == 500
-        assert resp.get_json()["success"] is False

@@ -62,32 +62,6 @@ class TestFactoryImportFallbacks:
 
 
 class TestMaintenanceResult:
-    def test_action_needed(self, monkeypatch):
-        monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
-        with _minimal_app(
-            [
-                patch(
-                    "services.maintenance_service.run_default_tenant_maintenance_api",
-                    return_value={"action_needed": True},
-                )
-            ]
-        ):
-            pass
-
-    def test_no_action(self, monkeypatch):
-        monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
-        with _minimal_app(
-            [
-                patch(
-                    "services.maintenance_service.run_default_tenant_maintenance_api",
-                    return_value={"action_needed": False},
-                )
-            ]
-        ):
-            pass
-
-
-class TestDebugAnd503:
     def test_debug_owner_password(self, monkeypatch):
         monkeypatch.setenv("SKIP_SYSTEM_INTEGRITY", "1")
         monkeypatch.delenv("OWNER_PASSWORD", raising=False)

@@ -54,14 +54,6 @@ class TestDatabaseToolsAgainstScratchTable:
         data, count = OwnerOpsService.run_select_rows(f"SELECT id, label FROM {scratch_table} ORDER BY id", db=seam)
         assert count == 3
         assert [d["label"] for d in data] == ["row1", "row2", "row3"]
-
-    def test_truncate_table_rows_wipes_all(self, seam, scratch_table):
-        from services.owner_ops_service import OwnerOpsService
-
-        OwnerOpsService.truncate_table_rows(scratch_table, db=seam)
-        seam.session.commit()
-        assert OwnerOpsService.table_row_count(scratch_table, db=seam) == 0
-
     def test_select_table_page_paging_and_keys(self, seam, scratch_table):
         from services.owner_ops_service import OwnerOpsService
 
@@ -85,18 +77,6 @@ class TestDatabaseToolsAgainstScratchTable:
         result = OwnerOpsService.select_table_result(scratch_table, db=seam)
         rows = result.fetchall()
         assert len(rows) == 3
-
-    def test_execute_table_row_update_mutates_target_row(self, seam, scratch_table):
-        from services.owner_ops_service import OwnerOpsService
-
-        target_id = seam.session.execute(sa_text(f'SELECT id FROM "{scratch_table}" ORDER BY id LIMIT 1')).scalar()
-        OwnerOpsService.execute_table_row_update(scratch_table, "id", target_id, {"label": "patched"}, db=seam)
-        seam.session.commit()
-
-        label = seam.session.execute(
-            sa_text(f'SELECT label FROM "{scratch_table}" WHERE id = :i'), {"i": target_id}
-        ).scalar()
-        assert label == "patched"
 
     def test_run_select_matrix_shape(self, seam, scratch_table):
         from services.owner_ops_service import OwnerOpsService

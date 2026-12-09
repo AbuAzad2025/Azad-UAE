@@ -12,7 +12,6 @@ from utils.safe_sql import (
     select_all_query,
     select_in_query,
     select_where_query,
-    update_row_query,
 )
 
 
@@ -96,17 +95,6 @@ def test_insert_query_parameterized(engine):
     with engine.connect() as conn:
         n = conn.execute(count_query(engine, "widgets")).scalar()
     assert n == 4
-
-
-def test_update_row_query_parameterized(engine):
-    with engine.begin() as conn:
-        conn.execute(update_row_query(engine, "widgets", "id", 1, {"name": "renamed"}))
-    with engine.connect() as conn:
-        result = conn.execute(select_where_query(engine, "widgets", "id", 1))
-        row = dict(zip(result.keys(), result.fetchone(), strict=False))
-    assert row["name"] == "renamed"
-
-
 def test_delete_where_query_parameterized(engine):
     with engine.begin() as conn:
         conn.execute(delete_where_query(engine, "widgets", "tenant_id", 9))

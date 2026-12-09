@@ -39,13 +39,6 @@ def test_builders_compile():
     assert str(sq.select_in_query(None, "t1", "c1", [1, 2]))
     assert str(sq.delete_where_query(None, "t1", "c1", 9))  # line 172
     assert str(sq.delete_all_query(None, "t1"))  # line 178
-
-
-def test_update_row_empty_string_to_none():
-    stmt = sq.update_row_query(None, "t1", "id", 1, {"name": "", "age": 5})  # line 196
-    assert stmt is not None
-
-
 def test_insert_empty_payload_raises():
     with pytest.raises(ValueError, match="empty insert"):  # line 217-218
         sq.insert_query(None, "t1", {})

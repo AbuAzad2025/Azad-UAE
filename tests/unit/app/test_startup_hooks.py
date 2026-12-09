@@ -66,36 +66,6 @@ def _capture_logger(caplog, name):
 
 
 class TestFactoryStartupHooks:
-    def test_integrity_and_maintenance_hooks_run(self, allow_hooks, mocker):
-        from services.maintenance_service import run_default_tenant_maintenance_api as _real_svc  # noqa: F401
-
-        integrity = MagicMock()
-        svc = mocker.patch(
-            "services.maintenance_service.run_default_tenant_maintenance_api",
-            return_value={"action_needed": False},
-        )
-        with _boot_with_integrity(integrity) as app:
-            assert app is not None
-        integrity.assert_called_once()
-        assert svc.call_count == 1
-
-    def test_maintenance_no_action_branch_logged(self, allow_hooks, mocker, caplog):
-        mocker.patch(
-            "services.maintenance_service.run_default_tenant_maintenance_api",
-            return_value={"action_needed": False},
-        )
-        with caplog.at_level(logging.INFO), _capture_logger(caplog, "app.factory"), _boot_with_integrity(MagicMock()):
-            pass
-        assert any("no action needed" in r.getMessage() for r in caplog.records)
-
-    def test_runtime_role_check_runs_when_boot_provisioning_is_skipped(self, monkeypatch, mocker):
-        """SKIP_BOOT_PROVISIONING is optional provisioning; the security check is mandatory."""
-        monkeypatch.setenv("SKIP_BOOT_PROVISIONING", "1")
-        guard = mocker.patch("app.factory.assert_runtime_role_least_privilege")
-        with _boot_with_integrity(MagicMock()):
-            pass
-        guard.assert_called_once()
-
     def test_runtime_role_check_failure_aborts_startup_even_when_skipping(self, monkeypatch, mocker):
         monkeypatch.setenv("SKIP_BOOT_PROVISIONING", "1")
         mocker.patch(

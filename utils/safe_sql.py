@@ -34,7 +34,6 @@ from sqlalchemy import (
     insert,
     inspect,
     select,
-    update,
 )
 from sqlalchemy import (
     table as sa_table,
@@ -53,7 +52,6 @@ __all__ = [
     "select_in_query",
     "delete_where_query",
     "delete_all_query",
-    "update_row_query",
     "insert_query",
     "nextval_query",
     "sa_table",
@@ -178,24 +176,8 @@ def delete_all_query(bind: Any, table_name: str):
     return delete(tbl)
 
 
-def update_row_query(
-    bind: Any,
-    table_name: str,
-    pk_column: str,
-    row_id: Any,
-    updates: Mapping[str, Any],
-):
-    """``UPDATE <validated table> SET <validated cols> = :cols WHERE pk = :row_id``.
 
-    Only validated columns are accepted; values are embedded as bound literals.
-    """
-    assert_known_column(bind, table_name, pk_column)
-    safe_updates: dict[str, Any] = {}
-    for col, val in updates.items():
-        assert_known_column(bind, table_name, col)
-        safe_updates[col] = val if val != "" else None
-    tbl = _table(bind, table_name, [pk_column, *safe_updates.keys()])
-    return update(tbl).where(tbl.c[pk_column] == row_id).values(**safe_updates)
+
 
 
 def insert_query(
