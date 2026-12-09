@@ -78,13 +78,14 @@ tenant-scoped / branch-scoped / tenant-store-scoped / platform-owner-scoped / pu
 
 ---
 
-## Work State (2026-09-02)
+## Work State (verified 2026-12-09)
 
 ### CI — gates that are actually enforced
 - Authoritative status lives in the Actions tab; a run id recorded here goes stale
-  the moment anything is pushed, so it is deliberately not cited here.
-- `python scripts/lint/check_migration_head.py` → single head, chain len 90
-  (`r6s7t8u9v0w1`, after the statutory/provenance and composite-FK migrations).
+  the moment anything is pushed, so it is deliberately not cited here. The last
+  verified full run on `be5645e3` was green (every job, including coverage-report).
+- `python scripts/lint/check_migration_head.py` → single head, chain len 99
+  (`a4b5c6d7e8f9`, payment return attribution).
 - Enforced inline budgets: `--max-static 50 --max-dynamic 21 --max-inline-scripts 174`
   (measured 50 / 21 / 174 — the script budget was explicitly accepted at 174 when
   four more pages gained inline bootstraps; it is no longer described as zero
@@ -223,12 +224,12 @@ tenant-scoped / branch-scoped / tenant-store-scoped / platform-owner-scoped / pu
   `compute_import_levy_defaults` is shared by the service and the basket preview;
   explicit values always win; `excise_category` is on the product forms,
   `is_import` on the purchase form. GL account 5304 + `EXCISE_DUTY` concept; migration
-  `a8b9c0d1e203`. Base chart = 107 accounts (`test_seed_manifest.py`).
+  `a8b9c0d1e203`. Base chart = 118 accounts (`test_seed_manifest.py`).
 - Payslip shows the statutory breakdown; `HR compute_net_salary` is documented as a
   pre-statutory estimator (the posted path deducts withholdings).
 
 ### Maintenance module — LIVE (tenant-scoped, own sub-ledger)
-- **Migration `m3a4b5c6d7e8_maintenance_module`** is the head (74 revisions). It
+- **Migration `m3a4b5c6d7e8_maintenance_module`** is part of the chain (the current head is `a4b5c6d7e8f9`, 99 revisions). It
   creates the 12 maintenance tables, widens `ck_gl_account_mappings_concept_code`
   for the six maintenance concepts, widens `ck_stock_movement_type` for
   `maintenance` / `maintenance_return`, inserts the five maintenance accounts into
@@ -299,10 +300,10 @@ tenant-scoped / branch-scoped / tenant-store-scoped / platform-owner-scoped / pu
   (invoices, tax, outstanding), the parts-issued report (which part went into
   which job, and at what cost) and the warranty report (covered, expired,
   void, unknown).
-- Migrations in the chain now run to `m3a4b5c6d7e8` (74 revisions, single head).
+- Migrations in the chain run to `a4b5c6d7e8f9` (99 revisions, single head); the maintenance migration is `m3a4b5c6d7e8`.
 
 ### Accounting & Schema Audit — COMPLETE (F-01…F-14 + 19 financial defects D-C1…D-C19)
-- **Migration chain (single head):** `squash_001 → … → b9c0d1e2f304` (69 revisions); `f6a7b8c9d012` payroll statutory columns + concept allow-list widening + account INSERTs for existing charts, `a8b9c0d1e203` excise/customs landed cost (`purchases.excise_amount`, `products.excise_category`, account 5304, `EXCISE_DUTY`), `b9c0d1e2f304` `e_invoices` table
+- **Migration chain (single head):** `squash_001 → … → a4b5c6d7e8f9` (99 revisions); historical milestones include `b9c0d1e2f304`; `f6a7b8c9d012` payroll statutory columns + concept allow-list widening + account INSERTs for existing charts, `a8b9c0d1e203` excise/customs landed cost (`purchases.excise_amount`, `products.excise_category`, account 5304, `EXCISE_DUTY`), `b9c0d1e2f304` `e_invoices` table
   - verify the head with `python scripts/lint/check_migration_head.py` (single head, no dangling
     parent, every revision has a `downgrade()`) before trusting any value written here
   - `5e2b8f4a6c13` the eight tenant module flags (`enable_shipments`, `enable_campaigns`,
@@ -526,10 +527,10 @@ tenant-scoped / branch-scoped / tenant-store-scoped / platform-owner-scoped / pu
   platform vault: whoever creates it must open it with the password the other
   suites use, or every later suite finds a vault it cannot unlock.
 
-### Production-readiness findings — OPEN, with the evidence
-The proofs below are in the tree and green. Of them, only the fiscal-year
-period dating and the open-item FX revaluation stay open; the others below
-are fixed.
+### Production-readiness findings — resolved, with the evidence
+The proofs below are in the tree and green. The fiscal-year period dating and
+the open-item FX revaluation are both fixed and pinned by green tests (no
+xfail remains in those files).
 - `tests/integration/test_sales_concurrency_load.py` — no oversell, no double
   charge, the ledger balances under 30 concurrent writers. **Fixed:**
   `utils/helpers.py` now generates numbers through
@@ -559,8 +560,8 @@ are fixed.
   `revaluate_open_items` now has a production caller: the month-end route
   `POST /ledger/fx-revaluation` (`manage_ledger`, idempotent per `YYYY-MM`
   via `skipped_existing_period`). LED-122 pins the route behaviour through
-  the HTTP layer end-to-end against a planted FX move. The fiscal-year-close
-  dating finding stays open.
+  the HTTP layer end-to-end against a planted FX move; the fiscal-year-close
+  dating is pinned by `test_the_books_reconcile_to_the_cent`.
 - `docs/AUDIT_CHART_OF_ACCOUNTS.md` — 5 P0, 8 P1, 6 P2 in the chart of
   accounts and the concept mapping. The sharpest one was that under the
   production default `ENABLE_DYNAMIC_GL_MAPPING=True`, 19 concepts the services
