@@ -140,40 +140,6 @@ class TestOWN45TheMaintenanceTokens:
         resp = client.post(path, data={"confirm": token}, follow_redirects=False)
         assert resp.status_code != 400, f"{path} refused its own confirmation token {token!r}: {resp.status_code}"
 
-    def test_fix_default_tenant_reports_its_own_result(self, client, db_session):
-        """OWN-46b. The one bug these scenarios found.
-
-        ``fix_default_tenant_metadata`` returns the *list* of columns it
-        patched, but the route read it as a report dict
-        (``result.get("patched", [])``). The AttributeError was caught by the
-        route's own ``except`` and answered as a 500 - so
-        ``/owner/maintenance/fix-default-tenant`` failed for every request that
-        carried the correct confirmation token, and the repair it exists to
-        perform never ran.
-
-        The dry run is used because it is the side that changes nothing, and
-        the assertion is on the count in the message rather than on the exit
-        code: the bug turned a legitimate zero into a 500, so what matters is
-        that the route can report a number at all.
-        """
-        _owner(db_session, client)
-
-        resp = client.post(
-            "/owner/maintenance/fix-default-tenant",
-            data={"confirm": "FIX_DEFAULT_TENANT", "dry_run": "on"},
-            follow_redirects=False,
-        )
-        assert resp.status_code == 200, (
-            f"the default-tenant repair answered {resp.status_code} with a valid token: "
-            f"{resp.get_data(as_text=True)[:200]}"
-        )
-        body = resp.get_json()
-        assert body is not None and body.get("success"), f"the dry run reported a failure: {body}"
-        assert isinstance(body["data"]["result"], list), (
-            f"the repair returned {type(body['data']['result']).__name__}; the route reads it as a list"
-        )
-
-
 class TestOWN47TheArchivedPlatformBoundary:
     """OWN-47 to OWN-52: the one page whose safe answer is the default."""
 

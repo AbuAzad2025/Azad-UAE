@@ -530,7 +530,7 @@ def run_boot_provisioning(app: Any, phase: str = "pre") -> None:
                 # on to query tables that do not exist. On a CI runner that boots
                 # the app before creating the schema - which is what
                 # `create_app(); db.create_all()` does - that turned into
-                # "relation tenants does not exist" out of
-                # run_default_tenant_maintenance_api, and the boot died there
-                # instead of reaching the create_all it was waiting for.
+                # "relation tenants does not exist" during the startup
+                # maintenance pass, and the boot died there instead of
+                # reaching the create_all it was waiting for.
                 app.extensions["schema_ready"] = bool(result)

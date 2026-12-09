@@ -38,9 +38,9 @@ def _maintenance_engine(*, autocommit: bool = False):
     create_engine is resolved at module scope, not imported inside the function,
     so that ``mocker.patch.object(maintenance_service, "create_engine")``
     actually intercepts it. A function-local import cannot be patched that way,
-    which would leave cleanup_test_databases running its real
-    ``DROP DATABASE`` against whatever DATABASE_URL the environment carries -
-    during a test run that is the test database itself.
+    which would let a maintenance statement run against whatever DATABASE_URL
+    the environment carries - during a test run that is the test database
+    itself.
     """
     from contextlib import contextmanager
 

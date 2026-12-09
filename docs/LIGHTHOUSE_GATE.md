@@ -39,10 +39,9 @@ measured" instead of reporting a failure.
 follow from that, and both were measured:
 
 **Every worker runs the whole `create_app()` path at boot.** That path seeds
-the platform data and then verifies it - `run_system_integrity_check`,
-`run_default_tenant_maintenance_api` and the seed-manifest probes
-(`app/factory.py:100-159`, `app/bootstrap.py:177-278`). Measured on a
-developer box, with the CI schema already migrated:
+the platform data and then verifies it - `run_system_integrity_check` and the
+seed-manifest probes (`app/factory.py:100-159`, `app/bootstrap.py:177-278`).
+Measured on a developer box, with the CI schema already migrated:
 
 ```
 boot(create_app)      =    9.637s
