@@ -144,8 +144,8 @@
           <div class="row g-3">
             <div class="col-md-4">
               <label class="form-label fw-semibold" for="input_package_id">{{ t('Plan') }}</label>
-              <select name="package_id" class="form-select" id="input_package_id" aria-label="package">
-                <option value="">{{ t('No_Plan_Manual_Setup') }}</option>
+              <select name="package_id" class="form-select" id="input_package_id" aria-label="package" {% if packages %}required{% endif %}>
+                <option value="">{% if packages %}{{ t('Plan') }}{% else %}{{ t('No_Plan_Manual_Setup') }}{% endif %}</option>
                 {% for pkg in packages|default([]) %}
                 <option value="{{ pkg.id }}">{{ pkg.icon }} {{ pkg.name_ar }} — ${{ pkg.price }}</option>
                 {% endfor %}
