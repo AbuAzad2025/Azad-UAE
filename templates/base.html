@@ -170,12 +170,6 @@
           <button type="button" class="dropdown-item" data-ui-action="toggle-mode" aria-pressed="false">
             <i class="fas fa-moon mr-2" aria-hidden="true"></i>{{ t('Toggle_Dark_Mode') }}
           </button>
-          <button type="button" class="dropdown-item" data-ui-action="set-variant" data-value="palestinian">
-            <i class="fas fa-palette mr-2" aria-hidden="true"></i>{{ t('Palestinian_Theme') }}
-          </button>
-          <button type="button" class="dropdown-item" data-ui-action="set-variant" data-value="gulf">
-            <i class="fas fa-palette mr-2" aria-hidden="true"></i>{{ t('Gulf_Theme') }}
-          </button>
           <button type="button" class="dropdown-item" data-action="toggle-sidebar-direction">
             <i class="fas fa-exchange-alt mr-2" aria-hidden="true"></i>{{ t('Toggle_Sidebar_Position') }}
           </button>
@@ -320,9 +314,6 @@
         const canonical = document.querySelector('[data-ui-action="toggle-mode"]');
         if (canonical && canonical !== el) canonical.click();
         el.setAttribute('aria-pressed', document.documentElement.dataset.uiMode === 'dark' ? 'true' : 'false');
-      } else if (el.dataset.uiAction === 'set-variant') {
-        const canonical = document.querySelector('.erp-theme-switcher .erp-theme-option[data-value="' + el.dataset.value + '"]');
-        if (canonical) canonical.click();
       }
     });
 

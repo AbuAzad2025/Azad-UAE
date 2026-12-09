@@ -1,14 +1,10 @@
 (() => {
 	const STORAGE_MODE = "ui_mode";
-	const STORAGE_VARIANT = "ui_variant";
 	const STORAGE_SIDEBAR = "sidebarLayout";
 	const STORAGE_SIDEBAR_DIR = "sidebarLayoutDir";
 
 	function normalizeMode(v) {
 		return v === "dark" ? "dark" : "light";
-	}
-	function normalizeVariant(v) {
-		return v === "gulf" ? "gulf" : "palestinian";
 	}
 	function normalizeSidebarSide(v) {
 		return v === "left" ? "left" : v === "right" ? "right" : null;
@@ -25,12 +21,6 @@
 		} catch (_e) {
 			return "light";
 		}
-	}
-
-	function getInitialVariant() {
-		const stored = localStorage.getItem(STORAGE_VARIANT);
-		if (stored) return normalizeVariant(stored);
-		return "palestinian";
 	}
 
 	function getInitialSidebarSide() {
@@ -93,31 +83,19 @@
 		}
 	}
 
-	function updateThemeSwitcher(variant) {
-		const buttons = document.querySelectorAll(".erp-theme-switcher .erp-theme-option");
-		buttons.forEach((btn) => {
-			const btnVariant = btn.getAttribute("data-value");
-			btn.classList.toggle("active", btnVariant === variant);
-		});
-	}
-
-	function applyTheme(mode, variant) {
+	function applyTheme(mode) {
 		mode = normalizeMode(mode);
-		variant = normalizeVariant(variant);
 		const el = document.documentElement;
 
 		// Smooth transition
 		el.style.transition = "background-color 0.4s ease, color 0.4s ease";
 		el.dataset.uiMode = mode;
-		el.dataset.uiVariant = variant;
 		localStorage.setItem(STORAGE_MODE, mode);
-		localStorage.setItem(STORAGE_VARIANT, variant);
 
 		updateModeToggle(mode);
-		updateThemeSwitcher(variant);
 
 		// Dispatch custom event for other components
-		window.dispatchEvent(new CustomEvent("azad-theme-change", { detail: { mode, variant } }));
+		window.dispatchEvent(new CustomEvent("azad-theme-change", { detail: { mode } }));
 
 		// Remove transition after animation
 		setTimeout(() => {
@@ -126,7 +104,7 @@
 	}
 
 	function boot() {
-		applyTheme(getInitialMode(), getInitialVariant());
+		applyTheme(getInitialMode());
 		applySidebarSide(getInitialSidebarSide());
 
 		// Mode toggle
@@ -136,25 +114,9 @@
 				ev.preventDefault();
 				const current = normalizeMode(document.documentElement.dataset.uiMode || "light");
 				const next = current === "dark" ? "light" : "dark";
-				const variant = normalizeVariant(
-					document.documentElement.dataset.uiVariant || "palestinian",
-				);
-				applyTheme(next, variant);
+				applyTheme(next);
 			});
 		}
-
-		// Variant buttons
-		const variantButtons = document.querySelectorAll(
-			'.erp-theme-switcher .erp-theme-option[data-ui-action="set-variant"]',
-		);
-		variantButtons.forEach((btn) => {
-			btn.addEventListener("click", (ev) => {
-				ev.preventDefault();
-				const variant = normalizeVariant(btn.getAttribute("data-value"));
-				const mode = normalizeMode(document.documentElement.dataset.uiMode || "light");
-				applyTheme(mode, variant);
-			});
-		});
 
 		// Sidebar direction toggle
 		window.toggleSidebarDirection = () => {
@@ -205,10 +167,7 @@
 				const stored = localStorage.getItem(STORAGE_MODE);
 				if (!stored) {
 					// Only auto-switch if user hasn't manually set
-					const variant = normalizeVariant(
-						document.documentElement.dataset.uiVariant || "palestinian",
-					);
-					applyTheme(e.matches ? "dark" : "light", variant);
+					applyTheme(e.matches ? "dark" : "light");
 				}
 			});
 		} catch (_) {}

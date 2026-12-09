@@ -188,18 +188,6 @@
         <i class="fas fa-sun" data-ui-role="mode-icon" aria-hidden="true"></i>
       </button>
 
-      <!-- Theme Variant Switcher -->
-      <div class="erp-theme-switcher d-none d-md-flex" role="group" aria-label="{{ t('Select_Theme') }}">
-        <button type="button" class="erp-theme-option" data-value="palestinian" data-ui-action="set-variant" title="{{ t('Palestinian_Theme') }}">
-          <span class="theme-dot theme-palestinian"></span>
-          <span>{{ t('Palestinian_2') }}</span>
-        </button>
-        <button type="button" class="erp-theme-option" data-value="gulf" data-ui-action="set-variant" title="{{ t('Gulf_Theme') }}">
-          <span class="theme-dot theme-gulf"></span>
-          <span>{{ t('Gulf_2') }}</span>
-        </button>
-      </div>
-
       <!-- User Dropdown -->
 {% if current_user.is_authenticated %}
         <div class="dropdown">
