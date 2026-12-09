@@ -90,17 +90,33 @@ def is_backup_due(settings: dict, state: dict, now: datetime) -> bool:
 
 
 def _acquire_lock(lock_path: str) -> bool:
+    """Take the run lock; a stale or half-written lock is reclaimed.
+
+    The lock is created with the built-in exclusive mode (``open(..., "x")``),
+    never ``os.open`` + ``os.fdopen``: under eventlet on Windows the descriptor
+    wrapper fails with "set_nonblocking() ... Windows pipes".
+    """
     try:
-        if os.path.exists(lock_path) and time.time() - os.path.getmtime(lock_path) > _LOCK_STALE_SECONDS:
-            os.unlink(lock_path)
-        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        if os.path.exists(lock_path):
+            age = time.time() - os.path.getmtime(lock_path)
+            content = ""
+            try:
+                with open(lock_path, encoding="utf-8") as fh:
+                    content = fh.read().strip()
+            except OSError:
+                pass
+            if age > _LOCK_STALE_SECONDS or not content.isdigit():
+                os.unlink(lock_path)
+    except OSError:
+        logger.debug("Backup scheduler lock inspection failed", exc_info=True)
+    try:
+        with open(lock_path, "x", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
     except FileExistsError:
         return False
     except OSError:
         logger.warning("Backup scheduler could not use its lock file", exc_info=True)
         return False
-    with os.fdopen(fd, "w") as fh:
-        fh.write(str(os.getpid()))
     return True
 
 
