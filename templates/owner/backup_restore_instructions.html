@@ -11,7 +11,7 @@
 <div class="card mb-3">
   <div class="card-header">manifest</div>
   <div class="card-body small">
-    <pre class="mb-0">{{ info.manifest | tojson(indent=2) }}</pre>
+    <pre class="mb-0 az-code-surface">{{ info.manifest | tojson(indent=2) }}</pre>
   </div>
 </div>
 {% endif %}
@@ -24,7 +24,7 @@
       {% if remap %}({{ _('remap mode') }}){% endif %}
     </div>
     <p class="small text-muted">{{ _('Run a dry-run preview first; the live restore needs the preview token.') }}</p>
-    <pre class="bg-light p-3 erp-pre-wrap">{% for line in commands %}{{ line }}
+    <pre class="az-code-surface erp-pre-wrap">{% for line in commands %}{{ line }}
 {% endfor %}</pre>
   </div>
 </div>

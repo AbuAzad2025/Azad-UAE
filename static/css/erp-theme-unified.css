@@ -2400,6 +2400,15 @@ body.view-mobile .main-header .navbar-nav .nav-link[data-widget="pushmenu"] { di
 .modal-body { max-height: calc(100vh - 220px); overflow-y: auto; }
 .content-wrapper img { max-width: 100%; height: auto; }
 .content-wrapper pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; overflow-x: auto; }
+/* Code surfaces follow the active theme; the browser default is dark text,
+   which disappears on the dark theme's background. */
+.content-wrapper pre.az-code-surface {
+  color: var(--az-text);
+  background: var(--az-surface-2);
+  border: 1px solid var(--az-border);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
 
 .print-action-bar {
   position: sticky;
