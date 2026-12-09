@@ -521,21 +521,32 @@ def upload_backup():
     if not is_global_owner_user(current_user):
         flash(gettext("❌ غير مصرح"), "danger")
         return redirect(url_for("owner.list_backups"))
-    # The global request cap is sized for ordinary forms; a backup archive is
-    # legitimately larger and this owner-only route streams it to disk.
-    request.max_content_length = 4 * 1024 * 1024 * 1024
+    # The request cap is raised for production (MAX_CONTENT_LENGTH_MB) so a
+    # backup archive can be uploaded; this route is owner-only and streams the
+    # file to disk.
     uploaded = request.files.get("backup_file")
     if uploaded is None or not uploaded.filename:
         flash(gettext("❌ اختر ملف نسخة احتياطية."), "danger")
         return redirect(url_for("owner.list_backups"))
-    safe = secure_filename(uploaded.filename)
-    if not safe.endswith(".tar.gz"):
-        flash(gettext("❌ صيغة الملف غير مدعومة (tar.gz فقط)."), "danger")
+    safe = BackupService.sanitize_filename(secure_filename(uploaded.filename))
+    if not safe or not safe.endswith(".tar.gz"):
+        flash(gettext("❌ اسم أو صيغة الملف غير مدعومة (azad_backup_*.tar.gz)."), "danger")
         return redirect(url_for("owner.list_backups"))
     os.makedirs(BackupService.BACKUP_DIR, exist_ok=True)
     if os.path.exists(os.path.join(BackupService.BACKUP_DIR, safe)):
-        stem = safe[: -len(".tar.gz")]
-        safe = f"{stem}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.tar.gz"
+        # Keep the strict azad_backup_<scope>_<date>_<time>_<hex>.tar.gz shape
+        # the access checks parse; only the timestamp and hex change.
+        import re
+
+        match = re.match(
+            r"^(azad_backup_[a-z0-9_-]+?)_\d{8}_\d{6}_[0-9a-f]+(\.tar\.gz)$",
+            safe,
+            re.IGNORECASE,
+        )
+        if not match:
+            flash(gettext("❌ يوجد ملف بنفس الاسم ولا يمكن اشتقاق اسم صالح بديل."), "danger")
+            return redirect(url_for("owner.list_backups"))
+        safe = f"{match.group(1)}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}{match.group(2)}"
     dest = os.path.join(BackupService.BACKUP_DIR, safe)
     uploaded.save(dest)
     _audit_owner_db_action("upload_backup", {"filename": safe, "size": os.path.getsize(dest)})
