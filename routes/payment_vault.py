@@ -953,8 +953,8 @@ def create_package():
         return redirect(url_for("payment_vault.unlock_vault"))
 
     def _slugify(value):
-        value = re.sub(r"[^a-zA-Z0-9\\s_-]+", "", (value or "").strip().lower())
-        value = re.sub(r"[-\\s]+", "-", value).strip("-")
+        value = re.sub(r"[^a-zA-Z0-9\s_-]+", "", (value or "").strip().lower())
+        value = re.sub(r"[-\s]+", "-", value).strip("-")
         return value or f"package-{secrets.token_hex(3)}"
 
     def _as_int(value, default=0):
