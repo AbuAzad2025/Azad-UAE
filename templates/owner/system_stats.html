@@ -24,33 +24,68 @@
     <section class="content">
         <div class="container-fluid">
             <div class="row">
+                <div class="col-md-3 col-6">
+                    <div class="small-box bg-info">
+                        <div class="inner">
+                            <h3>{{ summary.visible_tables }}</h3>
+                            <p>{{ _('الجداول المرئية') }}</p>
+                        </div>
+                        <div class="icon"><i class="fas fa-table" aria-hidden="true"></i></div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-6">
+                    <div class="small-box bg-success">
+                        <div class="inner">
+                            <h3>{{ summary.total_rows }}</h3>
+                            <p>{{ _('إجمالي السجلات') }}</p>
+                        </div>
+                        <div class="icon"><i class="fas fa-database" aria-hidden="true"></i></div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-6">
+                    <div class="small-box bg-warning">
+                        <div class="inner">
+                            <h3>{{ summary.db_size or '—' }}</h3>
+                            <p>{{ _('حجم قاعدة البيانات') }}{% if summary.db_name %} · {{ summary.db_name }}{% endif %}</p>
+                        </div>
+                        <div class="icon"><i class="fas fa-hdd" aria-hidden="true"></i></div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-6">
+                    <div class="small-box bg-danger">
+                        <div class="inner">
+                            <h3>{{ restricted_tables|default(0) }}</h3>
+                            <p>{{ t('Protected_Tables_Hidden') }}</p>
+                        </div>
+                        <div class="icon"><i class="fas fa-lock" aria-hidden="true"></i></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row">
                 <div class="col-12">
                     <div class="card">
-                        <div class="card-header">
-                            <h3 class="card-title">{{ t('Database_Statistics') }}</h3>
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h3 class="card-title mb-0">{{ t('Database_Statistics') }}{% if summary.pg_version %} <small class="text-muted">· PostgreSQL {{ summary.pg_version }}</small>{% endif %}</h3>
+                            <input type="search" id="statsFilter" class="form-control form-control-sm w-auto"
+                                   placeholder="{{ _('بحث باسم الجدول…') }}" aria-label="{{ _('بحث باسم الجدول…') }}">
                         </div>
                         <div class="card-body">
                             <div class="table-responsive">
-                                <table class="table table-bordered table-striped">
+                                <table class="table table-bordered table-striped" id="statsTable">
                                     <thead>
                                         <tr>
-                                            <th>{{ t('Table') }}</th>
-                                            <th>{{ t('Record_Count') }}</th>
+                                            <th data-sort="text" role="button" tabindex="0">{{ t('Table') }} <i class="fas fa-sort" aria-hidden="true"></i></th>
+                                            <th data-sort="number" role="button" tabindex="0">{{ t('Record_Count') }} <i class="fas fa-sort" aria-hidden="true"></i></th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {% for table_name, count in (db_stats|default({})).items() %}
                                         <tr>
                                             <td>{{ table_name }}</td>
-                                            <td>{{ count }}</td>
+                                            <td data-value="{{ count }}">{{ count }}</td>
                                         </tr>
                                         {% endfor %}
-                                        {% if restricted_tables|default(0) %}
-                                        <tr class="table-secondary">
-                                            <td><em>{{ t('Protected_Tables_Hidden') }}</em></td>
-                                            <td>{{ restricted_tables }}</td>
-                                        </tr>
-                                        {% endif %}
                                     </tbody>
                                 </table>
                             </div>
@@ -60,4 +95,49 @@
             </div>
         </div>
     </section>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ csp_nonce() }}">
+(function () {
+  const table = document.getElementById('statsTable');
+  const filter = document.getElementById('statsFilter');
+  if (!table) return;
+
+  filter.addEventListener('input', () => {
+    const q = filter.value.trim().toLowerCase();
+    [...table.tBodies[0].rows].forEach((row) => {
+      const name = row.cells[0].textContent.toLowerCase();
+      row.style.display = !q || name.includes(q) ? '' : 'none';
+    });
+  });
+
+  [...table.tHead.rows[0].cells].forEach((th) => {
+    if (!th.dataset.sort) return;
+    // The first click on a number column shows the biggest count first; a text
+    // column starts alphabetically.
+    let ascending = th.dataset.sort === "number";
+    const toggle = () => {
+      ascending = !ascending;
+      const body = table.tBodies[0];
+      const rows = [...body.rows];
+      rows.sort((a, b) => {
+        if (th.dataset.sort === 'number') {
+          const x = Number(a.cells[1].dataset.value || 0);
+          const y = Number(b.cells[1].dataset.value || 0);
+          return ascending ? x - y : y - x;
+        }
+        const x = a.cells[0].textContent;
+        const y = b.cells[0].textContent;
+        return ascending ? x.localeCompare(y) : y.localeCompare(x);
+      });
+      rows.forEach((row) => body.appendChild(row));
+    };
+    th.addEventListener('click', toggle);
+    th.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
+    });
+  });
+})();
+</script>
 {% endblock %}

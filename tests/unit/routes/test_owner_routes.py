@@ -1492,6 +1492,49 @@ class TestOwnerExtendedCoverage:
             resp = app.test_client().get("/owner/system-stats", follow_redirects=False)
             assert resp.status_code in (302, 303, 200)
 
+
+class TestSystemStatsSummary:
+    def test_postgres_reports_size_name_and_version(self):
+        from routes.owner.core import _system_stats_summary
+
+        mock_db = MagicMock()
+        mock_db.engine.dialect.name = "postgresql"
+        mock_db.session.execute.return_value.one.return_value = ("azad_test", "42 MB", "15.4")
+        with patch("extensions.db", mock_db):
+            summary = _system_stats_summary({"a": 2, "b": 3})
+
+        assert summary == {
+            "visible_tables": 2,
+            "total_rows": 5,
+            "db_name": "azad_test",
+            "db_size": "42 MB",
+            "pg_version": "15.4",
+        }
+
+    def test_non_postgres_reports_totals_only(self):
+        from routes.owner.core import _system_stats_summary
+
+        mock_db = MagicMock()
+        mock_db.engine.dialect.name = "sqlite"
+        with patch("extensions.db", mock_db):
+            summary = _system_stats_summary({"a": 2})
+
+        assert summary["total_rows"] == 2
+        assert summary["db_size"] is None
+        mock_db.session.execute.assert_not_called()
+
+    def test_failure_degrades_to_none_and_rolls_back(self):
+        from routes.owner.core import _system_stats_summary
+
+        mock_db = MagicMock()
+        mock_db.engine.dialect.name = "postgresql"
+        mock_db.session.execute.side_effect = RuntimeError("boom")
+        with patch("extensions.db", mock_db):
+            summary = _system_stats_summary({"a": 1})
+
+        assert summary["db_size"] is None and summary["pg_version"] is None
+        mock_db.session.rollback.assert_called_once()
+
     def test_cards_vault_with_customer_filter(self, owner_client):
         # Boundary: tenant card vault removed from the owner panel (P0 leak).
         resp = owner_client.get("/owner/cards-vault?customer=5")

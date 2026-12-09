@@ -157,6 +157,39 @@ def company_dashboard():
     )
 
 
+def _system_stats_summary(db_stats):
+    """Small server-side facts shown above the table dump.
+
+    Everything here is read-only and best-effort: a missing database size or
+    version must never turn the statistics page into an error page.
+    """
+    from sqlalchemy import text
+
+    from extensions import db
+
+    summary = {
+        "visible_tables": len(db_stats),
+        "total_rows": sum(int(v or 0) for v in db_stats.values()),
+        "db_name": None,
+        "db_size": None,
+        "pg_version": None,
+    }
+    if db.engine.dialect.name != "postgresql":
+        return summary
+    try:
+        row = db.session.execute(
+            text(
+                "SELECT current_database(), pg_size_pretty(pg_database_size(current_database())), "
+                "split_part(version(), ' ', 2)"
+            )
+        ).one()
+        summary["db_name"], summary["db_size"], summary["pg_version"] = row[0], row[1], row[2]
+    except Exception:
+        current_app.logger.debug("system stats summary unavailable", exc_info=True)
+        db.session.rollback()
+    return summary
+
+
 @owner_bp.route("/system-stats")
 @owner_required
 def system_stats():
@@ -182,6 +215,7 @@ def system_stats():
         "owner/system_stats.html",
         db_stats=db_stats,
         restricted_tables=restricted_count,
+        summary=_system_stats_summary(db_stats),
     )
 
 
