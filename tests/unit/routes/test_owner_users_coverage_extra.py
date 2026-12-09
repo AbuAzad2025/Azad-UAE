@@ -213,13 +213,13 @@ class TestReadOnlyRoutes:
 
 class TestCreateUser:
     def test_success_global_owner_null_tenant(self, client_owner):
-        with _ctx():
+        with _ctx(may_null=True):
             resp = client_owner.post("/owner/users/create", data=_valid_create(is_owner="on"))
         assert resp.status_code == 302
 
     def test_success_promoted_role_clears_tenant(self, client_owner):
         promoted = _role(slug="developer")
-        with _ctx(role=promoted):
+        with _ctx(role=promoted, may_null=True):
             resp = client_owner.post("/owner/users/create", data=_valid_create())
         assert resp.status_code == 302
 
@@ -303,7 +303,7 @@ class TestCreateUser:
         assert resp.status_code == 302
 
     def test_platform_user_branch_cleared(self, client_owner):
-        with _ctx(branch="present", branch_tenant=1):
+        with _ctx(branch="present", branch_tenant=1, may_null=True):
             resp = client_owner.post("/owner/users/create", data=_valid_create(is_owner="on", branch_id="5"))
         assert resp.status_code == 302
 
