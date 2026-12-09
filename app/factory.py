@@ -105,8 +105,13 @@ def _running_in_celery_process() -> bool:
 def _start_web_process_schedulers(app) -> None:
     """Register deployment-neutral background workers once per app instance."""
     if _running_in_celery_process():
-        app.logger.info("Auto-approval scheduler skipped in Celery process")
+        app.logger.info("In-process schedulers skipped in Celery process")
         return
+    _start_auto_approval_scheduler(app)
+    _start_backup_scheduler(app)
+
+
+def _start_auto_approval_scheduler(app) -> None:
     if _truthy(os.environ.get("DISABLE_AUTO_APPROVAL_SCHEDULER")):
         app.logger.info("Auto-approval scheduler disabled by configuration")
         return
@@ -127,6 +132,26 @@ def _start_web_process_schedulers(app) -> None:
     worker_stop = handle.get("stop_event", stop_event) if isinstance(handle, dict) else stop_event
     atexit.register(worker_stop.set)
     app.logger.info("Auto-approval scheduler registered")
+
+
+def _start_backup_scheduler(app) -> None:
+    """Keep the owner-panel backup schedule running without Celery."""
+    if _truthy(os.environ.get("DISABLE_BACKUP_SCHEDULER")):
+        app.logger.info("Backup scheduler disabled by configuration")
+        return
+
+    from services.backup_scheduler import schedule_backup_scheduler
+
+    stop_event = threading.Event()
+    try:
+        handle = schedule_backup_scheduler(app, stop_event=stop_event, skip_if_scheduled=True)
+    except Exception:
+        app.logger.warning("Backup scheduler failed to start", exc_info=True)
+        return
+    app.extensions["backup_scheduler"] = handle
+    worker_stop = handle.get("stop_event", stop_event) if isinstance(handle, dict) else stop_event
+    atexit.register(worker_stop.set)
+    app.logger.info("Backup scheduler registered")
 
 
 def create_app(config_class=Config) -> Flask:
