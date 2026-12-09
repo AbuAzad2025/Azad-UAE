@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{{ t('Azad_Smart_Systems') }} - {{ t('Advanced_System_Settings') }}{% endblock %}
+{% block title %}{{ t('Azad_Smart_Systems') }} - {{ t('System_Settings') }}{% endblock %}
 
 {% block content %}
     <div class="content-header">
@@ -24,46 +24,57 @@
     <section class="content">
         <div class="container-fluid">
             <div class="row">
-                <div class="col-sm-6">
-                    <h1 class="m-0">{{ t('System_Settings') }}</h1>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <section class="content">
-        <div class="container-fluid">
-            <div class="row">
                 <div class="col-12">
                     <div class="card">
                         <div class="card-header">
                             <h3 class="card-title">{{ t('System_Settings') }}</h3>
                         </div>
                         <div class="card-body">
-                            <div class="table-responsive">
-                                <table class="table table-bordered table-striped">
-                                    <thead>
-                                        <tr>
-                                            <th>{{ t('Key') }}</th>
-                                            <th>{{ t('Value') }}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {% for key, value in (config|default({})).items() %}
-                                        <tr>
-                                            <td><strong>{{ key }}</strong></td>
-                                            <td>
-                                                {% if key == 'DATABASE_URL' %}
-                                                    <span class="text-muted">{{ t('Hidden_For_Security') }}</span>
-                                                {% else %}
-                                                    {{ value|default('') }}
-                                                {% endif %}
-                                            </td>
-                                        </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
+                            {% if not env_file_set %}
+                            <div class="alert alert-warning" role="alert">
+                                <i class="fas fa-lock mr-1" aria-hidden="true"></i>
+                                {{ _('التعديل من اللوحة متاح في بيئة الإنتاج فقط.') }}
                             </div>
+                            {% endif %}
+                            <form method="POST" action="{{ url_for('owner.config') }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                                <div class="table-responsive">
+                                    <table class="table table-bordered table-striped align-middle">
+                                        <thead>
+                                            <tr>
+                                                <th style="width:18%">{{ t('Key') }}</th>
+                                                <th style="width:32%">{{ t('Value') }}</th>
+                                                <th>{{ _('الشرح') }}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for row in rows %}
+                                            <tr>
+                                                <td><strong dir="ltr">{{ row.key }}</strong></td>
+                                                <td>
+                                                    {% if row.editable %}
+                                                    <input type="text" class="form-control" dir="ltr"
+                                                           name="{{ row.key }}" id="config_{{ row.key }}"
+                                                           value="{{ row.value }}" maxlength="120"
+                                                           aria-label="{{ row.key }}">
+                                                    {% else %}
+                                                    <code dir="ltr">{{ row.value }}</code>
+                                                    {% endif %}
+                                                </td>
+                                                <td class="text-muted small">{{ row.explanation }}</td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <button type="submit" class="btn btn-primary">
+                                    <i class="fas fa-save mr-1" aria-hidden="true"></i>{{ _('حفظ') }}
+                                </button>
+                                <small class="text-muted d-block mt-2">
+                                    <i class="fas fa-info-circle mr-1" aria-hidden="true"></i>
+                                    {{ _('يُطبَّق التغيير بعد إعادة تشغيل الإنتاج. الملف السابق يُحفظ بنسخة .bak.') }}
+                                </small>
+                            </form>
                         </div>
                     </div>
                 </div>

@@ -1,6 +1,7 @@
 """Core dashboard, landing, config, and cards vault routes for the owner blueprint."""
 
 import logging
+import re
 
 from flask_babel import gettext
 
@@ -243,10 +244,49 @@ def archived():
     )
 
 
-@owner_bp.route("/config")
+_CONFIG_ROWS = (
+    ("DATABASE_URL", False),
+    ("APP_ENV", False),
+    ("DEBUG", False),
+    ("DEFAULT_CURRENCY", True),
+    ("COMPANY_NAME", True),
+    ("APP_VERSION", False),
+)
+_EDITABLE_CONFIG_KEYS = frozenset(key for key, editable in _CONFIG_ROWS if editable)
+_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+
+
+@owner_bp.route("/config", methods=["GET", "POST"])
 @owner_required
 def config():
-    from flask import current_app
+    import os as _os
+
+    from utils.env_file import EnvFileError, update_env_file
+
+    if request.method == "POST":
+        updates = {key: (request.form.get(key) or "").strip() for key in _EDITABLE_CONFIG_KEYS if key in request.form}
+        if "COMPANY_NAME" in updates and not (1 <= len(updates["COMPANY_NAME"]) <= 120):
+            flash(gettext("اسم الشركة مطلوب (حتى 120 حرفاً)."), "danger")
+            return redirect(url_for("owner.config"))
+        if "DEFAULT_CURRENCY" in updates and not _CURRENCY_RE.match(updates["DEFAULT_CURRENCY"]):
+            flash(gettext("رمز العملة يجب أن يكون 3 أحرف لاتينية."), "danger")
+            return redirect(url_for("owner.config"))
+        env_path = (_os.environ.get("AZAD_ENV_FILE") or "").strip()
+        if not env_path or not _os.path.isfile(env_path):
+            flash(gettext("التعديل من اللوحة متاح في بيئة الإنتاج فقط."), "warning")
+            return redirect(url_for("owner.config"))
+        try:
+            changed = update_env_file(env_path, updates)
+        except (EnvFileError, OSError):
+            logger.exception("Owner config update failed")
+            flash(gettext("تعذّر حفظ الإعدادات. راجع سجل الأخطاء."), "danger")
+            return redirect(url_for("owner.config"))
+        _audit_owner_db_action("update_system_config", {"keys": sorted(updates)})
+        if changed:
+            flash(gettext("تم الحفظ. أعد تشغيل الإنتاج لتطبيق التغييرات."), "success")
+        else:
+            flash(gettext("لا تغييرات للحفظ."), "info")
+        return redirect(url_for("owner.config"))
 
     config_data = {
         "DATABASE_URL": _mask_db_uri(current_app.config.get("SQLALCHEMY_DATABASE_URI", "")),
@@ -256,5 +296,29 @@ def config():
         "COMPANY_NAME": current_app.config.get("COMPANY_NAME", ""),
         "APP_VERSION": current_app.config.get("APP_VERSION", ""),
     }
+    explanations = {
+        "DATABASE_URL": gettext("اتصال قاعدة البيانات. مخفي ولا يمكن تعديله من الواجهة."),
+        "APP_ENV": gettext("بيئة التشغيل (production). تُغيَّر من ملف الإعدادات مع إعادة تشغيل."),
+        "DEBUG": gettext("وضع التطوير. يجب أن يبقى False في الإنتاج."),
+        "DEFAULT_CURRENCY": gettext(
+            "العملة الافتراضية للمنصة عند عدم اختيار المستأجر عملة (رمز من 3 أحرف)."
+        ),
+        "COMPANY_NAME": gettext("اسم الشركة الظاهر في اللوحة والمستندات."),
+        "APP_VERSION": gettext("إصدار الكود الحالي؛ يتغيّر مع النشر."),
+    }
+    rows = [
+        {
+            "key": key,
+            "value": config_data.get(key, ""),
+            "editable": editable,
+            "explanation": explanations[key],
+        }
+        for key, editable in _CONFIG_ROWS
+    ]
 
-    return render_template("owner/config.html", config=config_data)
+    return render_template(
+        "owner/config.html",
+        config=config_data,
+        rows=rows,
+        env_file_set=bool((_os.environ.get("AZAD_ENV_FILE") or "").strip()),
+    )
