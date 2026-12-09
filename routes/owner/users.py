@@ -183,7 +183,7 @@ def create_user():
             from utils.field_validators import FieldValidationError, normalize_user_email_required
             from utils.sanitizer import InputSanitizer
 
-            username = str(InputSanitizer.sanitize_text(request.form.get("username", ""), max_length=20)).strip()
+            username = str(InputSanitizer.sanitize_text(request.form.get("username", ""), max_length=50)).strip()
             try:
                 email = normalize_user_email_required(request.form.get("email"))
             except FieldValidationError as exc:
@@ -217,6 +217,10 @@ def create_user():
             # Resolve the target tenant and branch BEFORE rendering any form or
             # writing anything, so the picker and the submitted branch agree.
             user_tenant_id = _effective_tenant_id(form_tenant_id, is_owner=is_owner, role=role, actor=current_user)
+            from utils.auth_helpers import user_may_have_null_tenant
+
+            if user_tenant_id is None and not user_may_have_null_tenant(is_owner=is_owner, role=role):
+                return _fail(gettext("⚠️ يرجى اختيار الشركة المستهدفة."), "warning")
             branches = UserService.tenant_branches(user_tenant_id)
             try:
                 branch_id = _validated_branch_id(raw_branch_id, user_tenant_id)
@@ -311,6 +315,11 @@ def edit_user(user_id):
                 return _edit_form_context(user, roles, branches, tenants)
 
             target_tenant_id = _effective_tenant_id(form_tenant_id, is_owner=is_owner, role=role, actor=current_user)
+            from utils.auth_helpers import user_may_have_null_tenant
+
+            if target_tenant_id is None and not user_may_have_null_tenant(is_owner=is_owner, role=role):
+                flash(gettext("⚠️ يرجى اختيار الشركة المستهدفة."), "warning")
+                return _edit_form_context(user, roles, branches, tenants)
             branches = UserService.tenant_branches(target_tenant_id)
             try:
                 branch_id = _validated_branch_id(raw_branch_id, target_tenant_id)
@@ -327,7 +336,7 @@ def edit_user(user_id):
             from utils.field_validators import FieldValidationError, normalize_user_email_required
             from utils.sanitizer import InputSanitizer
 
-            username = str(InputSanitizer.sanitize_text(request.form.get("username", ""), max_length=20)).strip()
+            username = str(InputSanitizer.sanitize_text(request.form.get("username", ""), max_length=50)).strip()
             try:
                 email = normalize_user_email_required(request.form.get("email"))
             except FieldValidationError as exc:

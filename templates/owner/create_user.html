@@ -56,9 +56,9 @@
               <div class="form-group">
                 <label for="input_username">{{ t('Username') }}* <small class="text-muted">({{ t('For_Login') }})</small></label>
                 <input type="text" name="username" id="input_username" class="form-control" required 
-                       pattern="[a-zA-Z0-9_]{3,20}" 
+                       pattern="[a-zA-Z0-9_-]{3,50}" 
                        placeholder="{{ t('Example_Username') }}"
-                       value="{{ form_data.get('username', '')|default('') }}" minlength="2" maxlength="100">
+                       value="{{ form_data.get('username', '')|default('') }}" minlength="2" maxlength="50">
                 <small class="text-muted">{{ t('Username_Hint') }}</small>
               </div>
               
