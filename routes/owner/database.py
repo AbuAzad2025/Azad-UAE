@@ -4,7 +4,6 @@ import json
 import logging
 import os
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from flask_babel import gettext
 
@@ -14,10 +13,7 @@ from utils.db_safety import atomic_transaction
 from utils.error_messages import safe_error
 from utils.safe_sql import (
     count_query,
-    delete_all_query,
-    insert_query,
     select_all_query,
-    update_row_query,
 )
 
 from .common import (
@@ -28,7 +24,6 @@ from .common import (
     db,
     error_response,
     flash,
-    inspect,
     owner_bp,
     owner_required,
     redirect,
@@ -40,16 +35,12 @@ from .common import (
 )
 from .shared import (
     _audit_owner_db_action,
-    _inspector_column_names,
     _invalidate_owner_changes,
     _is_blocked_table,
     _is_sensitive_stats_table,
     _known_tables_map,
-    _mask_db_uri,
     _resolve_browsable_table,
     _resolve_known_table,
-    _resolve_truncatable_table,
-    _validate_postgresql_uri,
     _validate_select_only_sql,
 )
 
@@ -180,43 +171,8 @@ def clear_cache():
     return redirect(url_for("owner.dashboard"))
 
 
-@owner_bp.route("/truncate-table", methods=["POST"])
-@owner_required
-def truncate_table():
-    """مسح جدول بالكامل"""
-    table_name = request.form.get("table_name")
-    confirm = request.form.get("confirm")
 
-    if confirm != "YES_DELETE_ALL":
-        flash(gettext("❌ يجب كتابة YES_DELETE_ALL للتأكيد"), "danger")
-        return redirect(url_for("owner.database_tools"))
 
-    safe_table = _resolve_truncatable_table(str(table_name or ""))
-    if not safe_table:
-        current_app.logger.warning(
-            "truncate_table rejected table=%r user_id=%s",
-            table_name,
-            current_user.id,
-        )
-        flash(gettext("❌ جدول غير معروف أو محمي — لا يمكن مسحه"), "danger")
-        return redirect(url_for("owner.database_tools"))
-
-    try:
-        with atomic_transaction("truncate_table"):
-            db.session.execute(delete_all_query(db.engine, safe_table))
-
-        LoggingCore.log_audit(
-            "truncate_table",
-            "database",
-            0,
-            {"table": safe_table, "requested_name": table_name},
-        )
-
-        flash(gettext(f"✅ تم مسح جدول {safe_table} بنجاح"), "success")
-    except Exception as e:
-        flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
-
-    return redirect(url_for("owner.database_tools"))
 
 
 @owner_bp.route("/browse-table/<table_name>")
@@ -258,69 +214,12 @@ def browse_table(table_name):
         return redirect(url_for("owner.database_tools"))
 
 
-@owner_bp.route("/update-row/<table_name>/<int:row_id>", methods=["POST"])
-@owner_required
-def update_row(table_name, row_id):
-    """تحديث صف في جدول — للتعديل المرئي من أدوات قاعدة البيانات."""
-    safe_table = _resolve_browsable_table(table_name)
-    if not safe_table:
-        return error_response(message=gettext("جدول غير مسموح"), status_code=403)
-
-    updates = request.get_json(silent=True) or {}
-    if not updates:
-        return error_response(message=gettext("لا توجد بيانات للتحديث"), status_code=400)
-
-    try:
-        inspector = inspect(db.engine)
-        columns = {col["name"] for col in inspector.get_columns(safe_table)}
-        pk_cols = inspector.get_pk_constraint(safe_table).get("constrained_columns") or []
-        if not pk_cols:
-            return error_response(message=gettext("الجدول بدون مفتاح أساسي"), status_code=400)
-        pk_name = pk_cols[0]
-
-        safe_updates = {}
-        for col, val in updates.items():
-            if col not in columns or col == pk_name:
-                continue
-            safe_updates[col] = val if val != "" else None
-
-        if not safe_updates:
-            return error_response(message=gettext("لا حقول صالحة للتحديث"), status_code=400)
-
-        with atomic_transaction("update_table_row"):
-            db.session.execute(update_row_query(db.engine, safe_table, pk_name, row_id, safe_updates))
-
-        LoggingCore.log_audit(
-            "update_row",
-            "database",
-            row_id,
-            {"table": safe_table, "columns": list(safe_updates.keys())},
-        )
-        return success_response()
-    except Exception:
-        current_app.logger.exception("Owner table row update failed")
-        return error_response(message=gettext("تعذر تحديث السجل حالياً"), status_code=500)
 
 
-@owner_bp.route("/edit-table-data/<table_name>")
-@owner_required
-def edit_table_data(table_name):
-    """تعديل بيانات الجدول"""
-    safe_table = _resolve_browsable_table(table_name)
-    if not safe_table:
-        flash(gettext("❌ جدول غير معروف أو غير مسموح"), "danger")
-        return redirect(url_for("owner.database_tools"))
 
-    try:
-        result = db.session.execute(select_all_query(db.engine, safe_table, limit=100))
-        rows = result.fetchall()
-        columns = result.keys()
 
-        return render_template("owner/edit_table.html", table_name=safe_table, columns=columns, rows=rows)
 
-    except Exception as e:
-        flash(gettext(f"❌ خطأ: {safe_error(e, context=__name__)}"), "danger")
-        return redirect(url_for("owner.database_tools"))
+
 
 
 @owner_bp.route("/sql-console", methods=["GET", "POST"])
@@ -440,87 +339,8 @@ def export_database():
     return redirect(url_for("owner.database_tools"))
 
 
-@owner_bp.route("/convert-database", methods=["GET", "POST"])
-@owner_required
-def convert_database():
-    """تحويل بين أنواع قواعد البيانات"""
-    if request.method == "POST":
-        target_db = (request.form.get("target_db") or "").strip()
 
-        if not target_db:
-            flash(gettext("⚠️ يرجى اختيار قاعدة البيانات المستهدفة."), "warning")
-            return render_template("owner/convert_database.html")
 
-        if target_db != "postgresql":
-            flash(gettext("❌ هذا النظام يدعم PostgreSQL فقط."), "danger")
-            return render_template("owner/convert_database.html")
-
-        new_uri = (request.form.get("postgresql_uri") or "").strip()
-        if not _validate_postgresql_uri(new_uri):
-            flash(gettext("❌ رابط PostgreSQL غير صالح."), "danger")
-            current_app.logger.warning(
-                "convert_database rejected invalid URI user_id=%s",
-                current_user.id,
-            )
-            return render_template("owner/convert_database.html")
-
-        flash(gettext("🔄 جاري التحويل إلى PostgreSQL..."), "info")
-
-        try:
-            from sqlalchemy import create_engine
-
-            target_engine = create_engine(new_uri)
-
-            tables_copied = 0
-            rows_copied = 0
-
-            with target_engine.begin() as conn:
-                for table_name in _known_tables_map().values():
-                    if _is_blocked_table(table_name):
-                        continue
-
-                    allowed_columns = _inspector_column_names(table_name)
-                    if not allowed_columns:
-                        continue
-
-                    result = db.session.execute(select_all_query(db.engine, table_name))
-                    rows = result.fetchall()
-                    if not rows:
-                        continue
-
-                    row_keys = list(result.keys())
-                    row_columns = [c for c in row_keys if c in allowed_columns]
-                    if not row_columns:
-                        continue
-
-                    for row in rows:
-                        row_dict: dict[str, Any] = dict(zip(result.keys(), row, strict=False))
-                        payload = {col: row_dict[col] for col in row_columns}
-                        conn.execute(insert_query(db.engine, table_name, payload))
-                        rows_copied += 1
-
-                    tables_copied += 1
-
-            flash(gettext("✅ تم التحويل إلى PostgreSQL بنجاح!"), "success")
-            _audit_owner_db_action(
-                "convert_database",
-                {
-                    "target": _mask_db_uri(new_uri),
-                    "tables_copied": tables_copied,
-                    "rows_copied": rows_copied,
-                },
-            )
-
-        except Exception as e:
-            current_app.logger.error(
-                "convert_database failed user_id=%s target=%s: %s",
-                current_user.id,
-                _mask_db_uri(new_uri),
-                e,
-            )
-            flash(gettext(f"❌ خطأ في التحويل: {safe_error(e, context=__name__)}"), "danger")
-
-    return render_template("owner/convert_database.html")
 
 
 @owner_bp.route("/database-optimize", methods=["POST"])

@@ -63,7 +63,7 @@ def _db_route_patches(**overrides):
         patch("routes.owner.database.render_template", return_value="ok"),
         patch("routes.owner.database.url_for", return_value="/"),
         patch("routes.owner.database.db", mock_db),
-        patch("routes.owner.database.inspect", return_value=_inspector()),
+        patch("sqlalchemy.inspect", return_value=_inspector()),
         patch(
             "routes.owner.database._known_tables_map",
             return_value={
@@ -79,16 +79,10 @@ def _db_route_patches(**overrides):
             "routes.owner.database._resolve_browsable_table",
             side_effect=lambda t: t if t in ("exchange_rate_records", "audit_logs") else None,
         ),
-        patch(
-            "routes.owner.database._resolve_truncatable_table", side_effect=lambda t: t if t == "audit_logs" else None
-        ),
         patch("routes.owner.database._is_blocked_table", return_value=False),
         patch("routes.owner.database._is_sensitive_stats_table", return_value=False),
         patch("routes.owner.database._validate_select_only_sql", return_value=(True, None)),
         patch("routes.owner.database._audit_owner_db_action"),
-        patch("routes.owner.database._inspector_column_names", return_value={"id", "name"}),
-        patch("routes.owner.database._validate_postgresql_uri", return_value=True),
-        patch("routes.owner.database._mask_db_uri", return_value="postgresql://user:***@host/db"),
         patch("routes.owner.shared._invalidate_owner_changes"),
         patch(
             "services.owner_ops_service.OwnerOpsService.data_cleanup_stats",
@@ -181,47 +175,6 @@ class TestExecuteQuery:
         assert resp.status_code == 400
 
 
-class TestTruncateTable:
-    """Lines 178-214 — truncate: missing confirm, unknown table, success, failure."""
-
-    def test_missing_confirm_token_redirects(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().post(
-                "/owner/truncate-table",
-                data={"table_name": "audit_logs", "confirm": "WRONG"},
-            )
-        assert resp.status_code == 302
-
-    def test_unknown_table_redirects(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches(), patch("routes.owner.database._resolve_truncatable_table", return_value=None):
-            resp = app.test_client().post(
-                "/owner/truncate-table",
-                data={"table_name": "unknown", "confirm": "YES_DELETE_ALL"},
-            )
-        assert resp.status_code == 302
-
-    def test_successful_truncate(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().post(
-                "/owner/truncate-table",
-                data={"table_name": "audit_logs", "confirm": "YES_DELETE_ALL"},
-            )
-        assert resp.status_code == 302
-
-    def test_truncate_db_error(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches() as mock_db:
-            mock_db.session.execute.side_effect = RuntimeError("truncate fail")
-            resp = app.test_client().post(
-                "/owner/truncate-table",
-                data={"table_name": "audit_logs", "confirm": "YES_DELETE_ALL"},
-            )
-        assert resp.status_code == 302
-
-
 class TestBrowseTable:
     """Lines 217-253 — browse_table: unknown, success, DB error."""
 
@@ -246,91 +199,6 @@ class TestBrowseTable:
         with _db_route_patches() as mock_db:
             mock_db.session.execute.side_effect = RuntimeError("browse fail")
             resp = app.test_client().get("/owner/browse-table/audit_logs")
-        assert resp.status_code == 302
-
-
-class TestUpdateRow:
-    """Lines 256-297 — update_row: blocked table, no data, no PK, success, error."""
-
-    def test_blocked_table_returns_403(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches(), patch("routes.owner.database._resolve_browsable_table", return_value=None):
-            resp = app.test_client().post(
-                "/owner/update-row/customers/1",
-                json={"name": "x"},
-            )
-        assert resp.status_code == 403
-
-    def test_empty_updates_returns_400(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().post(
-                "/owner/update-row/audit_logs/1",
-                json={},
-            )
-        assert resp.status_code == 400
-
-    def test_no_pk_returns_400(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        insp = _inspector()
-        insp.get_pk_constraint.return_value = {"constrained_columns": []}
-        with _db_route_patches(), patch("routes.owner.database.inspect", return_value=insp):
-            resp = app.test_client().post(
-                "/owner/update-row/audit_logs/1",
-                json={"name": "new"},
-            )
-        assert resp.status_code == 400
-
-    def test_successful_update(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().post(
-                "/owner/update-row/audit_logs/1",
-                json={"name": "updated"},
-            )
-        assert resp.status_code == 200
-        assert resp.get_json()["success"] is True
-
-    def test_update_db_error_returns_500(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches() as mock_db:
-            mock_db.session.execute.side_effect = RuntimeError("update fail")
-            resp = app.test_client().post(
-                "/owner/update-row/audit_logs/1",
-                json={"name": "updated"},
-            )
-        assert resp.status_code == 500
-
-    def test_only_pk_column_in_updates_returns_400(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().post(
-                "/owner/update-row/audit_logs/1",
-                json={"id": 999},
-            )
-        assert resp.status_code == 400
-
-
-class TestEditTableData:
-    """Lines 300-318 — edit_table_data: unknown, success, error."""
-
-    def test_unknown_table_redirects(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches(), patch("routes.owner.database._resolve_browsable_table", return_value=None):
-            resp = app.test_client().get("/owner/edit-table-data/unknown")
-        assert resp.status_code == 302
-
-    def test_edit_renders(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().get("/owner/edit-table-data/audit_logs")
-        assert resp.status_code == 200
-
-    def test_edit_db_error_redirects(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches() as mock_db:
-            mock_db.session.execute.side_effect = RuntimeError("edit fail")
-            resp = app.test_client().get("/owner/edit-table-data/audit_logs")
         assert resp.status_code == 302
 
 
@@ -466,85 +334,6 @@ class TestExportDatabase:
                 data={"format": "json"},
             )
         assert resp.status_code == 302
-
-
-class TestConvertDatabase:
-    """Lines 436-515 — convert: GET, POST empty target, invalid URI, success, error."""
-
-    def test_get_renders(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().get("/owner/convert-database")
-        assert resp.status_code == 200
-
-    def test_post_empty_target_db(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().post(
-                "/owner/convert-database",
-                data={"target_db": ""},
-            )
-        assert resp.status_code == 200
-
-    def test_post_non_postgresql_target(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with _db_route_patches():
-            resp = app.test_client().post(
-                "/owner/convert-database",
-                data={"target_db": "mysql"},
-            )
-        assert resp.status_code == 200
-
-    def test_post_invalid_uri(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with (
-            _db_route_patches(),
-            patch(
-                "routes.owner.database._validate_postgresql_uri",
-                return_value=False,
-            ),
-        ):
-            resp = app.test_client().post(
-                "/owner/convert-database",
-                data={"target_db": "postgresql", "postgresql_uri": "invalid://uri"},
-            )
-        assert resp.status_code == 200
-
-    def test_post_successful_conversion(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        mock_engine = MagicMock()
-        mock_conn = MagicMock()
-        mock_engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
-        mock_engine.begin.return_value.__exit__ = MagicMock(return_value=False)
-        with _db_route_patches() as mock_db:
-            mock_db.session.execute.return_value = _execute_result(rows=[(1, "x")], columns=["id", "name"])
-            with patch("sqlalchemy.create_engine", return_value=mock_engine):
-                resp = app.test_client().post(
-                    "/owner/convert-database",
-                    data={
-                        "target_db": "postgresql",
-                        "postgresql_uri": "postgresql://user:pass@host/db",
-                    },
-                )
-        assert resp.status_code == 200
-
-    def test_post_conversion_error(self, app_factory, bypass_owner_auth):
-        app = app_factory(owner_bp)
-        with (
-            _db_route_patches(),
-            patch(
-                "sqlalchemy.create_engine",
-                side_effect=RuntimeError("engine fail"),
-            ),
-        ):
-            resp = app.test_client().post(
-                "/owner/convert-database",
-                data={
-                    "target_db": "postgresql",
-                    "postgresql_uri": "postgresql://user:pass@host/db",
-                },
-            )
-        assert resp.status_code == 200
 
 
 class TestClearCache:

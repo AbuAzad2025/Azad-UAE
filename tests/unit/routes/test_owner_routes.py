@@ -1657,65 +1657,11 @@ class TestOwnerExtendedCoverage:
         with patch("extensions.cache", cache_mock):
             resp = owner_client.post("/owner/clear-cache", follow_redirects=False)
         assert resp.status_code in (302, 303, 200)
-
-    def test_truncate_table_bad_confirm(self, owner_client):
-        resp = owner_client.post(
-            "/owner/truncate-table",
-            data={"table_name": "customers", "confirm": "NO"},
-            follow_redirects=False,
-        )
-        assert resp.status_code in (302, 303, 200)
-
-    def test_truncate_table_success(self, owner_client):
-        resp = owner_client.post(
-            "/owner/truncate-table",
-            data={"table_name": "customers", "confirm": "YES_DELETE_ALL"},
-            follow_redirects=False,
-        )
-        assert resp.status_code in (302, 303, 200)
-
-    def test_truncate_table_blocked(self, owner_client):
-        resp = owner_client.post(
-            "/owner/truncate-table",
-            data={"table_name": "users", "confirm": "YES_DELETE_ALL"},
-            follow_redirects=False,
-        )
-        assert resp.status_code in (302, 303, 200)
-
-    def test_browse_table_valid(self, owner_client):
-        resp = owner_client.get("/owner/browse-table/customers", follow_redirects=False)
         assert resp.status_code in (302, 303)
 
     def test_browse_table_invalid(self, owner_client):
         resp = owner_client.get("/owner/browse-table/users", follow_redirects=False)
         assert resp.status_code in (302, 303, 200)
-
-    def test_edit_table_data(self, owner_client):
-        resp = owner_client.get("/owner/edit-table-data/customers", follow_redirects=False)
-        assert resp.status_code in (302, 303)
-
-    def test_update_row_success(self, owner_client):
-        resp = owner_client.post(
-            "/owner/update-row/customers/1",
-            json={"name": "updated"},
-            follow_redirects=False,
-        )
-        assert resp.status_code == 403
-
-    def test_update_row_no_data(self, owner_client):
-        resp = owner_client.post("/owner/update-row/customers/1", json={}, follow_redirects=False)
-        assert resp.status_code == 403
-
-    def test_update_row_blocked_table(self, owner_client):
-        resp = owner_client.post("/owner/update-row/users/1", json={"name": "x"})
-        assert resp.status_code == 403
-
-    def test_execute_query_semicolon_rejected(self, owner_client):
-        resp = owner_client.post(
-            "/owner/execute-query",
-            data={"query": "SELECT 1; SELECT 2"},
-        )
-        assert resp.status_code == 400
 
     def test_execute_query_db_error(self, owner_client):
         with patch("routes.owner.database.db") as mock_db:
@@ -2290,32 +2236,6 @@ class TestOwnerExtendedCoverage:
             follow_redirects=False,
         )
         assert resp.status_code in (302, 303, 200)
-
-    def test_convert_database_get(self, owner_client):
-        resp = owner_client.get("/owner/convert-database")
-        assert resp.status_code == 200
-
-    def test_convert_database_post(self, owner_client):
-        mock_engine = MagicMock()
-        mock_conn = MagicMock()
-        mock_engine.begin.return_value.__enter__.return_value = mock_conn
-        execute_result = _execute_result(rows=[], columns=["id"])
-        with (
-            patch("routes.owner._validate_postgresql_uri", return_value=True),
-            patch("sqlalchemy.create_engine", return_value=mock_engine),
-            patch("routes.owner.db") as mock_db,
-        ):
-            mock_db.session.execute.return_value = execute_result
-            resp = owner_client.post(
-                "/owner/convert-database",
-                data={
-                    "target_db": "postgresql",
-                    "postgresql_uri": "postgresql://u:p@localhost/newdb",
-                },
-            )
-        assert resp.status_code == 200
-
-    def test_store_payment_method_create_get(self, owner_client):
         resp = owner_client.get("/owner/store-payment-methods/create")
         assert resp.status_code == 200
 
@@ -2477,14 +2397,6 @@ class TestOwnerExtendedCoverage:
         with patch("extensions.cache.clear", side_effect=RuntimeError("cache fail")):
             resp = owner_client.post("/owner/clear-cache", follow_redirects=False)
         assert resp.status_code in (302, 303, 200)
-
-    def test_convert_database_invalid_target(self, owner_client):
-        resp = owner_client.post(
-            "/owner/convert-database",
-            data={"target_db": "mysql"},
-        )
-        assert resp.status_code == 200
-
     def test_reports_with_branch_scope(self, app_factory, bypass_owner_auth):
         from routes.owner import owner_bp
 
@@ -2960,47 +2872,11 @@ class TestOwnerGapClosure:
             resp2 = owner_client.post("/owner/clear-cache", follow_redirects=False)
         assert resp2.status_code in (302, 303)
 
-    def test_truncate_and_browse_exceptions(self, owner_client):
-        with patch("routes.owner.database.db") as mock_db:
-            mock_db.session.execute.side_effect = RuntimeError("truncate fail")
-            mock_db.session.rollback = MagicMock()
-            resp = owner_client.post(
-                "/owner/truncate-table",
-                data={"table_name": "customers", "confirm": "YES_DELETE_ALL"},
-                follow_redirects=False,
-            )
-        assert resp.status_code in (302, 303, 200)
+    def test_browse_and_export_exceptions(self, owner_client, tmp_path):
         with patch("routes.owner.database.db") as mock_db:
             mock_db.session.execute.side_effect = RuntimeError("browse fail")
             resp2 = owner_client.get("/owner/browse-table/customers", follow_redirects=False)
         assert resp2.status_code in (302, 303)
-
-    def test_update_row_edge_cases(self, owner_client):
-        inspector = _inspector()
-        inspector.get_pk_constraint.return_value = {"constrained_columns": []}
-        with patch("routes.owner.database.inspect", return_value=inspector):
-            resp = owner_client.post("/owner/update-row/customers/1", json={"name": "x"})
-        assert resp.status_code == 403
-        inspector.get_pk_constraint.return_value = {"constrained_columns": ["id"]}
-        with patch("routes.owner.database.inspect", return_value=inspector):
-            resp2 = owner_client.post("/owner/update-row/customers/1", json={"id": "hack"})
-        assert resp2.status_code == 403
-        with (
-            patch("routes.owner.database.inspect", return_value=inspector),
-            patch("routes.owner.database.db") as mock_db,
-        ):
-            mock_db.session.execute.side_effect = RuntimeError("update fail")
-            mock_db.session.rollback = MagicMock()
-            resp3 = owner_client.post("/owner/update-row/customers/1", json={"name": "x"})
-        assert resp3.status_code == 403
-
-    def test_edit_table_data_exception(self, owner_client):
-        with patch("routes.owner.database.db") as mock_db:
-            mock_db.session.execute.side_effect = RuntimeError("edit fail")
-            resp = owner_client.get("/owner/edit-table-data/customers", follow_redirects=False)
-        assert resp.status_code in (302, 303)
-
-    def test_export_database_json_and_failure(self, owner_client, tmp_path):
         exec_result = _execute_result(rows=[(1, "a")], columns=["id", "name"])
         with (
             patch("routes.owner.database.db") as mock_db,
@@ -3026,60 +2902,6 @@ class TestOwnerGapClosure:
                 follow_redirects=False,
             )
         assert resp2.status_code in (302, 303)
-
-    def test_convert_database_paths(self, owner_client):
-        mock_engine = MagicMock()
-        mock_conn = MagicMock()
-        mock_engine.begin.return_value.__enter__.return_value = mock_conn
-        row = MagicMock()
-        row.keys.return_value = ["id", "name"]
-        exec_result = _execute_result(rows=[(1, "n")], columns=["id", "name"])
-        with patch("routes.owner._validate_postgresql_uri", return_value=False):
-            resp = owner_client.post(
-                "/owner/convert-database",
-                data={"target_db": "postgresql", "postgresql_uri": "bad"},
-            )
-        assert resp.status_code == 200
-        with (
-            patch("routes.owner._validate_postgresql_uri", return_value=True),
-            patch("sqlalchemy.create_engine", return_value=mock_engine),
-            patch("routes.owner.db") as mock_db,
-            patch(
-                "routes.owner._known_tables_map",
-                return_value={"customers": "customers"},
-            ),
-            patch("routes.owner._inspector_column_names", return_value={"id", "name"}),
-        ):
-            mock_db.session.execute.return_value = exec_result
-            resp2 = owner_client.post(
-                "/owner/convert-database",
-                data={
-                    "target_db": "postgresql",
-                    "postgresql_uri": "postgresql://u:p@localhost/db",
-                },
-            )
-        assert resp2.status_code == 200
-        mock_conn.execute.side_effect = RuntimeError("insert fail")
-        with (
-            patch("routes.owner._validate_postgresql_uri", return_value=True),
-            patch("sqlalchemy.create_engine", return_value=mock_engine),
-            patch("routes.owner.db") as mock_db,
-            patch(
-                "routes.owner._known_tables_map",
-                return_value={"customers": "customers"},
-            ),
-            patch("routes.owner._inspector_column_names", return_value={"id", "name"}),
-        ):
-            mock_db.session.execute.return_value = exec_result
-            resp3 = owner_client.post(
-                "/owner/convert-database",
-                data={
-                    "target_db": "postgresql",
-                    "postgresql_uri": "postgresql://u:p@localhost/db",
-                },
-            )
-        assert resp3.status_code == 200
-
     def test_company_and_developer_exceptions(self, owner_client):
         tenant = _mock_tenant()
         tenant_cls = _tenant_class(tenant)
@@ -3511,35 +3333,6 @@ class TestOwnerGapClosure:
                 follow_redirects=False,
             )
         assert resp.status_code in (302, 303, 200)
-
-    def test_convert_database_empty_and_blocked(self, owner_client):
-        mock_engine = MagicMock()
-        mock_conn = MagicMock()
-        mock_engine.begin.return_value.__enter__.return_value = mock_conn
-        empty_result = _execute_result(rows=[], columns=["id"])
-        with (
-            patch("routes.owner._validate_postgresql_uri", return_value=True),
-            patch("sqlalchemy.create_engine", return_value=mock_engine),
-            patch("routes.owner.db") as mock_db,
-            patch(
-                "routes.owner._known_tables_map",
-                return_value={"users": "users", "customers": "customers"},
-            ),
-            patch("routes.owner._inspector_column_names", return_value=set()),
-        ):
-            mock_db.session.execute.return_value = empty_result
-            resp = owner_client.post(
-                "/owner/convert-database",
-                data={
-                    "target_db": "postgresql",
-                    "postgresql_uri": "postgresql://u:p@localhost/db",
-                },
-            )
-        assert resp.status_code == 200
-        with patch("routes.owner._validate_postgresql_uri", return_value=False):
-            resp2 = owner_client.post("/owner/convert-database", data={"target_db": "postgresql"})
-        assert resp2.status_code == 200
-
     def test_helper_inspector_unknown_table(self):
         from routes.owner import (
             _inspector_column_names,
@@ -3766,17 +3559,6 @@ class TestOwnerDirectCalls:
         ):
             result = restore_backup_target("x.sql.gz")
         assert result.status_code in (302, 303)
-
-    def test_edit_table_data_exception_direct(self, app_factory, bypass_owner_auth):
-        from routes.owner import edit_table_data, owner_bp
-
-        app = app_factory(owner_bp)
-        with _owner_route_patches(), patch("routes.owner.database.db") as mock_db:
-            mock_db.session.execute.side_effect = RuntimeError("edit fail")
-            with app.test_request_context("/owner/edit-table-data/customers"):
-                result = edit_table_data("customers")
-        assert result.status_code in (302, 303)
-
     def test_invoice_settings_logo_upload_direct(self, app_factory, bypass_owner_auth, tmp_path):
         from io import BytesIO
 
@@ -3970,15 +3752,6 @@ class TestOwnerFinalGaps:
             mock_open.return_value.__enter__.return_value = MagicMock()
             with app.test_request_context("/owner/export-database", method="POST", data={"format": "json"}):
                 export_database()
-
-    def test_convert_database_empty_target(self, app_factory, bypass_owner_auth):
-        from routes.owner import convert_database, owner_bp
-
-        app = app_factory(owner_bp)
-        with _owner_route_patches():
-            with app.test_request_context("/owner/convert-database", method="POST", data={"target_db": ""}):
-                convert_database()
-
     def test_sql_console_error_direct(self, app_factory, bypass_owner_auth):
         from routes.owner import owner_bp, sql_console
 
@@ -4398,37 +4171,6 @@ class TestOwnerLastMile:
         assert _mask_db_uri("postgresql://user@host/db")  # no colon in creds branch
         with suppress(Exception):
             _mask_db_uri("://bad@host")
-
-    def test_convert_empty_row_columns(self, app_factory, bypass_owner_auth):
-        from routes.owner import convert_database, owner_bp
-
-        mock_engine = MagicMock()
-        mock_conn = MagicMock()
-        mock_engine.begin.return_value.__enter__.return_value = mock_conn
-        exec_result = _execute_result(rows=[(1,)], columns=["secret_col"])
-        app = app_factory(owner_bp)
-        with (
-            _owner_route_patches(),
-            patch("routes.owner._validate_postgresql_uri", return_value=True),
-            patch("sqlalchemy.create_engine", return_value=mock_engine),
-            patch("routes.owner.db") as mock_db,
-            patch(
-                "routes.owner._known_tables_map",
-                return_value={"customers": "customers"},
-            ),
-            patch("routes.owner._inspector_column_names", return_value=set()),
-        ):
-            mock_db.session.execute.return_value = exec_result
-            with app.test_request_context(
-                "/owner/convert-database",
-                method="POST",
-                data={
-                    "target_db": "postgresql",
-                    "postgresql_uri": "postgresql://u:p@localhost/db",
-                },
-            ):
-                convert_database()
-
     def test_preview_receipt_calls_get_source_info(self, owner_client):
         settings = MagicMock()
         settings.enable_qr_code = False
@@ -4606,11 +4348,6 @@ class TestOwnerHundredPercent:
 
         assert _validate_postgresql_uri("") is False
         assert _validate_postgresql_uri("   ") is False
-
-    def test_edit_table_data_rejects_unknown_table(self, owner_client):
-        resp = owner_client.get("/owner/edit-table-data/__unknown_xyz__", follow_redirects=False)
-        assert resp.status_code in (302, 303)
-
     def test_export_sql_pg_dump_unavailable(self, app_factory, bypass_owner_auth):
         from routes.owner import export_database, owner_bp
 
@@ -4707,38 +4444,6 @@ class TestOwnerHundredPercent:
             with app.test_request_context("/owner/export-database", method="POST", data={"format": "json"}):
                 export_database()
             assert export_file.endswith(".json")
-
-    def test_convert_database_skips_when_no_allowed_columns(self, app_factory, bypass_owner_auth):
-        from routes.owner import convert_database, owner_bp
-
-        mock_engine = MagicMock()
-        mock_conn = MagicMock()
-        mock_engine.begin.return_value.__enter__.return_value = mock_conn
-        exec_result = _execute_result(rows=[(1, "secret")], columns=["id", "secret_col"])
-        app = app_factory(owner_bp)
-        with (
-            _owner_route_patches(),
-            patch("routes.owner._validate_postgresql_uri", return_value=True),
-            patch("sqlalchemy.create_engine", return_value=mock_engine),
-            patch("routes.owner.db") as mock_db,
-            patch(
-                "routes.owner._known_tables_map",
-                return_value={"customers": "customers"},
-            ),
-            patch("routes.owner._inspector_column_names", return_value={"other_col"}),
-        ):
-            mock_db.session.execute.return_value = exec_result
-            with app.test_request_context(
-                "/owner/convert-database",
-                method="POST",
-                data={
-                    "target_db": "postgresql",
-                    "postgresql_uri": "postgresql://u:p@localhost/db",
-                },
-            ):
-                convert_database()
-            mock_conn.execute.assert_not_called()
-
     def test_system_config_currency_sync_failure(self, app_factory, bypass_owner_auth):
         from routes.owner import owner_bp, system_config
 

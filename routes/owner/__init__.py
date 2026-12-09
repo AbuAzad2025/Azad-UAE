@@ -86,9 +86,7 @@ from .ai_training import ai_training, ai_training_correct, ai_training_qa, ai_tr
 from .backups import create_scoped_backup, restore_backup_target
 from .blueprint import owner_bp
 from .database import (
-    convert_database,
     database_tools,
-    edit_table_data,
     export_database,
     sql_console,
 )
@@ -229,10 +227,8 @@ __all__ = [
     "create_scoped_backup",
     "restore_backup_target",
     "database_tools",
-    "edit_table_data",
     "sql_console",
     "export_database",
-    "convert_database",
     "system_config",
     "store_payment_method_create",
     "store_payment_method_edit",
