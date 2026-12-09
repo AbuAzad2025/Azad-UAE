@@ -323,11 +323,15 @@ async function loadFxRates() {
 			cache: "no-store",
 		});
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
-		const data = await res.json();
-		if (!data.ok) throw new Error("API error");
-		fxDisplayCache = data;
+		const envelope = await res.json();
+		// The API answers with the platform envelope {success, data, errors}:
+		// reading data.ok on the envelope is always undefined, which used to
+		// throw here and silently render the static USD-based fallback rates.
+		const payload = envelope && envelope.data ? envelope.data : envelope;
+		if (!payload || !payload.ok) throw new Error("API error");
+		fxDisplayCache = payload;
 		fxDisplayCacheTime = now;
-		populateFxDisplay(data);
+		populateFxDisplay(payload);
 	} catch (_e) {
 		populateFxDisplay(getFallbackFx());
 	}

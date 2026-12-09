@@ -377,6 +377,37 @@ describe("base-helpers FX rates widget", () => {
 		expect(fetchCalls().find((c) => c[0].includes("/api/fx"))[0]).toContain("/api/fx?base=USD");
 	});
 
+	it("unwraps the platform envelope and shows the real base-currency rates", async () => {
+		window.__fetchSpy = vi.fn((url) =>
+			Promise.resolve({
+				ok: true,
+				url,
+				json: () =>
+					Promise.resolve({
+						success: true,
+						data: {
+							ok: true,
+							base: "ILS",
+							tenant_base_currency: "ILS",
+							source: "online",
+							stale: false,
+							last_updated: new Date().toISOString(),
+							rates: { ILS: 1, USD: 0.306048, AED: 1.123961 },
+						},
+						errors: null,
+					}),
+			}),
+		);
+		globalThis.fetch = window.__fetchSpy;
+		const h = await load();
+		await h.loadFxRates();
+		const joined = Array.from(document.getElementById("fx-rates-body").querySelectorAll("tr"))
+			.map((r) => r.textContent)
+			.join("|");
+		expect(joined).toContain("0.3060");
+		expect(joined).not.toContain("3.650");
+	});
+
 	it("falls back to bundled static table when the API fails", async () => {
 		window.__fetchSpy = vi.fn(() => Promise.reject(new TypeError("offline")));
 		globalThis.fetch = window.__fetchSpy;
