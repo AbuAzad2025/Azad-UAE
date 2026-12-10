@@ -156,6 +156,32 @@ def ai_training_learn_tenant():
     return _redirect_back(tenant.id)
 
 
+@owner_bp.route("/ai-training/learn-web", methods=["POST"])
+@owner_required
+def ai_training_learn_web():
+    """Learn one topic from the web into the tenant's memories (manual)."""
+    from services.tenant_learning_service import learn_from_web
+
+    tenant = _resolve_training_tenant()
+    if tenant is None:
+        abort(404)
+    topic = (request.form.get("topic") or "").strip()
+    try:
+        with atomic_transaction("ai_training_learn_web"):
+            result = learn_from_web(topic, tenant.id, request.form.get("lang") or "ar")
+        if result.get("ok"):
+            flash(
+                gettext('تم تعلّم "%(topic)s" من الإنترنت (%(n)d حرف).', topic=result["topic"], n=result["chars"]),
+                "success",
+            )
+        else:
+            flash(gettext("تعذر التعلّم من الإنترنت: %(reason)s", reason=result.get("error")), "warning")
+    except Exception:
+        logger.exception("Owner AI training web learning failed")
+        flash(gettext("تعذر التعلّم من الإنترنت."), "danger")
+    return _redirect_back(tenant.id)
+
+
 @owner_bp.route("/ai-training/correct", methods=["POST"])
 @owner_required
 def ai_training_correct():

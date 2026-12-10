@@ -26,12 +26,13 @@ SOURCE = "tenant_data"
 KEY_PREFIX = "بيانات الشركة: "
 
 
-def _upsert(label: str, value: str, tenant_id: int) -> bool:
-    """Create or refresh one tenant-data memory; never over another source."""
-    key = (KEY_PREFIX + label)[:255]
+def _upsert(label: str, value: str, tenant_id: int, source: str = SOURCE) -> bool:
+    """Create or refresh one learned memory; never over another source."""
+    key = (label if source == WEB_SOURCE else KEY_PREFIX + label)[:255]
+    category = CATEGORY if source == SOURCE else "learned"
     existing = tenant_query(AiMemory).filter(AiMemory.tenant_id == tenant_id, AiMemory.key == key).first()
     if existing is not None:
-        if existing.source != SOURCE:
+        if existing.source != source:
             return False
         if existing.value != value:
             existing.value = value
@@ -42,10 +43,10 @@ def _upsert(label: str, value: str, tenant_id: int) -> bool:
         AiMemory(
             key=key,
             value=value[:4000],
-            category=CATEGORY,
+            category=category,
             tenant_id=tenant_id,
             confidence=0.9,
-            source=SOURCE,
+            source=source,
             is_active=True,
         )
     )
@@ -151,3 +152,45 @@ def learn_from_tenant_data(tenant_id: int) -> dict:
                 skipped += 1
     logger.info("Tenant learning: %s facts written for tenant %s", written, tenant_id)
     return {"tenant_id": tenant_id, "written": written, "skipped": skipped}
+
+
+WEB_SOURCE = "web_learning"
+WEB_TIMEOUT_SECONDS = 10
+WEB_USER_AGENT = "AzadERP/2.0 (tenant assistant learning)"
+
+
+def learn_from_web(topic: str, tenant_id: int, lang: str = "ar") -> dict:
+    """Fetch a topic summary from Wikipedia and keep it as one tenant memory.
+
+    Manual by design: the owner decides when and what to learn. The summary is
+    stored in that tenant's memories only, using the same upsert rules as the
+    tenant-data learning (an owner-curated row is never overwritten).
+    """
+    import requests
+
+    topic = str(topic or "").strip()[:120]
+    lang = "en" if str(lang or "").lower().startswith("en") else "ar"
+    if not topic:
+        return {"ok": False, "error": "empty_topic"}
+    url = f"https://{lang}.wikipedia.org/api/rest_v1/page/summary/{requests.utils.quote(topic.replace(' ', '_'), safe='')}"
+    try:
+        response = requests.get(
+            url,
+            timeout=WEB_TIMEOUT_SECONDS,
+            # Wikipedia's REST API answers 403 to the default python-requests
+            # user agent; a descriptive one is required.
+            headers={"Accept": "application/json", "User-Agent": WEB_USER_AGENT},
+        )
+    except Exception as exc:
+        logger.info("Web learning request failed for %r: %s", topic, exc)
+        return {"ok": False, "error": "network"}
+    if response.status_code != 200:
+        return {"ok": False, "error": f"status_{response.status_code}"}
+    try:
+        extract = str((response.json() or {}).get("extract") or "").strip()
+    except ValueError:
+        return {"ok": False, "error": "invalid_response"}
+    if len(extract) < 20:
+        return {"ok": False, "error": "empty_extract"}
+    stored = _upsert(f"من الإنترنت: {topic}", extract, int(tenant_id), source=WEB_SOURCE)
+    return {"ok": stored, "topic": topic, "chars": len(extract), "lang": lang}
