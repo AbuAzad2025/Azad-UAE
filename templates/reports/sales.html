@@ -73,7 +73,7 @@
         <select name="seller" class="form-control form-control-sm mr-2 ic-2" id="seller">
           <option value="">{{ t('All') }}</option>
           {% for u in sellers or [] %}
-          <option value="{{ u.id }}" {{ 'selected' if seller_id == u.id else '' }}>{{ u.get_display_name() if u else '' }}</option>
+          <option value="{{ u.id }}" {{ 'selected' if seller_id == u.id else '' }}>{{ u.get_display_name(lang=current_language) if u else '' }}</option>
           {% endfor %}
         </select>
         <button type="submit" class="btn btn-outline-primary mr-2">

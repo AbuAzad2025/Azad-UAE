@@ -202,7 +202,7 @@
 
   
   <div class="row mb-3">
-    {% for direction, label, color in [('incoming', 'الشيكات الواردة المتبقية', 'success'), ('outgoing', 'الشيكات الصادرة المتبقية', 'danger')] %}
+    {% for direction, label, color in [('incoming', t('Remaining_Incoming_Cheques'), 'success'), ('outgoing', t('Remaining_Outgoing_Cheques'), 'danger')] %}
     <div class="col-md-6">
       <div class="card card-outline card-{{ color }}">
         <div class="card-header">
@@ -298,7 +298,7 @@
 
   <div class="row">
     <div class="col-12 text-muted text-center">
-      <small>تم {{ t('Update_2') }}: {{ report.generated_at }}</small>
+      <small>{{ t('Updated') }}: {{ report.generated_at }}</small>
     </div>
   </div>
 </div>
