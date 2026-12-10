@@ -458,13 +458,13 @@
                             <div class="row">
                                 <div class="col-md-6">
                                     <div class="form-group">
-                                        <label for="aramex_username">Username</label>
+                                        <label for="aramex_username">{{ t('Username') }}</label>
                                         <input type="text" class="form-control" name="aramex_username" id="aramex_username" value="{{ (integrations.shipping.config.carriers.aramex.username if integrations.shipping.config.carriers else '') }}">
                                     </div>
                                 </div>
                                 <div class="col-md-6">
                                     <div class="form-group">
-                                        <label for="aramex_password">Password</label>
+                                        <label for="aramex_password">{{ t('Password') }}</label>
                                         <input type="password" class="form-control" name="aramex_password" id="aramex_password" value="{{ (integrations.shipping.config.carriers.aramex.password if integrations.shipping.config.carriers else '') }}">
                                     </div>
                                 </div>
