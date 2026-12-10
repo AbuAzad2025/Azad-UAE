@@ -597,12 +597,16 @@
               ] %}
               {% for tmpl, icon, label, desc in templates_preview %}
               <div class="col-12 mb-3">
-                <div class="d-flex align-items-center justify-content-between bg-light p-2 rounded {% if tmpl == 'simple' %}border border-success{% endif %}">
-                  <div>
-                    <i class="{{ icon }}"></i> <strong>{{ t(label) }}</strong>
-                    <br><small class="text-muted">{{ t(desc) }}</small>
+                <div class="owner-template-preview rounded p-2">
+                  <div class="d-flex align-items-center mb-1">
+                    <i class="{{ icon }} mr-2" aria-hidden="true"></i>
+                    <strong>{{ t(label) }}</strong>
+                    {% if tmpl == 'simple' %}
+                    <span class="badge badge-success ml-2">{{ t('Active') }}</span>
+                    {% endif %}
                   </div>
-                  <div>
+                  <small class="d-block mb-2">{{ t(desc) }}</small>
+                  <div class="btn-group w-100" role="group" aria-label="{{ t(label) }}">
                     <a href="{{ url_for('owner.preview_invoice', template=tmpl) }}" 
                        target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-xs">
                       <i class="fas fa-file-invoice" aria-hidden="true"></i> {{ t('Invoice') }}

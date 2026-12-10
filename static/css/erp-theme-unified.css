@@ -2409,6 +2409,16 @@ body.view-mobile .main-header .navbar-nav .nav-link[data-widget="pushmenu"] { di
   border-radius: 0.5rem;
   padding: 0.75rem;
 }
+/* Template preview tiles in the owner invoice settings: one themed surface,
+   never a light Bootstrap background inside the dark theme. */
+.owner-template-preview {
+  background: var(--az-surface-2);
+  border: 1px solid var(--az-border);
+  color: var(--az-text);
+}
+.owner-template-preview small {
+  color: var(--az-text-muted);
+}
 
 .print-action-bar {
   position: sticky;
