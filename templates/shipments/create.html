@@ -1,21 +1,21 @@
 {% extends "base.html" %}
-{% block title %}إرسالية جديدة{% endblock %}
+{% block title %}{{ t('New_Shipment') }}{% endblock %}
 {% block content %}
 <div class="container-fluid">
-  <h3>إرسالية جديدة — من مستودع إلى موقع بيع ميداني</h3>
+  <h3>{{ t('New_Shipment_From_Warehouse_To_Field') }}</h3>
   <form method="POST" id="shipment-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row g-3">
-      <div class="col-md-4"><label class="form-label" for="f_from_warehouse_id">من مستودع *</label>
+      <div class="col-md-4"><label class="form-label" for="f_from_warehouse_id">{{ t('From_Warehouse') }} *</label>
         <select name="from_warehouse_id" class="form-control" required id="f_from_warehouse_id">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select></div>
-      <div class="col-md-4"><label class="form-label" for="f_destination_name">إلى موقع *</label>
+      <div class="col-md-4"><label class="form-label" for="f_destination_name">{{ t('To_Location') }} *</label>
         <input type="text" name="destination_name" class="form-control" required placeholder="{{ t('مثال') }}: {{ t('موقع الرياض') }} - {{ t('معرض متنقل') }}" id="f_destination_name"></div>
-      <div class="col-md-2"><label class="form-label" for="f_assigned_to_id">المسؤول</label>
+      <div class="col-md-2"><label class="form-label" for="f_assigned_to_id">{{ t('Responsible') }}</label>
         <select name="assigned_to_id" class="form-control" id="f_assigned_to_id"><option value="">—</option>{% for u in users %}<option value="{{ u.id }}">{{ u.username }}</option>{% endfor %}</select></div>
-      <div class="col-md-2"><label class="form-label" for="f_notes">الملاحظات</label><input type="text" name="notes" class="form-control" id="f_notes"></div>
+      <div class="col-md-2"><label class="form-label" for="f_notes">{{ t('Notes') }}</label><input type="text" name="notes" class="form-control" id="f_notes"></div>
     </div>
     <hr>
-    <h5>البنود</h5>
+    <h5>{{ t('Items') }}</h5>
     <div id="items-wrapper" data-index="0" data-url-products="{{ url_for('shipments.api_products') }}" data-url-warehouses="{{ url_for('shipments.api_warehouses') }}">
       <div class="shipment-item border rounded p-3 mb-2">
         <div class="row g-2">

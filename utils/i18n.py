@@ -797,6 +797,13 @@ TRANSLATIONS = {
     "All_Prices_Against": {"ar": "جميع الأسعار مقابل", "en": "All prices against"},
     "New_Department": {"ar": "قسم جديد", "en": "New department"},
     "Pipeline": {"ar": "خط الأنابيب", "en": "Pipeline"},
+    "New_Shipment": {"ar": "إرسالية جديدة", "en": "New shipment"},
+    "New_Shipment_From_Warehouse_To_Field": {
+        "ar": "إرسالية جديدة — من مستودع إلى موقع بيع ميداني",
+        "en": "New shipment - from a warehouse to a field sales location",
+    },
+    "From_Warehouse": {"ar": "من مستودع", "en": "From warehouse"},
+    "To_Location": {"ar": "إلى موقع", "en": "To location"},
     "API Token / Access Key": {"ar": "رمز API / مفتاح الوصول", "en": "API Token / Access Key"},
     "API Endpoint URL": {"ar": "رابط نقطة النهاية", "en": "API Endpoint URL"},
     "SMTP Server": {"ar": "خادم SMTP", "en": "SMTP Server"},
