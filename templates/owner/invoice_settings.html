@@ -19,7 +19,7 @@
           </a>
           <ol class="breadcrumb float-sm-left mb-0">
             <li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">{{ t('Dashboard') }}</a></li>
-            <li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">Owner</a></li>
+            <li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">{{ t('Owner') }}</a></li>
             <li class="breadcrumb-item active">{{ t('Invoice_Settings_Advanced') }}</li>
           </ol>
         </div>
@@ -64,14 +64,14 @@
                 <div class="col-md-6">
                   <div class="form-group">
                     <label for="company_name_en">
-                      <i class="fas fa-building text-primary" aria-hidden="true"></i> Company Name (English) 
+                      <i class="fas fa-building text-primary" aria-hidden="true"></i> {{ t('Company_Name_English') }} 
                       <span class="text-danger">*</span>
                     </label>
                     <input type="text" class="form-control" name="company_name_en" id="company_name_en" 
                            value="{{ settings.company_name_en|default('') }}" required
-                           placeholder="e.g: Azad Smart Systems" minlength="2" maxlength="100">
+                           placeholder="e.g: Example Trading LLC" minlength="2" maxlength="100">
                     <small class="form-text text-muted">
-                      Company official name in English
+                      {{ t('Company_Official_Name_English_Hint') }}
                     </small>
                   </div>
                 </div>
@@ -93,12 +93,12 @@
                 <div class="col-md-6">
                   <div class="form-group">
                     <label for="address_en">
-                      <i class="fas fa-map-marker-alt text-success" aria-hidden="true"></i> Address (English)
+                      <i class="fas fa-map-marker-alt text-success" aria-hidden="true"></i> {{ t('Address_English') }}
                     </label>
                     <textarea class="form-control" name="address_en" id="address_en" rows="2"
-                              placeholder="e.g: Abu Dhabi - UAE" maxlength="255">{{ settings.address_en|default('') }}</textarea>
+                              placeholder="e.g: Main Street - City" maxlength="255">{{ settings.address_en|default('') }}</textarea>
                     <small class="form-text text-muted">
-                      Complete company address in English
+                      {{ t('Complete_Address_English_Hint') }}
                     </small>
                   </div>
                 </div>
@@ -110,7 +110,7 @@
                     <label for="phone_1"><i class="fas fa-phone text-info" aria-hidden="true"></i> {{ t('Phone_1') }}</label>
                     <input type="text" class="form-control" name="phone_1" id="phone_1"
                            value="{{ settings.phone_1|default('') }}"
-                           placeholder="+971501234567" pattern="^\+?[0-9\s\-]{8,20}$">
+                           placeholder="{{ t('Example_Phone') }}" pattern="^\+?[0-9\s\-]{8,20}$">
                     <small class="form-text text-muted">
                       {{ t('Desc_Main_Phone') }}
                     </small>
@@ -121,7 +121,7 @@
                     <label for="phone_2"><i class="fas fa-phone text-info" aria-hidden="true"></i> {{ t('Phone_2') }}</label>
                     <input type="text" class="form-control" name="phone_2" id="phone_2"
                            value="{{ settings.phone_2|default('') }}"
-                           placeholder="+971501234568" pattern="^\+?[0-9\s\-]{8,20}$">
+                           placeholder="{{ t('Example_Phone') }}" pattern="^\+?[0-9\s\-]{8,20}$">
                     <small class="form-text text-muted">
                       {{ t('Desc_Backup_Phone') }}
                     </small>
@@ -140,9 +140,9 @@
                 <div class="col-md-3">
                   <div class="form-group">
                     <label for="website"><i class="fas fa-globe text-primary" aria-hidden="true"></i> {{ t('Website') }}</label>
-                    <input type="text" class="form-control" name="website" id="website"
+                    <input type="url" class="form-control" name="website" id="website"
                            value="{{ settings.website|default('') }}" 
-                           placeholder="www.company.com">
+                           placeholder="https://example.com">
                     <small class="form-text text-muted">
                       {{ t('Desc_Website') }}
                     </small>
@@ -168,7 +168,7 @@
                       <i class="fas fa-receipt text-danger" aria-hidden="true"></i> {{ t('Tax_Number_TRN') }}
                     </label>
                     <input type="text" class="form-control" name="tax_number" id="tax_number"
-                           value="{{ settings.tax_number|default('') }}" placeholder="TRN-123456789" maxlength="20">
+                           value="{{ settings.tax_number|default('') }}" placeholder="123456789" maxlength="20">
                     <small class="form-text text-muted">
                       {{ t('Desc_Tax_Registration_Number') }}
                     </small>
@@ -248,7 +248,7 @@
                       <i class="fas fa-credit-card text-success" aria-hidden="true"></i> IBAN
                     </label>
                     <input type="text" class="form-control" name="iban" id="iban" value="{{ settings.iban|default('') }}"
-                           placeholder="AE07 0331 2345 6789 0123 456" maxlength="34">
+                           placeholder="XX00 0000 0000 0000 0000 0000 00" maxlength="34">
                     <small class="form-text text-muted">
                       {{ t('Desc_IBAN') }}
                     </small>
@@ -261,7 +261,7 @@
                     </label>
                     <input type="text" class="form-control" name="swift_code" id="swift_code"
                            value="{{ settings.swift_code|default('') }}"
-                           placeholder="EBILAEAD">
+                           placeholder="BANKXX00">
                     <small class="form-text text-muted">
                       {{ t('Desc_SWIFT') }}
                     </small>
@@ -289,12 +289,12 @@
               </div>
               <div class="form-group">
                 <label for="payment_terms_en">
-                  <i class="fas fa-handshake text-primary" aria-hidden="true"></i> Payment Terms (English)
+                  <i class="fas fa-handshake text-primary" aria-hidden="true"></i> {{ t('Payment_Terms_English') }}
                 </label>
                 <textarea class="form-control" name="payment_terms_en" id="payment_terms_en" rows="2"
                           placeholder="e.g: Payment by cash or bank transfer within 7 days">{{ settings.payment_terms_en|default('') }}</textarea>
                 <small class="form-text text-muted">
-                  Payment terms for English invoices
+                  {{ t('Payment_Terms_English_Hint') }}
                 </small>
               </div>
               
@@ -584,8 +584,8 @@
                 </div>
                 
                 <div class="invoice-info ic-11">
-                  <p><strong>{{ t('Invoice_Number') }}</strong> INV-2025-0001</p>
-                  <p><strong>{{ t('Date') }}</strong> 2025-10-17</p>
+                  <p><strong>{{ t('Invoice_Number') }}</strong> INV-{{ now().year if now else '' }}-0001</p>
+                  <p><strong>{{ t('Date') }}</strong> {{ now().strftime('%Y-%m-%d') if now else '' }}</p>
                   <p><strong>{{ t('Customer') }}</strong> {{ t('Test_Customer') }}</p>
                 </div>
                 
@@ -601,13 +601,13 @@
                     <tr>
                       <td>{{ t('Test_Product') }}</td>
                       <td>2</td>
-                      <td>200 {{ tenant_currency_symbol|default('AED') }}</td>
+                      <td>200 {{ tenant_currency_symbol }}</td>
                     </tr>
                   </tbody>
                   <tfoot>
                     <tr>
                       <th colspan="2">{{ t('Total') }}</th>
-                      <th>200 {{ tenant_currency_symbol|default('AED') }}</th>
+                      <th>200 {{ tenant_currency_symbol }}</th>
                     </tr>
                   </tfoot>
                 </table></div>
@@ -615,7 +615,7 @@
                 {% if settings.enable_qr_code|default(false) %}
                 <div class="qr-code mt-3">
                   <i class="fas fa-qrcode fa-3x text-muted" aria-hidden="true"></i>
-                  <p>QR Code</p>
+                  <p>{{ t('QR_Code') }}</p>
                 </div>
                 {% endif %}
                 
@@ -717,16 +717,24 @@ function applyTemplate(templateName) {
   }, 2000);
 }
 
+// Restore means "back to what this tenant had when the page opened", never a
+// company name baked into the code.
+const initialSettings = {};
+$(document).ready(() => {
+  ['company_name_ar', 'company_name_en', 'header_color', 'accent_color', 'active_template'].forEach((name) => {
+    const el = document.querySelector('[name="' + name + '"]');
+    if (el) initialSettings[name] = el.value;
+  });
+});
+
 function resetToDefaults() {
-  if (confirm(i18n.restore_defaults_confirm)) {
-    $('input[name="company_name_ar"]').val({{ t('Azad_Company') | tojson }});
-    $('input[name="company_name_en"]').val('Azad Company');
-    $('input[name="header_color"]').val('#667eea');
-    $('input[name="accent_color"]').val('#764ba2');
-    $('select[name="active_template"]').val('modern');
-    if (window.notify) {
-      notify.success(i18n.defaults_restored);
-    }
+  if (!confirm(i18n.restore_defaults_confirm)) return;
+  Object.entries(initialSettings).forEach(([name, value]) => {
+    const el = document.querySelector('[name="' + name + '"]');
+    if (el) el.value = value;
+  });
+  if (window.notify) {
+    notify.success(i18n.defaults_restored);
   }
 }
 </script>

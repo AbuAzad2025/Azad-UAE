@@ -87,11 +87,12 @@ def _normalize_vat_country(value: object, fallback: str = "PS") -> str:
 # own column. These maps reconcile the three so the form shows the tenant's
 # real country and a save never silently rewrites the tax jurisdiction.
 _COUNTRY_OPTION_ALIASES = {
-    "UAE": {"uae", "ae", "are", "الإمارات", "الامارات", "united arab emirates"},
-    "Saudi": {"saudi", "sa", "sau", "السعودية", "المملكة العربية السعودية"},
-    "Palestine": {"palestine", "ps", "pse", "فلسطين"},
-    "Jordan": {"jordan", "jo", "jor", "الأردن", "الاردن"},
-    "Israel": {"israel", "il", "isr", "إسرائيل", "اسرائيل"},
+    # Matching data, never displayed: the stored country may be any of these.
+    "UAE": {"uae", "ae", "are", "الإمارات", "الامارات", "united arab emirates"},  # i18n-ignore
+    "Saudi": {"saudi", "sa", "sau", "السعودية", "المملكة العربية السعودية"},  # i18n-ignore
+    "Palestine": {"palestine", "ps", "pse", "فلسطين"},  # i18n-ignore
+    "Jordan": {"jordan", "jo", "jor", "الأردن", "الاردن"},  # i18n-ignore
+    "Israel": {"israel", "il", "isr", "إسرائيل", "اسرائيل"},  # i18n-ignore
 }
 _COUNTRY_OPTIONS = ("UAE", "Saudi", "Palestine", "Jordan", "Israel", "Other")
 _VAT_TO_COUNTRY_OPTION = {"AE": "UAE", "SA": "Saudi", "PS": "Palestine", "IL": "Israel"}
@@ -733,6 +734,11 @@ def invoice_settings():
 
     tid = get_active_tenant_id(current_user)
     settings = resolve_print_profile(tid)
+    from models.tenant import Tenant as _Tenant
+    from utils.currency_utils import get_currency_symbol, resolve_tenant_base_currency
+
+    _tenant = db.session.get(_Tenant, tid) if tid else None
+    tenant_currency_symbol = get_currency_symbol(resolve_tenant_base_currency(_tenant))
 
     if request.method == "POST":
         try:
@@ -872,7 +878,7 @@ def invoice_settings():
         except Exception as e:
             refuse(e, context="owner invoice settings save")
 
-    return render_template("owner/invoice_settings.html", settings=settings)
+    return render_template("owner/invoice_settings.html", settings=settings, tenant_currency_symbol=tenant_currency_symbol)
 
 
 @owner_bp.route("/preview-invoice/<template>")

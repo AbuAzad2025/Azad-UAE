@@ -755,6 +755,21 @@ TRANSLATIONS = {
     "بحث باسم الجدول…": {"ar": "بحث باسم الجدول…", "en": "Search by table name…"},
     "حجم قاعدة البيانات": {"ar": "حجم قاعدة البيانات", "en": "Database size"},
     "مثال: https://example.com": {"ar": "مثال: https://example.com", "en": "Example: https://example.com"},
+    "Company_Name_English": {"ar": "اسم الشركة (إنجليزي)", "en": "Company name (English)"},
+    "Company_Official_Name_English_Hint": {
+        "ar": "الاسم الرسمي للشركة بالإنجليزية.",
+        "en": "The company's official name in English.",
+    },
+    "Complete_Address_English_Hint": {
+        "ar": "العنوان الكامل للشركة بالإنجليزية.",
+        "en": "Complete company address in English.",
+    },
+    "Payment_Terms_English": {"ar": "شروط الدفع (إنجليزي)", "en": "Payment terms (English)"},
+    "Payment_Terms_English_Hint": {
+        "ar": "شروط الدفع للفواتير الإنجليزية.",
+        "en": "Payment terms for English invoices.",
+    },
+    "Example_Phone": {"ar": "مثال: +00 000 000 000", "en": "e.g., +00 000 000 000"},
     "يُطبَّق التغيير بعد إعادة تشغيل الإنتاج. الملف السابق يُحفظ بنسخة .bak.": {
         "ar": "يُطبَّق التغيير بعد إعادة تشغيل الإنتاج. الملف السابق يُحفظ بنسخة .bak.",
         "en": "The change applies after restarting production. The previous file is kept as .bak.",
@@ -6164,8 +6179,8 @@ TRANSLATIONS = {
     "Ethereum Address": {"ar": "عنوان إيثيريوم", "en": "Ethereum Address"},
     "Every 30 seconds": {"ar": "كل 30 ثانية", "en": "Every 30 seconds"},
     "Example: Most Popular": {"ar": "مثال: الأكثر شعبية", "en": "Example: Most Popular"},
-    "Example_Address_Ar": {"ar": "مثال: دبي — شارع الشيخ زايد", "en": "e.g., Dubai — Sheikh Zayed Rd"},
-    "Example_Bank_Name": {"ar": "مثال: بنك الإمارات دبي الوطني", "en": "e.g., Emirates NBD"},
+    "Example_Address_Ar": {"ar": "مثال: الشارع الرئيسي - المدينة", "en": "e.g., Main Street - City"},
+    "Example_Bank_Name": {"ar": "مثال: البنك المركزي", "en": "e.g., Central Bank"},
     "Example_Co_Name_Ar": {"ar": "مثال: شركة الأفق التجارية", "en": "e.g., Horizon Trading LLC"},
     "Example_Invoice_Note": {"ar": "مثال: شكراً لتعاملكم معنا", "en": "e.g., Thank you for your business"},
     "Example_Message_Template": {"ar": "مثال: فاتورتك جاهزة للتحميل", "en": "e.g., Your invoice is ready to download"},
