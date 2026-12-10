@@ -155,6 +155,15 @@ class CurrencyService:
             return {}
 
     @staticmethod
+    def list_active_currencies():
+        """(code, label) pairs for currency selects - the Currency table is the
+        one source, so a form can never offer a currency the system lacks."""
+        from models import Currency
+
+        rows = Currency.query.filter_by(is_active=True).order_by(Currency.id).all()
+        return [(c.code, f"{c.code} - {c.name_ar or c.name}") for c in rows]
+
+    @staticmethod
     def get_all_rates(base=None, tenant_id: int | None = None):
         base = (base or get_system_default_currency()).upper()
         cache_key = CurrencyService._cache_key(base, tenant_id)

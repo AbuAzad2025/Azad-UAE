@@ -102,6 +102,13 @@ def register_context_processors(app):
     app.jinja_env.globals.setdefault("sale_status_label", sale_status_label)
 
     @app.template_global()
+    def active_currencies():
+        """Currency select options from the Currency table (never a hardcoded list)."""
+        from services.currency_service import CurrencyService
+
+        return CurrencyService.list_active_currencies()
+
+    @app.template_global()
     def csp_nonce():
         """Return a cryptographically random nonce for the current request.
 

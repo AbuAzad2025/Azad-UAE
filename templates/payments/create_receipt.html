@@ -404,19 +404,7 @@
 
             <select name="currency" id="currency" class="form-control" aria-label="{{ _('العملة') }}">
 
-              {% set currency_options = [
-                ('AED', 'AED - درهم إماراتي'),
-                ('USD', 'USD - دولار أمريكي'),
-                ('EUR', 'EUR - يورو'),
-                ('GBP', 'GBP - جنيه إسترليني'),
-                ('SAR', 'SAR - ريال سعودي'),
-                ('KWD', 'KWD - دينار كويتي'),
-                ('QAR', 'QAR - ريال قطري'),
-                ('OMR', 'OMR - ريال عماني'),
-                ('BHD', 'BHD - دينار بحريني')
-              ] %}
-
-              {% for code, label in currency_options %}
+              {% for code, label in active_currencies() %}
 
               <option value="{{ code }}" {% if selected_currency == code %} selected{% endif %}>{{ label }}</option>
 
