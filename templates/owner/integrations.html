@@ -374,10 +374,9 @@
                                     </label>
                                     {% set base_currency = integrations.currency_api.config.base_currency or 'USD' %}
                                     <select class="form-control" name="base_currency" aria-label="base currency">
-                                        <option value="USD" {{ 'selected' if base_currency == 'USD' }}>USD - {{ t('USD_Description') }}</option>
-                                        <option value="AED" {{ 'selected' if base_currency == 'AED' }}>AED - {{ t('AED_Description') }}</option>
-                                        <option value="EUR" {{ 'selected' if base_currency == 'EUR' }}>EUR - {{ t('Euro') }}</option>
-                                        <option value="SAR" {{ 'selected' if base_currency == 'SAR' }}>SAR - {{ t('SAR_Description') }}</option>
+                                        {% for code, label in active_currencies() %}
+                                        <option value="{{ code }}" {{ 'selected' if base_currency == code }}>{{ label }}</option>
+                                        {% endfor %}
                                     </select>
                                     <small class="form-text text-muted">
                                         {{ t('Desc_Base_Currency') }}
