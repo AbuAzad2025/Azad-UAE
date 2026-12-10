@@ -744,6 +744,13 @@ def invoice_settings():
 
     _tenant = db.session.get(_Tenant, tid)
     tenant_currency_symbol = get_currency_symbol(resolve_tenant_base_currency(_tenant))
+    owner_tenants = []
+    from utils.auth_helpers import is_global_owner_user
+
+    if is_global_owner_user(current_user):
+        from services.user_service import UserService
+
+        owner_tenants = UserService.active_tenants()
 
     if request.method == "POST":
         try:
@@ -888,6 +895,7 @@ def invoice_settings():
         settings=settings,
         tenant_currency_symbol=tenant_currency_symbol,
         target_tenant=_tenant,
+        owner_tenants=owner_tenants,
     )
 
 
