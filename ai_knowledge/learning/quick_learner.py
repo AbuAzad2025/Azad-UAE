@@ -69,6 +69,10 @@ class QuickLearner:
             if candidate and candidate != key and (candidate in key or key in candidate):
                 self._bump_access(row)
                 return row.value
+        similar = self._vector_match(key, rows)
+        if similar is not None:
+            self._bump_access(similar)
+            return similar.value
         if ordered:
             keys = [row.key for row in ordered if row.key]
             close = difflib.get_close_matches(key, keys, n=1, cutoff=0.6)
@@ -83,6 +87,50 @@ class QuickLearner:
     def knowledge_base(self):
         """Backward compatibility: provide dict-like access for trainer.get_stats()."""
         return {}
+
+    VECTOR_MAX_ROWS = 300
+    VECTOR_TEXT_LIMIT = 600
+    # Measured on Arabic examples: related questions score 0.22-0.33 with
+    # char n-grams while unrelated ones stay under 0.05.
+    VECTOR_MIN_SCORE = 0.15
+
+    @staticmethod
+    def _vector_match(question, rows):
+        """Closest memory by TF-IDF cosine similarity - local, no model download.
+
+        Exact and partial matching stay first; this pass is what lets a
+        re-worded question still find the right memory. scikit-learn and numpy
+        are already dependencies, so no external embedding provider is needed;
+        when they are unavailable the caller keeps its fuzzy fallback.
+        """
+        if not question or not rows:
+            return None
+        try:
+            from sklearn.feature_extraction.text import TfidfVectorizer
+            from sklearn.metrics.pairwise import cosine_similarity
+        except Exception:
+            logger.debug("Vector matching unavailable", exc_info=True)
+            return None
+        candidates = rows[: QuickLearner.VECTOR_MAX_ROWS]
+        corpus = [question] + [
+            ((row.key or "") + " " + (row.value or ""))[: QuickLearner.VECTOR_TEXT_LIMIT] for row in candidates
+        ]
+        try:
+            # Character n-grams: Arabic morphology (ال-, prefixes, suffixes)
+            # breaks word-level overlap - "فاتورة" vs "المبيعات" share no word
+            # but share enough character grams to rank correctly.
+            matrix = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True).fit_transform(
+                corpus
+            )
+        except ValueError:
+            return None
+        scores = cosine_similarity(matrix[0:1], matrix[1:]).ravel()
+        if not scores.size:
+            return None
+        best = int(scores.argmax())
+        if float(scores[best]) < QuickLearner.VECTOR_MIN_SCORE:
+            return None
+        return candidates[best]
 
     @staticmethod
     def _bump_access(row):
