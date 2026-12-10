@@ -170,6 +170,13 @@ def integrations():
     from services.integration_service import IntegrationService
 
     integrations_data = IntegrationService.get_integrations_context()
+    from models.tenant import Tenant as _Tenant
+    from utils.currency_utils import resolve_tenant_base_currency
+    from utils.tenanting import get_active_tenant_id
+
+    _active_tid = get_active_tenant_id(current_user)
+    _active_tenant = db.session.get(_Tenant, _active_tid) if _active_tid else None
+    tenant_base_currency = resolve_tenant_base_currency(_active_tenant)
     # Redis is configured by the deployment (CACHE_TYPE / RATELIMIT_STORAGE_URI
     # are read at boot), so the page reports its real state instead of offering
     # a form whose values nothing would ever read.
@@ -183,7 +190,12 @@ def integrations():
                 redis_runtime["reachable"] = True
         except OSError:
             redis_runtime["reachable"] = False
-    return render_template("owner/integrations.html", integrations=integrations_data, redis_runtime=redis_runtime)
+    return render_template(
+        "owner/integrations.html",
+        integrations=integrations_data,
+        redis_runtime=redis_runtime,
+        tenant_base_currency=tenant_base_currency,
+    )
 
 
 @owner_bp.route("/integrations/update/<service>", methods=["POST"])

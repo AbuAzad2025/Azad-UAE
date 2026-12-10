@@ -372,7 +372,7 @@
                                     <label>
                                         <i class="fas fa-dollar-sign text-success mr-1" aria-hidden="true"></i>{{ t('Base_Currency') }}
                                     </label>
-                                    {% set base_currency = integrations.currency_api.config.base_currency or 'USD' %}
+                                    {% set base_currency = integrations.currency_api.config.base_currency or tenant_base_currency or 'USD' %}
                                     <select class="form-control" name="base_currency" aria-label="base currency">
                                         {% for code, label in active_currencies() %}
                                         <option value="{{ code }}" {{ 'selected' if base_currency == code }}>{{ label }}</option>
