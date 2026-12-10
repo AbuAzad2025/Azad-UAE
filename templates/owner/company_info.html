@@ -171,11 +171,12 @@
               <div class="form-group">
                 <label for="f_country">{{ t('Country') }}</label>
                 <select name="country" class="form-control compact-control select-center" aria-label="country" id="f_country">
-                  <option value="UAE" {{ 'selected' if tenant.country == 'UAE' }}>{{ t('UAE') }}</option>
-                  <option value="Saudi" {{ 'selected' if tenant.country == 'Saudi' }}>{{ t('Saudi_Arabia') }}</option>
-                  <option value="Palestine" {{ 'selected' if tenant.country == 'Palestine' }}>{{ t('Palestine') }}</option>
-                  <option value="Jordan" {{ 'selected' if tenant.country == 'Jordan' }}>{{ t('Jordan') }}</option>
-                  <option value="Other" {{ 'selected' if tenant.country == 'Other' }}>{{ t('Other') }}</option>
+                  <option value="UAE" {{ 'selected' if country_value == 'UAE' }}>{{ t('UAE') }}</option>
+                  <option value="Saudi" {{ 'selected' if country_value == 'Saudi' }}>{{ t('Saudi_Arabia') }}</option>
+                  <option value="Palestine" {{ 'selected' if country_value == 'Palestine' }}>{{ t('Palestine') }}</option>
+                  <option value="Jordan" {{ 'selected' if country_value == 'Jordan' }}>{{ t('Jordan') }}</option>
+                  <option value="Israel" {{ 'selected' if country_value == 'Israel' }}>{{ _('إسرائيل') }}</option>
+                  <option value="Other" {{ 'selected' if country_value == 'Other' }}>{{ t('Other') }}</option>
                 </select>
               </div>
             </div>

@@ -82,6 +82,35 @@ def _normalize_vat_country(value: object, fallback: str = "PS") -> str:
     return fallback if fallback in {"PS", "IL", "AE", "SA"} else "PS"
 
 
+# The company-info form offers human country labels while the tenant row
+# stores free text (often Arabic) and keeps the statutory VAT country in its
+# own column. These maps reconcile the three so the form shows the tenant's
+# real country and a save never silently rewrites the tax jurisdiction.
+_COUNTRY_OPTION_ALIASES = {
+    "UAE": {"uae", "ae", "are", "الإمارات", "الامارات", "united arab emirates"},
+    "Saudi": {"saudi", "sa", "sau", "السعودية", "المملكة العربية السعودية"},
+    "Palestine": {"palestine", "ps", "pse", "فلسطين"},
+    "Jordan": {"jordan", "jo", "jor", "الأردن", "الاردن"},
+    "Israel": {"israel", "il", "isr", "إسرائيل", "اسرائيل"},
+}
+_COUNTRY_OPTIONS = ("UAE", "Saudi", "Palestine", "Jordan", "Israel", "Other")
+_VAT_TO_COUNTRY_OPTION = {"AE": "UAE", "SA": "Saudi", "PS": "Palestine", "IL": "Israel"}
+_COUNTRY_OPTION_TO_VAT = {"UAE": "AE", "Saudi": "SA", "Palestine": "PS", "Israel": "IL"}
+
+
+def _country_option_value(tenant) -> str:
+    """The company-info option matching the tenant's stored country."""
+    raw = str(getattr(tenant, "country", "") or "").strip().lower()
+    for option, aliases in _COUNTRY_OPTION_ALIASES.items():
+        if raw in aliases:
+            return option
+    vat = str(getattr(tenant, "vat_country", "") or "").strip().upper()
+    if vat in _VAT_TO_COUNTRY_OPTION:
+        return _VAT_TO_COUNTRY_OPTION[vat]
+    return "Other" if raw else ""
+
+
+
 def _safe_css_color(value: object, default: str) -> str:
     """Keep only #RRGGBB/#RRGGBBAA; anything else falls back to ``default``."""
     text = value.strip() if isinstance(value, str) else ""
@@ -380,9 +409,15 @@ def company_info():
         if clash is not None:
             flash(gettext("الـ Slug مستخدم مسبقاً."), "danger")
             return redirect(url_for("owner.company_info"))
-        country = _normalize_vat_country(request.form.get("country"), tenant.vat_country or "PS")
+        raw_country = (request.form.get("country") or "").strip()
+        country_label = raw_country if raw_country in _COUNTRY_OPTIONS else (tenant.country or "")
+        derived_vat = _COUNTRY_OPTION_TO_VAT.get(country_label)
         try:
             with atomic_transaction("company_info"):
+                if derived_vat and not tenant.vat_country:
+                    # Only fill a missing jurisdiction: the statutory country
+                    # has its own field and is never rewritten from here.
+                    tenant.vat_country = derived_vat
                 tenant.set_legal_name(
                     request.form.get("name_ar", "").strip(),
                     request.form.get("name_en", "").strip(),
@@ -400,7 +435,7 @@ def company_info():
                 tenant.address_ar = request.form.get("address_ar", "").strip()
                 tenant.address_en = request.form.get("address_en", "").strip()
                 tenant.city = request.form.get("city", "").strip()
-                tenant.country = country
+                tenant.country = country_label or None
                 tenant.phone_1 = request.form.get("phone_1", "").strip()
                 tenant.phone_2 = request.form.get("phone_2", "").strip()
                 tenant.mobile = request.form.get("mobile", "").strip()
@@ -430,7 +465,7 @@ def company_info():
                 "company_info_saved",
                 "tenants",
                 tenant.id,
-                {"tenant_id": tenant.id, "slug": slug, "country": country},
+                {"tenant_id": tenant.id, "slug": slug, "country": country_label},
             )
             _invalidate_owner_changes()
             flash(gettext("تم حفظ معلومات الشركة بنجاح"), "success")
@@ -439,7 +474,7 @@ def company_info():
         except Exception as e:
             refuse(e, context="owner company info save")
 
-    return render_template("owner/company_info.html", tenant=tenant)
+    return render_template("owner/company_info.html", tenant=tenant, country_value=_country_option_value(tenant))
 
 
 @owner_bp.route("/developer-settings", methods=["GET", "POST"])
