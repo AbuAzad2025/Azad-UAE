@@ -570,11 +570,8 @@ def system_config():
                 settings.enable_ai_assistant = request.form.get("enable_ai_assistant") == "on"
                 settings.enable_pos = request.form.get("enable_pos") == "on"
 
-                settings.enable_barcode_scanner = request.form.get("enable_barcode_scanner") == "on"
                 settings.enable_multi_warehouse = request.form.get("enable_multi_warehouse") == "on"
                 settings.enable_multi_currency = request.form.get("enable_multi_currency") == "on"
-                settings.enable_discounts = request.form.get("enable_discounts") == "on"
-                settings.enable_returns = request.form.get("enable_returns") == "on"
                 settings.enable_ecommerce = request.form.get("enable_ecommerce") == "on"
 
                 # Azad Platform Fees — only validated values reach the row.

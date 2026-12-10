@@ -4802,7 +4802,7 @@ TRANSLATIONS = {
         "ar": ". إذا كانت شركتك لا تتعامل بالضريبة، أوقف التفعيل أدناه — لن تُحسب ضريبة في المبيعات/المشتريات ولن تظهر تقارير VAT.",
         "en": "If your company does not deal with tax, disable the toggle below — tax will not be calculated in sales/purchases and VAT reports will not appear.",
     },
-    "ILS_Israeli_Shekel": {"ar": "شيكل إسرائيلي", "en": "ILS Israeli Shekel"},
+    "ILS_Israeli_Shekel": {"ar": "شيكل (ILS)", "en": "ILS Shekel"},
     "Invoice_Email_Placeholder": {
         "ar": "مرحباً {customer_name}، تم إصدار فاتورة رقم {sale_number} بمبلغ {total_amount}",
         "en": "Hello {customer_name}, invoice {sale_number} for {total_amount} has been issued",
