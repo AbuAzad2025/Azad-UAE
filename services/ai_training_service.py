@@ -73,6 +73,7 @@ def add_qa(question: str, answer: str, category: str, tenant_id: int) -> dict:
         existing.is_active = True
         db.session.flush()
         logger.info("Owner refreshed AI memory key=%s tenant=%s", key[:40], tenant_id)
+        _record_progress(int(tenant_id), question, value)
         return existing.to_dict()
     mem = AiMemory(
         key=key,
@@ -86,7 +87,18 @@ def add_qa(question: str, answer: str, category: str, tenant_id: int) -> dict:
     db.session.add(mem)
     db.session.flush()
     logger.info("Owner added AI memory key=%s tenant=%s", key[:40], tenant_id)
+    _record_progress(int(tenant_id), question, value)
     return mem.to_dict()
+
+
+def _record_progress(tenant_id: int, question: str, answer: str) -> None:
+    """Feed the mastery dashboard; a tracking failure never fails the save."""
+    try:
+        from services.advanced_trainer import advanced_trainer
+
+        advanced_trainer.record_concepts(tenant_id, question, answer)
+    except Exception:
+        logger.debug("Mastery progress tracking failed for tenant %s", tenant_id, exc_info=True)
 
 
 def toggle_memory(memory_id: int, tenant_id: int, active: bool) -> dict:

@@ -193,4 +193,11 @@ def learn_from_web(topic: str, tenant_id: int, lang: str = "ar") -> dict:
     if len(extract) < 20:
         return {"ok": False, "error": "empty_extract"}
     stored = _upsert(f"من الإنترنت: {topic}", extract, int(tenant_id), source=WEB_SOURCE)
+    if stored:
+        try:
+            from services.advanced_trainer import advanced_trainer
+
+            advanced_trainer.record_concepts(int(tenant_id), topic, extract)
+        except Exception:
+            logger.debug("Mastery tracking for web learning failed", exc_info=True)
     return {"ok": stored, "topic": topic, "chars": len(extract), "lang": lang}

@@ -121,6 +121,27 @@ class AdvancedTrainer:
             "graph_edges_added": len(concepts[:5]),
         }
 
+    def record_concepts(self, tenant_id: int, question: str, answer: str) -> int:
+        """Track mastery progress for a Q&A that was stored elsewhere.
+
+        The progress dashboard reads ``AiTrainingProgress``, which only the
+        semantic training path used to write. Manual owner training stores its
+        memory through the training service, so without this hook the dashboard
+        stayed at zero no matter how much the owner taught.
+        """
+        before = (
+            tenant_query(AiTrainingProgress)
+            .filter(AiTrainingProgress.tenant_id == int(tenant_id))
+            .count()
+        )
+        self._update_mastery_progress(tenant_id, question, answer)
+        after = (
+            tenant_query(AiTrainingProgress)
+            .filter(AiTrainingProgress.tenant_id == int(tenant_id))
+            .count()
+        )
+        return max(after - before, 0)
+
     def find_related_concepts(self, tenant_id: int, query_concept: str) -> list[dict[str, Any]]:
         """Find related concepts in the knowledge graph."""
         edges = (
