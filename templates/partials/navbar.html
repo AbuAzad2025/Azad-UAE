@@ -205,7 +205,7 @@
             </div>
             <div class="az-user-info">
               <strong>{{ current_user.username }}</strong>
-              <small>{{ current_user.role.name_ar if (current_user.is_authenticated and current_user.role) else t('User') }}</small>
+              <small>{% if current_user.is_authenticated and current_user.role %}{{ current_user.role.name_ar if ((current_language or 'ar')[:2] != 'en' and current_user.role.name_ar) else current_user.role.name }}{% else %}{{ t('User') }}{% endif %}</small>
             </div>
           </div>
           <div class="dropdown-divider"></div>

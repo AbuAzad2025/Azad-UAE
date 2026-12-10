@@ -791,6 +791,8 @@ TRANSLATIONS = {
     "Corrected_From_Owner_Fix_Hint": {"ar": "جاءت من تصحيح المالك", "en": "From an owner correction"},
     "Including_Inactive": {"ar": "يشمل غير النشطة", "en": "Including inactive"},
     "Active_Only": {"ar": "النشطة فقط", "en": "Active only"},
+    "All_Prices_Against": {"ar": "جميع الأسعار مقابل", "en": "All prices against"},
+    "New_Department": {"ar": "قسم جديد", "en": "New department"},
     "API Token / Access Key": {"ar": "رمز API / مفتاح الوصول", "en": "API Token / Access Key"},
     "API Endpoint URL": {"ar": "رابط نقطة النهاية", "en": "API Endpoint URL"},
     "SMTP Server": {"ar": "خادم SMTP", "en": "SMTP Server"},

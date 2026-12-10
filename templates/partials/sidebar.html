@@ -18,7 +18,7 @@
         </div>
         <div class="info">
           <a href="{{ url_for('main.my_profile') }}" class="d-block text-white">{{ current_user.username }}</a>
-          <small class="text-white-50">{{ current_user.role.name_ar if (current_user.is_authenticated and current_user.role) else t('User') }}</small>
+          <small class="text-white-50">{% if current_user.is_authenticated and current_user.role %}{{ current_user.role.name_ar if ((current_language or 'ar')[:2] != 'en' and current_user.role.name_ar) else current_user.role.name }}{% else %}{{ t('User') }}{% endif %}</small>
           {% if is_global_scope_user %}
           <div class="mt-1">
             {% if active_branch %}
