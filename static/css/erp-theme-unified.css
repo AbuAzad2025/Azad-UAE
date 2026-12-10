@@ -2419,6 +2419,25 @@ body.view-mobile .main-header .navbar-nav .nav-link[data-widget="pushmenu"] { di
 .owner-template-preview small {
   color: var(--az-text-muted);
 }
+/* Bootstrap draws a custom switch with the label's pseudo-elements at a fixed
+   left offset. The RTL stylesheet does not mirror it, so in Arabic the switch
+   sat after the text instead of first from the right. Mirror the track, the
+   knob and its checked travel. */
+html[dir="rtl"] .custom-switch {
+  padding-left: 0;
+  padding-right: 2.25rem;
+}
+html[dir="rtl"] .custom-switch .custom-control-label::before {
+  left: auto;
+  right: -2.25rem;
+}
+html[dir="rtl"] .custom-switch .custom-control-label::after {
+  left: auto;
+  right: calc(-2.25rem + 2px);
+}
+html[dir="rtl"] .custom-switch .custom-control-input:checked ~ .custom-control-label::after {
+  transform: translateX(-0.75rem);
+}
 
 .print-action-bar {
   position: sticky;
