@@ -770,6 +770,7 @@ TRANSLATIONS = {
         "en": "Payment terms for English invoices.",
     },
     "Example_Phone": {"ar": "مثال: +00 000 000 000", "en": "e.g., +00 000 000 000"},
+    "تُعدَّل مستندات الشركة:": {"ar": "تُعدَّل مستندات الشركة:", "en": "Editing documents of:"},
     "ZATCA المرحلة الثانية (KSA)": {"ar": "ZATCA المرحلة الثانية (KSA)", "en": "ZATCA Phase 2 (KSA)"},
     "إجمالي الفاتورة دون الحد الأدنى": {"ar": "إجمالي الفاتورة دون الحد الأدنى", "en": "Invoice total below the minimum"},
     "إن وُجدت منتجات خاضعة (تبغ/مشروبات طاقة/غازية) في الاستيراد تُحتسب تلقائياً.": {"ar": "إن وُجدت منتجات خاضعة (تبغ/مشروبات طاقة/غازية) في الاستيراد تُحتسب تلقائياً.", "en": "Excise-taxed products (tobacco/energy/soft drinks) in an import are computed automatically."},

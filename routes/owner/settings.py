@@ -733,11 +733,16 @@ def invoice_settings():
     from services.invoice_profile_service import resolve_print_profile, save_print_profile
 
     tid = get_active_tenant_id(current_user)
+    if tid is None:
+        # These settings belong to one tenant's documents. Without a selected
+        # tenant the page would show generic defaults and the save would 404.
+        flash(gettext("اختر الشركة أولاً من قائمة الشركات قبل تعديل إعدادات الفاتورة."), "warning")
+        return redirect(url_for("owner.tenants_list"))
     settings = resolve_print_profile(tid)
     from models.tenant import Tenant as _Tenant
     from utils.currency_utils import get_currency_symbol, resolve_tenant_base_currency
 
-    _tenant = db.session.get(_Tenant, tid) if tid else None
+    _tenant = db.session.get(_Tenant, tid)
     tenant_currency_symbol = get_currency_symbol(resolve_tenant_base_currency(_tenant))
 
     if request.method == "POST":
@@ -878,7 +883,12 @@ def invoice_settings():
         except Exception as e:
             refuse(e, context="owner invoice settings save")
 
-    return render_template("owner/invoice_settings.html", settings=settings, tenant_currency_symbol=tenant_currency_symbol)
+    return render_template(
+        "owner/invoice_settings.html",
+        settings=settings,
+        tenant_currency_symbol=tenant_currency_symbol,
+        target_tenant=_tenant,
+    )
 
 
 @owner_bp.route("/preview-invoice/<template>")
