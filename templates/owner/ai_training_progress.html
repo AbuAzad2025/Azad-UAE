@@ -1,7 +1,7 @@
 {% extends 'owner/base.html' %}
 
 {% block title %}{{ t('AI_Training_Progress') }}{% endblock %}
-{% block page_title %}<i class="fas fa-chart-line ml-2" aria-hidden="true"></i>{{ t('AI_Training_Progress') }}{% endblock %}
+{% block page_title %}<h1 class="m-0"><i class="fas fa-chart-line ml-2" aria-hidden="true"></i>{{ t('AI_Training_Progress') }}</h1>{% endblock %}
 
 {% block breadcrumb_items %}
 <li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">{{ t('Owner_Dashboard') }}</a></li>
@@ -68,7 +68,7 @@
             <span class="text-muted">{{ t('Concepts_Per_Week') }}</span>
           </div>
           <div class="col-6 text-center">
-            <h3 class="{% if velocity_data.trend == 'improving' %}text-success{% elif velocity_data.trend == 'declining' %}text-danger{% else %}text-muted{% endif %}">{{ velocity_data.trend|default('unknown') }}</h3>
+            <h3 class="{% if velocity_data.trend == 'improving' %}text-success{% elif velocity_data.trend == 'declining' %}text-danger{% else %}text-muted{% endif %}">{{ t(velocity_data.trend|capitalize) if velocity_data.trend else t('Unknown') }}</h3>
             <span class="text-muted">{{ t('Trend') }}</span>
           </div>
         </div>
@@ -109,7 +109,7 @@
       <div class="card-header bg-light"><strong>{{ t('Health_Report') }}</strong></div>
       <div class="card-body">
         <div class="alert alert-{% if health_report.health_status == 'excellent' %}success{% elif health_report.health_status == 'good' %}primary{% elif health_report.health_status == 'fair' %}warning{% else %}danger{% endif %} mb-2">
-          <strong>{{ health_report.health_status|default('unknown') }}</strong>
+          <strong>{{ t(health_report.health_status|capitalize) if health_report.health_status else t('Unknown') }}</strong>
         </div>
         <p class="mb-1">{{ t('Average_Mastery') }}: {{ health_report.average_mastery_score|default(0) }}</p>
         <p class="mb-1">{{ t('Learning_Velocity') }}: {{ "%.2f"|format(health_report.learning_velocity|default(0)) }}</p>
