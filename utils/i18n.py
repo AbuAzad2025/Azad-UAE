@@ -3375,6 +3375,7 @@ TRANSLATIONS = {
     "development": {"ar": "تطوير", "en": "development"},
     "feature": {"ar": "ميزة", "en": "feature"},
     "in": {"ar": "في", "en": "in"},
+    "In": {"ar": "في", "en": "in"},
     "I will specify with you": {"ar": "سأحدده معكم", "en": "I will specify with you"},
     "I need": {"ar": "أحتاج", "en": "I need"},
     "help": {"ar": "مساعدة", "en": "help"},

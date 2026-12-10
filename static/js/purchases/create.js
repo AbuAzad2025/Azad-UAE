@@ -163,7 +163,7 @@ function addLine() {
 
         <div class="col-md-12">
 
-          <label class="small"><i class="fas fa-barcode"></i> أرقام السيريال / IMEI <small class="text-muted">(واحد لكل سطر)</small></label>
+          <label class="small" for="line_${purchaseLineIndex}_serials"><i class="fas fa-barcode"></i> أرقام السيريال / IMEI <small class="text-muted">(واحد لكل سطر)</small></label>
 
           <textarea name="lines[${purchaseLineIndex}][serials]" id="line_${purchaseLineIndex}_serials"
 

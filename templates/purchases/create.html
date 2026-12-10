@@ -273,7 +273,7 @@
 
                    class="form-control" value="1.000000" step="0.000001" min="0" aria-label="exchange rate">
 
-            <small class="form-text text-muted">{{ t('Exchange_Rate_Against', currency=tenant_currency_name_ar or 'AED') }}</small>
+            <small class="form-text text-muted">{{ t('Exchange_Rate_Against', currency=(tenant_currency_name_ar if ((current_language or 'ar')[:2] != 'en') else (tenant_default_currency or 'ILS'))) }}</small>
 
           </div>
 
@@ -315,7 +315,7 @@
 
             <i class="fas fa-ship" aria-hidden="true"></i> {{ t('Shipping_And_Import_Costs') }}
 
-            <small class="text-muted">({{ t('Included') }} في {{ t('Inventory_Cost') }})</small>
+            <small class="text-muted">({{ t('Included') }} {{ t('In') }} {{ t('Inventory_Cost') }})</small>
 
           </h5>
 
