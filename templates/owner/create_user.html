@@ -117,7 +117,7 @@
                   <option value="" {% if not selected_role %}selected{% endif %}>{{ t('None') }}</option>
                   {% for role in roles %}
                   <option value="{{ role.id }}" data-role-slug="{{ role.slug }}" {% if selected_role and selected_role|int == role.id %}selected{% endif %}>
-                    {{ role.name }}
+                    {{ role.name_ar if ((current_language or 'ar')[:2] != 'en' and role.name_ar) else role.name }}
                   </option>
                   {% endfor %}
                 </select>
@@ -180,19 +180,6 @@
           </div>
           
           
-          <div class="card">
-            <div class="card-header bg-warning">
-              <h3 class="card-title ic-5"><i class="fas fa-lightbulb" aria-hidden="true"></i> {{ t('Tips') }}</h3>
-            </div>
-            <div class="card-body">
-              <ul class="mb-0 ic-5">
-                <li><strong>Owner</strong>: {{ t('Full_Unrestricted_Permissions') }}</li>
-                <li><strong>Super Admin</strong>: {{ t('Management') }}+ {{ t('Full_Reports') }}</li>
-                <li><strong>Manager</strong>: {{ t('Sales_And_Purchases') }}+ {{ t('Customers_And_Products') }}</li>
-                <li><strong>Seller</strong>: {{ t('Sales_Only') }}</li>
-              </ul>
-            </div>
-          </div>
         </div>
       </div>
       
@@ -353,8 +340,10 @@ $(document).ready(() => {
   });
   
   // Role permission descriptions
+  // Keyed by role SLUG: the numeric ids differ per installation, so an id
+  // key showed the manager description when Super Admin was selected.
   const roleDescriptions = {
-    '1': {
+    'super_admin': {
       title: i18n.super_admin_title,
       permissions: [
         i18n.perm_manage_users,
@@ -365,7 +354,7 @@ $(document).ready(() => {
       ],
       color: 'danger'
     },
-    '2': {
+    'manager': {
       title: i18n.manager_title,
       permissions: [
         i18n.perm_manage_sales_purchases,
@@ -376,7 +365,7 @@ $(document).ready(() => {
       ],
       color: 'info'
     },
-    '3': {
+    'seller': {
       title: i18n.seller_title,
       permissions: [
         i18n.perm_create_sales_only,
@@ -390,11 +379,11 @@ $(document).ready(() => {
   };
   
   $('#role_select').change(function() {
-    const roleId = $(this).val();
+    const roleSlug = $(this).find('option:selected').data('role-slug');
     const descDiv = $('#role-description');
     
-    if (roleId && roleDescriptions[roleId]) {
-      const role = roleDescriptions[roleId];
+    if (roleSlug && roleDescriptions[roleSlug]) {
+      const role = roleDescriptions[roleSlug];
       let html = '<i class="fas fa-shield-alt" aria-hidden="true"></i> <strong>' + role.title + '</strong><hr>';
       html += '<ul class="mb-0">';
       role.permissions.forEach(perm => {

@@ -144,7 +144,7 @@
                 {% if user.role %}
                 {% if user.role.name == 'Super Admin' %}{% set role_cls = 'danger' %}{% elif user.role.name == 'Manager' %}{% set role_cls = 'info' %}{% else %}{% set role_cls = 'secondary' %}{% endif %}
                   <span class="badge badge-{{ role_cls }}">
-                    {{ user.role.name }}
+                    {{ user.role.name_ar if ((current_language or 'ar')[:2] != 'en' and user.role.name_ar) else user.role.name }}
                   </span>
                 {% else %}
                   <span class="badge badge-secondary">{{ t('Not_Specified') }}</span>
