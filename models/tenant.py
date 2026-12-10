@@ -272,7 +272,11 @@ class Tenant(db.Model):
         if not labels:
             return code
         ar, en = labels
-        return f"{ar} / {en}" if lang == "both" else ar
+        if lang == "both":
+            return f"{ar} / {en}"
+        if str(lang or "").lower().startswith("en"):
+            return en
+        return ar
 
     def __repr__(self):
         return f"<Tenant {self.name}>"

@@ -11,25 +11,25 @@
           {% if tenant.logo_url %}
           <img src="{{ tenant.logo_url }}" alt="Company Logo">
           {% else %}
-          <div class="logo-placeholder">{{ tenant.name_ar[:2] if tenant.name_ar else 'AZ' }}</div>
+          <div class="logo-placeholder" role="img" aria-label="{{ tenant.name_ar or tenant.name or 'AZ' }}">{{ (tenant.name_ar or tenant.name or 'AZ')[:1] }}</div>
           {% endif %}
         </div>
         <div>
           <h2 class="profile-card__name">{{ tenant.name_ar or t('Company_Name') }}</h2>
           <p class="profile-card__industry">
             <i class="fas fa-industry" aria-hidden="true"></i>
-            {{ tenant.business_type_label() if tenant else t('General') }}
+            {{ tenant.business_type_label(lang=current_language) if tenant else t('General') }}
           </p>
         </div>
       </div>
       <div class="profile-card__body">
         <div class="profile-card__stat">
           <span class="label">{{ t('Business_Type') }}</span>
-          <span class="value">{{ tenant.business_type_label() if tenant else t('General') }}</span>
+          <span class="value">{{ tenant.business_type_label(lang=current_language) if tenant else t('General') }}</span>
         </div>
         <div class="profile-card__stat">
           <span class="label">{{ t('Country') }}</span>
-          <span class="value">{{ tenant.get_country_display() if tenant.get_country_display else t('Not_Specified') }}</span>
+          <span class="value">{{ tenant.country or t('Not_Specified') }}</span>
         </div>
         <div class="profile-card__stat">
           <span class="label">{{ t('City') }}</span>
@@ -215,7 +215,8 @@
           </div>
           <div class="form-group">
             <label for="input_website">{{ t('Website') }}</label>
-            <input type="url" name="website" class="form-control" value="{{ tenant.website or '' }}" placeholder="https://example.com" id="input_website">
+            <input type="url" name="website" class="form-control" value="{{ tenant.website or '' }}" placeholder="https://example.com" id="input_website" aria-describedby="website_hint">
+            <small id="website_hint" class="form-text text-muted">{{ _('مثال: https://example.com') }}</small>
           </div>
         </div>
       </div>

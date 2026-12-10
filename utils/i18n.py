@@ -754,6 +754,7 @@ TRANSLATIONS = {
     "الشرح": {"ar": "الشرح", "en": "Explanation"},
     "بحث باسم الجدول…": {"ar": "بحث باسم الجدول…", "en": "Search by table name…"},
     "حجم قاعدة البيانات": {"ar": "حجم قاعدة البيانات", "en": "Database size"},
+    "مثال: https://example.com": {"ar": "مثال: https://example.com", "en": "Example: https://example.com"},
     "يُطبَّق التغيير بعد إعادة تشغيل الإنتاج. الملف السابق يُحفظ بنسخة .bak.": {
         "ar": "يُطبَّق التغيير بعد إعادة تشغيل الإنتاج. الملف السابق يُحفظ بنسخة .bak.",
         "en": "The change applies after restarting production. The previous file is kept as .bak.",
@@ -780,7 +781,7 @@ TRANSLATIONS = {
     "Warranty_Valid_Until": {"ar": "ساري حتى", "en": "Valid until"},
     "Warranty_Ended_On": {"ar": "انتهى في", "en": "Ended on"},
     "Weak": {"ar": "ضعيفة", "en": "Weak"},
-    "Website": {"ar": "الموقع", "en": "Website"},
+    "Website": {"ar": "الموقع الإلكتروني", "en": "Website"},
     "Weekly": {"ar": "أسبوعي", "en": "Weekly"},
     "Year": {"ar": "السنة", "en": "Year"},
     "Zero": {"ar": "الصفر", "en": "Zero"},
