@@ -4,7 +4,7 @@
 {% block content %}
 <div class="container-fluid">
   <div class="d-flex justify-content-between align-items-center mb-3">
-    <a href="{{ url_for('crm.pipeline') }}" class="btn btn-outline-primary btn-sm"><i class="fas fa-filter" aria-hidden="true"></i> خط {{ t('الأنابيب') }}</a>
+    <a href="{{ url_for('crm.pipeline') }}" class="btn btn-outline-primary btn-sm"><i class="fas fa-filter" aria-hidden="true"></i> {{ t('Pipeline') }}</a>
     {% if current_user.has_permission('crm.manage') %}
     <a href="{{ url_for('crm.create_lead') }}" class="btn btn-success btn-sm"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('Add') }}</a>
     {% endif %}

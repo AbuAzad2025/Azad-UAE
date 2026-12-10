@@ -796,6 +796,7 @@ TRANSLATIONS = {
     "Active_Only": {"ar": "النشطة فقط", "en": "Active only"},
     "All_Prices_Against": {"ar": "جميع الأسعار مقابل", "en": "All prices against"},
     "New_Department": {"ar": "قسم جديد", "en": "New department"},
+    "Pipeline": {"ar": "خط الأنابيب", "en": "Pipeline"},
     "API Token / Access Key": {"ar": "رمز API / مفتاح الوصول", "en": "API Token / Access Key"},
     "API Endpoint URL": {"ar": "رابط نقطة النهاية", "en": "API Endpoint URL"},
     "SMTP Server": {"ar": "خادم SMTP", "en": "SMTP Server"},
