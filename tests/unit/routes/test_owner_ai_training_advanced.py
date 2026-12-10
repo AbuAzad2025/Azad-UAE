@@ -150,7 +150,7 @@ class TestJsonApis:
             ),
         ):
             ops.get_tenant.return_value = _tenant_mock()
-            resp = owner_client.get("/owner/ai-training/health?tenant_id=7")
+            resp = owner_client.get("/owner/ai-training/health?tenant_id=7&format=json")
             assert resp.status_code == 200
 
     def test_knowledge_graph_ok(self, owner_client):
@@ -162,9 +162,37 @@ class TestJsonApis:
             ),
         ):
             ops.get_tenant.return_value = _tenant_mock()
-            resp = owner_client.get("/owner/ai-training/knowledge-graph?tenant_id=7")
+            resp = owner_client.get("/owner/ai-training/knowledge-graph?tenant_id=7&format=json")
             assert resp.status_code == 200
             assert resp.get_json() == {"relationships": []}
+
+    def test_knowledge_graph_page_is_html(self, owner_client):
+        with (
+            patch("routes.owner.ai_training_advanced.OwnerOpsService") as ops,
+            patch(
+                "routes.owner.ai_training_advanced.get_knowledge_graph_relationships",
+                return_value=[],
+            ),
+            patch("routes.owner.ai_training_advanced.render_template", return_value="page") as render,
+        ):
+            ops.get_tenant.return_value = _tenant_mock()
+            resp = owner_client.get("/owner/ai-training/knowledge-graph?tenant_id=7")
+            assert resp.status_code == 200
+            assert render.call_args.args[0] == "owner/ai_training_knowledge_graph.html"
+
+    def test_health_page_is_html(self, owner_client):
+        with (
+            patch("routes.owner.ai_training_advanced.OwnerOpsService") as ops,
+            patch(
+                "routes.owner.ai_training_advanced.get_training_health_report",
+                return_value={"health_score": 90, "health_status": "good", "recommendations": []},
+            ),
+            patch("routes.owner.ai_training_advanced.render_template", return_value="page") as render,
+        ):
+            ops.get_tenant.return_value = _tenant_mock()
+            resp = owner_client.get("/owner/ai-training/health?tenant_id=7")
+            assert resp.status_code == 200
+            assert render.call_args.args[0] == "owner/ai_training_health.html"
 
     def test_concept_ok(self, owner_client):
         with (

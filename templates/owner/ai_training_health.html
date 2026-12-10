@@ -1,0 +1,94 @@
+{% extends 'owner/base.html' %}
+
+{% block title %}{{ t('Health_Report') }}{% endblock %}
+{% block page_title %}<h1 class="m-0"><i class="fas fa-heartbeat ml-2" aria-hidden="true"></i>{{ t('Health_Report') }}</h1>{% endblock %}
+
+{% block breadcrumb_items %}
+<li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">{{ t('Owner_Dashboard') }}</a></li>
+<li class="breadcrumb-item"><a href="{{ url_for('owner.ai_training', tenant_id=tenant.id) }}">{{ t('AI_Training') }}</a></li>
+<li class="breadcrumb-item"><a href="{{ url_for('owner.ai_training_progress', tenant_id=tenant.id) }}">{{ t('AI_Training_Progress') }}</a></li>
+<li class="breadcrumb-item active">{{ t('Health_Report') }}</li>
+{% endblock %}
+
+{% block content %}
+<div class="mb-3 d-flex justify-content-between align-items-center flex-wrap">
+  <a href="{{ url_for('owner.ai_training_progress', tenant_id=tenant.id) }}" class="btn btn-secondary">
+    <i class="fas fa-arrow-right mr-1" aria-hidden="true"></i>{{ t('Back') }}
+  </a>
+  <span class="text-muted small">
+    <i class="fas fa-building mr-1" aria-hidden="true"></i>{{ tenant.name_ar or tenant.name }}
+    {% if health.generated_at %} · {{ health.generated_at[:16].replace('T', ' ') }}{% endif %}
+  </span>
+</div>
+
+<div class="row">
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-{{ 'success' if health.health_status == 'excellent' else ('primary' if health.health_status == 'good' else ('warning' if health.health_status == 'fair' else 'danger')) }}">
+      <div class="inner">
+        <h3>{{ health.health_score|default(0) }}</h3>
+        <p>{{ t('Health_Report') }}</p>
+      </div>
+      <div class="icon"><i class="fas fa-heartbeat" aria-hidden="true"></i></div>
+    </div>
+  </div>
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-info">
+      <div class="inner">
+        <h3>{{ t(health.health_status|capitalize) if health.health_status else t('Unknown') }}</h3>
+        <p>{{ t('Status') }}</p>
+      </div>
+      <div class="icon"><i class="fas fa-clipboard-check" aria-hidden="true"></i></div>
+    </div>
+  </div>
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-warning">
+      <div class="inner">
+        <h3>{{ health.average_mastery_score|default(0) }}</h3>
+        <p>{{ t('Average_Mastery') }}</p>
+      </div>
+      <div class="icon"><i class="fas fa-brain" aria-hidden="true"></i></div>
+    </div>
+  </div>
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-success">
+      <div class="inner">
+        <h3>{{ "%.2f"|format(health.learning_velocity|default(0)) }}</h3>
+        <p>{{ t('Learning_Velocity') }}</p>
+      </div>
+      <div class="icon"><i class="fas fa-tachometer-alt" aria-hidden="true"></i></div>
+    </div>
+  </div>
+</div>
+
+<div class="row">
+  <div class="col-md-6">
+    <div class="card shadow-sm">
+      <div class="card-header bg-light"><strong>{{ t('Summary') }}</strong></div>
+      <div class="card-body p-0">
+        <table class="table table-sm mb-0">
+          <tbody>
+            <tr><th class="w-50">{{ t('Total_Concepts') }}</th><td>{{ health.total_concepts|default(0) }}</td></tr>
+            <tr><th>{{ t('Coverage') }}</th><td>{{ health.coverage_percentage|default(0) }}%</td></tr>
+            <tr><th>{{ t('Active') }}</th><td>{{ health.active_memories|default(0) }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="card shadow-sm">
+      <div class="card-header bg-light"><strong>{{ t('Recommendations') }}</strong></div>
+      <div class="card-body">
+        {% for rec in health.recommendations|default([]) %}
+        <div class="alert alert-{{ 'danger' if rec.priority == 'high' else ('warning' if rec.priority == 'medium' else 'info') }} py-2 mb-2">
+          <i class="fas fa-lightbulb mr-1" aria-hidden="true"></i>{{ rec.message }}
+          <span class="badge badge-light ml-1">{{ t(rec.priority|capitalize) if rec.priority else '' }}</span>
+        </div>
+        {% else %}
+        <p class="text-muted mb-0">{{ t('No_Data') }}</p>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

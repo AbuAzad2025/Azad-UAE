@@ -203,26 +203,35 @@ def ai_training_concept(concept_name):
 @owner_bp.route("/ai-training/knowledge-graph")
 @owner_required
 def ai_training_knowledge_graph():
-    """Knowledge graph relationships."""
+    """Knowledge graph relationships - a real page, JSON on request."""
     tenant = _resolve_training_tenant()
     if not tenant:
         abort(404)
 
     concept = request.args.get("concept", "")
     relationships = get_knowledge_graph_relationships(tenant.id, concept)
-    return jsonify({"relationships": relationships})
+    if request.args.get("format") == "json":
+        return jsonify({"relationships": relationships})
+    return render_template(
+        "owner/ai_training_knowledge_graph.html",
+        tenant=tenant,
+        relationships=relationships,
+        concept=concept,
+    )
 
 
 @owner_bp.route("/ai-training/health")
 @owner_required
 def ai_training_health():
-    """Training health report."""
+    """Training health report - a real page, JSON on request."""
     tenant = _resolve_training_tenant()
     if not tenant:
         abort(404)
 
     health = get_training_health_report(tenant.id)
-    return jsonify(health)
+    if request.args.get("format") == "json":
+        return jsonify(health)
+    return render_template("owner/ai_training_health.html", tenant=tenant, health=health)
 
 
 @owner_bp.route("/ai-training/batches")

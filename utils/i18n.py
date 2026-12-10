@@ -806,6 +806,22 @@ TRANSLATIONS = {
     "Declining": {"ar": "يتراجع", "en": "Declining"},
     "Stable": {"ar": "مستقر", "en": "Stable"},
     "Completed_With_Errors": {"ar": "مكتمل مع أخطاء", "en": "Completed with errors"},
+    "Target": {"ar": "الهدف", "en": "Target"},
+    "Relationship_Type": {"ar": "نوع العلاقة", "en": "Relationship type"},
+    "Strength": {"ar": "القوة", "en": "Strength"},
+    "Recommendations": {"ar": "التوصيات", "en": "Recommendations"},
+    "تغطية منخفضة (%(coverage).1f%%). أضف مزيداً من بيانات التدريب.": {
+        "ar": "تغطية منخفضة (%(coverage).1f%%). أضف مزيداً من بيانات التدريب.",
+        "en": "Low coverage (%(coverage).1f%%). Add more training data.",
+    },
+    "إتقان منخفض (%(mastery).1f%%). ركّز على المفاهيم الأكثر تأثيراً.": {
+        "ar": "إتقان منخفض (%(mastery).1f%%). ركّز على المفاهيم الأكثر تأثيراً.",
+        "en": "Low mastery (%(mastery).1f%%). Focus on high-impact concepts.",
+    },
+    "سرعة التعلّم منخفضة. زد وتيرة التدريب.": {
+        "ar": "سرعة التعلّم منخفضة. زد وتيرة التدريب.",
+        "en": "Learning velocity is low. Increase training frequency.",
+    },
     'تم تعلّم "%(topic)s" من الإنترنت (%(n)d حرف).': {
         "ar": 'تم تعلّم "%(topic)s" من الإنترنت (%(n)d حرف).',
         "en": 'Learned "%(topic)s" from the web (%(n)d characters).',

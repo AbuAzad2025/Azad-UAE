@@ -7,6 +7,8 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
+from flask_babel import gettext
+
 from extensions import db
 from models.ai import AiMemory
 from models.ai_training_advanced import AiKnowledgeGraph, AiTrainingProgress
@@ -271,21 +273,21 @@ def get_training_health_report(tenant_id: int) -> dict[str, Any]:
         recommendations.append(
             {
                 "priority": "high",
-                "message": f"Low coverage ({coverage:.1f}%). Add more training data.",
+                "message": gettext("تغطية منخفضة (%(coverage).1f%%). أضف مزيداً من بيانات التدريب.", coverage=coverage),
             }
         )
     if mastery < 60:
         recommendations.append(
             {
                 "priority": "medium",
-                "message": f"Low mastery ({mastery:.1f}%). Focus on high-impact concepts.",
+                "message": gettext("إتقان منخفض (%(mastery).1f%%). ركّز على المفاهيم الأكثر تأثيراً.", mastery=mastery),
             }
         )
     if velocity < 1.0:
         recommendations.append(
             {
                 "priority": "low",
-                "message": "Learning velocity is low. Increase training frequency.",
+                "message": gettext("سرعة التعلّم منخفضة. زد وتيرة التدريب."),
             }
         )
 
