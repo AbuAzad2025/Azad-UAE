@@ -616,7 +616,7 @@ TRANSLATIONS = {
     "Product_2": {"ar": "منتج", "en": "Product"},
     "Products_2": {"ar": "منتجات", "en": "Products"},
     "Products_3": {"ar": "للمنتجات", "en": "Products"},
-    "Profile": {"ar": "بروفايلي", "en": "Profile"},
+    "Profile": {"ar": "الملف الشخصي", "en": "Profile"},
     "Profit": {"ar": "الربح", "en": "Profit"},
     "Profit_2": {"ar": "ربح", "en": "Profit"},
     "Profit_3": {"ar": "أرباح", "en": "Profit"},

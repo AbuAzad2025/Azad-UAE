@@ -420,7 +420,7 @@ def delete_user(user_id):
         _invalidate_owner_changes()
         flash(gettext(f"تم تعطيل المستخدم {user.username}"), "success")
     except Exception as e:
-        flash(gettext(f"خطأ في حذف المستخدم: {safe_error(e, context=__name__)}"), "error")
+        flash(gettext(f"تعذر تعطيل المستخدم: {safe_error(e, context=__name__)}"), "error")
 
     return redirect(url_for("owner.users_list"))
 
