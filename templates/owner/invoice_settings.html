@@ -327,6 +327,76 @@
 
         
         <div class="col-lg-4">
+          <div class="card card-widget ic-4">
+            <div class="card-header bg-primary">
+              <h3 class="card-title"><i class="fas fa-desktop" aria-hidden="true"></i> {{ t('Live_Preview') }}</h3>
+            </div>
+            <div class="card-body text-center" id="live-preview">
+              <div class="invoice-preview p-3 ic-5">
+                <div class="header ic-6">
+                  {% if settings.show_logo|default(false) %}
+                  {% set _logo_path = tenant_document_logo(settings) %}
+                  {% if _logo_path %}
+                  {% if _logo_path.startswith('http') %}
+                    <img src="{{ _logo_path }}" alt="Logo" class="ic-7">
+                  {% else %}
+                    <img src="{{ url_for('static', filename=_logo_path) }}" alt="Logo" class="ic-7">
+                  {% endif %}
+                  {% endif %}
+                  {% endif %}
+                  <h4 class="ic-8">
+                    {{ settings.company_name_ar|default('') }}
+                  </h4>
+                  <p class="ic-9">
+                    {{ settings.address_ar|default('') or t('Address') }}
+                  </p>
+                  <p class="ic-10">
+                    <i class="fas fa-phone" aria-hidden="true"></i> <span dir="ltr">{{ settings.phone_1|default('') or '---' }}</span>
+                  </p>
+                </div>
+                
+                <div class="invoice-info ic-11">
+                  <p><strong>{{ t('Invoice_Number') }}</strong> INV-{{ now().year if now else '' }}-0001</p>
+                  <p><strong>{{ t('Date') }}</strong> {{ now().strftime('%Y-%m-%d') if now else '' }}</p>
+                  <p><strong>{{ t('Customer') }}</strong> {{ t('Test_Customer') }}</p>
+                </div>
+                
+                <div class="table-responsive"><table class="table table-sm table-bordered mt-3 ic-12">
+                  <thead>
+                    <tr>
+                      <th>{{ t('Product') }}</th>
+                      <th>{{ t('Quantity') }}</th>
+                      <th>{{ t('Amount') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>{{ t('Test_Product') }}</td>
+                      <td>2</td>
+                      <td>200 {{ tenant_currency_symbol }}</td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th colspan="2">{{ t('Total') }}</th>
+                      <th>200 {{ tenant_currency_symbol }}</th>
+                    </tr>
+                  </tfoot>
+                </table></div>
+                
+                {% if settings.enable_qr_code|default(false) %}
+                <div class="qr-code mt-3">
+                  <i class="fas fa-qrcode fa-3x text-muted" aria-hidden="true"></i>
+                  <p>{{ t('QR_Code') }}</p>
+                </div>
+                {% endif %}
+                
+                <div class="footer mt-3">
+                  {{ settings.footer_text_ar|default('') or t('Thank_You_For_Your_Business') }}
+                </div>
+              </div>
+            </div>
+          </div>
           
           
           <div class="card card-primary">
@@ -551,80 +621,6 @@
             </div>
           </div>
 
-        </div>
-
-        
-        <div class="col-lg-4">
-          <div class="card card-widget sticky-top ic-4">
-            <div class="card-header bg-primary">
-              <h3 class="card-title"><i class="fas fa-desktop" aria-hidden="true"></i> {{ t('Live_Preview') }}</h3>
-            </div>
-            <div class="card-body text-center" id="live-preview">
-              <div class="invoice-preview p-3 ic-5">
-                <div class="header ic-6">
-                  {% if settings.show_logo|default(false) %}
-                  {% set _logo_path = tenant_document_logo(settings) %}
-                  {% if _logo_path %}
-                  {% if _logo_path.startswith('http') %}
-                    <img src="{{ _logo_path }}" alt="Logo" class="ic-7">
-                  {% else %}
-                    <img src="{{ url_for('static', filename=_logo_path) }}" alt="Logo" class="ic-7">
-                  {% endif %}
-                  {% endif %}
-                  {% endif %}
-                  <h4 class="ic-8">
-                    {{ settings.company_name_ar|default('') }}
-                  </h4>
-                  <p class="ic-9">
-                    {{ settings.address_ar|default('') or t('Address') }}
-                  </p>
-                  <p class="ic-10">
-                    <i class="fas fa-phone" aria-hidden="true"></i> <span dir="ltr">{{ settings.phone_1|default('') or '---' }}</span>
-                  </p>
-                </div>
-                
-                <div class="invoice-info ic-11">
-                  <p><strong>{{ t('Invoice_Number') }}</strong> INV-{{ now().year if now else '' }}-0001</p>
-                  <p><strong>{{ t('Date') }}</strong> {{ now().strftime('%Y-%m-%d') if now else '' }}</p>
-                  <p><strong>{{ t('Customer') }}</strong> {{ t('Test_Customer') }}</p>
-                </div>
-                
-                <div class="table-responsive"><table class="table table-sm table-bordered mt-3 ic-12">
-                  <thead>
-                    <tr>
-                      <th>{{ t('Product') }}</th>
-                      <th>{{ t('Quantity') }}</th>
-                      <th>{{ t('Amount') }}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>{{ t('Test_Product') }}</td>
-                      <td>2</td>
-                      <td>200 {{ tenant_currency_symbol }}</td>
-                    </tr>
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <th colspan="2">{{ t('Total') }}</th>
-                      <th>200 {{ tenant_currency_symbol }}</th>
-                    </tr>
-                  </tfoot>
-                </table></div>
-                
-                {% if settings.enable_qr_code|default(false) %}
-                <div class="qr-code mt-3">
-                  <i class="fas fa-qrcode fa-3x text-muted" aria-hidden="true"></i>
-                  <p>{{ t('QR_Code') }}</p>
-                </div>
-                {% endif %}
-                
-                <div class="footer mt-3">
-                  {{ settings.footer_text_ar|default('') or t('Thank_You_For_Your_Business') }}
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
 
       </div>
