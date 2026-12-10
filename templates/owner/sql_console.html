@@ -9,6 +9,11 @@
                 <div class="col-sm-6">
                     <h1 class="m-0">{{ t('SQL_Console') }}</h1>
                 </div>
+                <div class="col-sm-6 text-left">
+                    <a href="{{ url_for('owner.database_tools') }}" class="btn btn-secondary">
+                        <i class="fas fa-arrow-right mr-1" aria-hidden="true"></i>{{ t('Back') }}
+                    </a>
+                </div>
             </div>
         </div>
     </div>

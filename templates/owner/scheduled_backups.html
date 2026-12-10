@@ -4,6 +4,11 @@
 {% block page_title %}<i class="fas fa-clock" aria-hidden="true"></i> {{ t('Scheduled_Backups') }}{% endblock %}
 
 {% block content %}
+<div class="mb-3">
+  <a href="{{ url_for('owner.list_backups') }}" class="btn btn-secondary">
+    <i class="fas fa-arrow-right mr-1" aria-hidden="true"></i>{{ t('Back') }}
+  </a>
+</div>
 <div class="row">
 
   <div class="col-lg-3 col-6">
