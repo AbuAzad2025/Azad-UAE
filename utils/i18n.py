@@ -819,6 +819,26 @@ TRANSLATIONS = {
         "ar": "يُضبط Redis عبر ملف بيئة النشر عند الإقلاع، وليس من هذه الصفحة.",
         "en": "Redis is configured by the deployment environment at boot, not from this page.",
     },
+    "الإشعارات والمراسلة": {"ar": "الإشعارات والمراسلة", "en": "Messaging and notifications"},
+    "أسعار الصرف": {"ar": "أسعار الصرف", "en": "Exchange rates"},
+    "الشحن والتتبع": {"ar": "الشحن والتتبع", "en": "Shipping and tracking"},
+    "التشغيل والبنية": {"ar": "التشغيل والبنية", "en": "Runtime and infrastructure"},
+    "الإشعارات والمراسلة — مهام هذا التاب: ضبط قنوات إرسال الفواتير والتنبيهات (واتساب، بريد SMTP، رسائل SMS) واختبار اتصال كل قناة قبل الاعتماد عليها.": {
+        "ar": "الإشعارات والمراسلة — مهام هذا التاب: ضبط قنوات إرسال الفواتير والتنبيهات (واتساب، بريد SMTP، رسائل SMS) واختبار اتصال كل قناة قبل الاعتماد عليها.",
+        "en": "Messaging and notifications - tasks: configure the channels that send invoices and alerts (WhatsApp, SMTP email, SMS) and test each channel before relying on it.",
+    },
+    "أسعار الصرف — مهام هذا التاب: اختيار مزود الأسعار ومفتاحه، وعملة الأساس، وتكرار التحديث، حتى تُحوَّل الفواتير والمدفوعات بسعر صحيح.": {
+        "ar": "أسعار الصرف — مهام هذا التاب: اختيار مزود الأسعار ومفتاحه، وعملة الأساس، وتكرار التحديث، حتى تُحوَّل الفواتير والمدفوعات بسعر صحيح.",
+        "en": "Exchange rates - tasks: choose the rate provider and its key, the base currency and the update frequency so invoices and payments convert correctly.",
+    },
+    "الشحن والتتبع — مهام هذا التاب: إدخال بيانات الشركات الناقلة (DHL / FedEx / Aramex) لتفعيل تتبع الشحنات المرتبطة بالإرساليات.": {
+        "ar": "الشحن والتتبع — مهام هذا التاب: إدخال بيانات الشركات الناقلة (DHL / FedEx / Aramex) لتفعيل تتبع الشحنات المرتبطة بالإرساليات.",
+        "en": "Shipping and tracking - tasks: enter the carrier credentials (DHL / FedEx / Aramex) to enable tracking of shipment-linked deliveries.",
+    },
+    "التشغيل والبنية التحتية — مهام هذا التاب: عرض حالة الخدمات التي تُضبط على مستوى النشر (مثل Redis) بدل تعديلها من هنا.": {
+        "ar": "التشغيل والبنية التحتية — مهام هذا التاب: عرض حالة الخدمات التي تُضبط على مستوى النشر (مثل Redis) بدل تعديلها من هنا.",
+        "en": "Runtime and infrastructure - tasks: see the state of services configured at deployment time (such as Redis) instead of editing them here.",
+    },
     "Learn_From_Tenant_Data": {"ar": "التعلّم من بيانات الشركة", "en": "Learn from the tenant's data"},
     "Learn_From_Tenant_Data_Hint": {
         "ar": "يجمع المساعد ملخصات من بيانات الشركة نفسها (منتجات، فئات، عملاء، موردون، فروع، مستودعات، الأكثر مبيعاً) ضمن نطاق الشركة وحدودها.",

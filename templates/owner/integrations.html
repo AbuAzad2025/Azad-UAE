@@ -22,7 +22,37 @@
         <div class="container-fluid">
             <div class="row">
                 <div class="col-md-12">
-                    <div class="card">
+  <style nonce="{{ csp_nonce() }}">
+    .integration-tabbar { margin-bottom: 1rem; }
+    [data-integration-card] { display: none; }
+    [data-integration-card].integration-card-active { display: block; }
+  </style>
+  <div class="integration-tabbar">
+    <ul class="nav nav-tabs" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link active" data-integration-tab="messaging" role="tab" aria-selected="true">
+          <i class="fas fa-paper-plane mr-1" aria-hidden="true"></i>{{ _('الإشعارات والمراسلة') }}
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link" data-integration-tab="rates" role="tab" aria-selected="false">
+          <i class="fas fa-coins mr-1" aria-hidden="true"></i>{{ _('أسعار الصرف') }}
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link" data-integration-tab="shipping" role="tab" aria-selected="false">
+          <i class="fas fa-shipping-fast mr-1" aria-hidden="true"></i>{{ _('الشحن والتتبع') }}
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link" data-integration-tab="runtime" role="tab" aria-selected="false">
+          <i class="fas fa-server mr-1" aria-hidden="true"></i>{{ _('التشغيل والبنية') }}
+        </button>
+      </li>
+    </ul>
+    <div class="alert alert-light border mt-2 mb-0" id="integration-tab-hint" role="note"></div>
+  </div>
+                    <div class="card" data-integration-card="messaging">
                         <div class="card-header bg-success">
                             <h3 class="card-title"><i class="fab fa-whatsapp mr-2" aria-hidden="true"></i>WhatsApp Business API</h3>
                         </div>
@@ -107,7 +137,7 @@
                 </div>
 
                 <div class="col-md-12">
-                    <div class="card">
+                    <div class="card" data-integration-card="messaging">
                         <div class="card-header bg-info">
                             <h3 class="card-title"><i class="fas fa-envelope mr-2" aria-hidden="true"></i>{{ t('Email_SMTP') }}</h3>
                         </div>
@@ -236,7 +266,7 @@
                 </div>
 
                 <div class="col-md-6">
-                    <div class="card">
+                    <div class="card" data-integration-card="runtime">
                         <div class="card-header bg-danger">
                             <h3 class="card-title"><i class="fas fa-database mr-2" aria-hidden="true"></i>Redis Cache</h3>
                         </div>
@@ -272,7 +302,7 @@
                 </div>
 
                 <div class="col-md-6">
-                    <div class="card">
+                    <div class="card" data-integration-card="rates">
                         <div class="card-header bg-warning">
                             <h3 class="card-title"><i class="fas fa-exchange-alt mr-2" aria-hidden="true"></i>API {{ t('Exchange_Rate') }}</h3>
                         </div>
@@ -382,7 +412,7 @@
             </div>
 
             <div class="col-md-12">
-                <div class="card">
+                <div class="card" data-integration-card="shipping">
                     <div class="card-header bg-primary">
                         <h3 class="card-title"><i class="fas fa-shipping-fast mr-2" aria-hidden="true"></i>Shipping Carriers (DHL / FedEx / Aramex)</h3>
                     </div>
@@ -452,7 +482,7 @@
             </div>
 
             <div class="col-md-12">
-                <div class="card">
+                <div class="card" data-integration-card="messaging">
                     <div class="card-header bg-secondary">
                         <h3 class="card-title"><i class="fas fa-sms mr-2" aria-hidden="true"></i>SMS (Twilio)</h3>
                     </div>
@@ -487,6 +517,31 @@
             </div>
             </div>
         </div>
+
+<script nonce="{{ csp_nonce() }}">
+(function () {
+  const hints = {
+    messaging: {{ _('الإشعارات والمراسلة — مهام هذا التاب: ضبط قنوات إرسال الفواتير والتنبيهات (واتساب، بريد SMTP، رسائل SMS) واختبار اتصال كل قناة قبل الاعتماد عليها.') | tojson }},
+    rates: {{ _('أسعار الصرف — مهام هذا التاب: اختيار مزود الأسعار ومفتاحه، وعملة الأساس، وتكرار التحديث، حتى تُحوَّل الفواتير والمدفوعات بسعر صحيح.') | tojson }},
+    shipping: {{ _('الشحن والتتبع — مهام هذا التاب: إدخال بيانات الشركات الناقلة (DHL / FedEx / Aramex) لتفعيل تتبع الشحنات المرتبطة بالإرساليات.') | tojson }},
+    runtime: {{ _('التشغيل والبنية التحتية — مهام هذا التاب: عرض حالة الخدمات التي تُضبط على مستوى النشر (مثل Redis) بدل تعديلها من هنا.') | tojson }}
+  };
+  const cards = Array.from(document.querySelectorAll('[data-integration-card]'));
+  const tabs = Array.from(document.querySelectorAll('[data-integration-tab]'));
+  const hint = document.getElementById('integration-tab-hint');
+  function show(name) {
+    cards.forEach((card) => card.classList.toggle('integration-card-active', card.dataset.integrationCard === name));
+    tabs.forEach((tab) => {
+      const active = tab.dataset.integrationTab === name;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    if (hint) hint.textContent = hints[name] || '';
+  }
+  tabs.forEach((tab) => tab.addEventListener('click', () => show(tab.dataset.integrationTab)));
+  show('messaging');
+})();
+</script>
     </section>
 
 {% endblock %}
