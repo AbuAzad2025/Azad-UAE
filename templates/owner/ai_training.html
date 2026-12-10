@@ -61,6 +61,26 @@
 </div>
 
 <div class="row mb-3">
+  <div class="col-md-12">
+    <div class="card shadow-sm border-0">
+      <div class="card-body d-flex align-items-center justify-content-between flex-wrap">
+        <div class="mb-2 mb-md-0">
+          <strong><i class="fas fa-database mr-1" aria-hidden="true"></i>{{ t('Learn_From_Tenant_Data') }}</strong>
+          <small class="d-block text-muted">{{ t('Learn_From_Tenant_Data_Hint') }}</small>
+        </div>
+        <form method="POST" action="{{ url_for('owner.ai_training_learn_tenant', tenant_id=tenant.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+          <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
+          <button type="submit" class="btn btn-outline-primary">
+            <i class="fas fa-graduation-cap mr-1" aria-hidden="true"></i>{{ t('Learn_Now') }}
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row mb-3">
   <div class="col-md-6">
     <div class="card shadow-sm border-0">
       <div class="card-header bg-light"><strong>{{ t('Add_QA') }}</strong></div>

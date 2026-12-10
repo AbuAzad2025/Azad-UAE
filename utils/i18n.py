@@ -791,6 +791,12 @@ TRANSLATIONS = {
     "Corrected_From_Owner_Fix_Hint": {"ar": "جاءت من تصحيح المالك", "en": "From an owner correction"},
     "Including_Inactive": {"ar": "يشمل غير النشطة", "en": "Including inactive"},
     "Active_Only": {"ar": "النشطة فقط", "en": "Active only"},
+    "Learn_From_Tenant_Data": {"ar": "التعلّم من بيانات الشركة", "en": "Learn from the tenant's data"},
+    "Learn_From_Tenant_Data_Hint": {
+        "ar": "يجمع المساعد ملخصات من بيانات الشركة نفسها (منتجات، فئات، عملاء، موردون، فروع، مستودعات، الأكثر مبيعاً) ضمن نطاق الشركة وحدودها.",
+        "en": "The assistant collects summaries from the tenant's own data (products, categories, customers, suppliers, branches, warehouses, best sellers) within the tenant's scope and limits.",
+    },
+    "Learn_Now": {"ar": "تعلَّم الآن", "en": "Learn now"},
     "ZATCA المرحلة الثانية (KSA)": {"ar": "ZATCA المرحلة الثانية (KSA)", "en": "ZATCA Phase 2 (KSA)"},
     "إجمالي الفاتورة دون الحد الأدنى": {"ar": "إجمالي الفاتورة دون الحد الأدنى", "en": "Invoice total below the minimum"},
     "إن وُجدت منتجات خاضعة (تبغ/مشروبات طاقة/غازية) في الاستيراد تُحتسب تلقائياً.": {"ar": "إن وُجدت منتجات خاضعة (تبغ/مشروبات طاقة/غازية) في الاستيراد تُحتسب تلقائياً.", "en": "Excise-taxed products (tobacco/energy/soft drinks) in an import are computed automatically."},

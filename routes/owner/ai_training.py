@@ -134,6 +134,28 @@ def ai_training_delete(memory_id):
     return _redirect_back(tenant.id)
 
 
+@owner_bp.route("/ai-training/learn-tenant", methods=["POST"])
+@owner_required
+def ai_training_learn_tenant():
+    """Collect aggregate facts from the tenant's own data into its memories."""
+    from services.tenant_learning_service import learn_from_tenant_data
+
+    tenant = _resolve_training_tenant()
+    if tenant is None:
+        abort(404)
+    try:
+        with atomic_transaction("ai_training_learn_tenant"):
+            result = learn_from_tenant_data(tenant.id)
+        flash(
+            gettext("تم تعلّم %(n)d معلومة من بيانات الشركة.", n=result["written"]),
+            "success",
+        )
+    except Exception:
+        logger.exception("Owner AI training tenant learning failed")
+        flash(gettext("تعذر التعلّم من بيانات الشركة."), "danger")
+    return _redirect_back(tenant.id)
+
+
 @owner_bp.route("/ai-training/correct", methods=["POST"])
 @owner_required
 def ai_training_correct():
