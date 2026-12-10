@@ -770,6 +770,11 @@ TRANSLATIONS = {
         "en": "Payment terms for English invoices.",
     },
     "Example_Phone": {"ar": "مثال: +00 000 000 000", "en": "e.g., +00 000 000 000"},
+    "Desc_Modern": {"ar": "قالب عصري بتنسيق أنيق.", "en": "A modern, polished layout."},
+    "Desc_Classic": {"ar": "قالب كلاسيكي رسمي.", "en": "A classic, formal layout."},
+    "Desc_Minimal": {"ar": "قالب مبسّط بالعناصر الأساسية فقط.", "en": "A minimal layout with the essentials."},
+    "Desc_Gulf": {"ar": "قالب بأسلوب خليجي.", "en": "A Gulf-styled layout."},
+    "Desc_Simple": {"ar": "قالب بسيط.", "en": "A simple layout."},
     "يُطبَّق التغيير بعد إعادة تشغيل الإنتاج. الملف السابق يُحفظ بنسخة .bak.": {
         "ar": "يُطبَّق التغيير بعد إعادة تشغيل الإنتاج. الملف السابق يُحفظ بنسخة .bak.",
         "en": "The change applies after restarting production. The previous file is kept as .bak.",
