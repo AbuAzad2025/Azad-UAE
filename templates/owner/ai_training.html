@@ -1,7 +1,7 @@
 {% extends 'owner/base.html' %}
 
 {% block title %}{{ t('AI_Training') }}{% endblock %}
-{% block page_title %}<i class="fas fa-brain ml-2" aria-hidden="true"></i>{{ t('AI_Training') }}{% endblock %}
+{% block page_title %}<h1 class="m-0"><i class="fas fa-brain ml-2" aria-hidden="true"></i>{{ t('AI_Training') }}</h1>{% endblock %}
 
 {% block breadcrumb_items %}
 <li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">{{ t('Owner_Dashboard') }}</a></li>
@@ -11,7 +11,7 @@
 {% block content %}
 <div class="card shadow-sm border-0 mb-3">
   <div class="card-body">
-    <form method="GET" action="{{ url_for('owner.ai_training') }}" class="form-inline">
+    <form method="GET" action="{{ url_for('owner.ai_training') }}" class="form-inline flex-wrap">
       <label class="mr-2" for="tenant_id">{{ t('Tenant') }}</label>
       <select name="tenant_id" id="tenant_id" class="form-control mr-2" data-submit-on-change>
         <option value="">— {{ t('Choose') }} —</option>
@@ -20,6 +20,16 @@
         {% endfor %}
       </select>
       <input type="text" name="q" class="form-control mr-2" aria-label="{{ t('Search') }}" placeholder="{{ t('Search') }}" value="{{ request.args.get('q', '') }}">
+      <select name="category" class="form-control mr-2" aria-label="{{ t('Category') }}">
+        <option value="">{{ t('All') }}</option>
+        {% for value in ['general', 'learned', 'corrected'] %}
+        <option value="{{ value }}" {% if category == value %}selected{% endif %}>{{ t(value|capitalize) if value != 'general' else t('General') }}</option>
+        {% endfor %}
+      </select>
+      <div class="custom-control custom-checkbox mr-3">
+        <input type="checkbox" class="custom-control-input" id="show_all" name="show_all" value="1" {% if show_all %}checked{% endif %}>
+        <label class="custom-control-label" for="show_all">{{ t('Show_Inactive') }}</label>
+      </div>
       <button type="submit" class="btn btn-primary">{{ t('Show') }}</button>
     </form>
   </div>
@@ -27,9 +37,27 @@
 
 {% if tenant %}
 <div class="row mb-3">
-  <div class="col-md-4"><div class="card shadow-sm"><div class="card-body text-center"><h4>{{ stats.total }}</h4><span class="text-muted">{{ t('Total') }}</span></div></div></div>
-  <div class="col-md-4"><div class="card shadow-sm"><div class="card-body text-center"><h4>{{ stats.active }}</h4><span class="text-muted">{{ t('Active') }}</span></div></div></div>
-  <div class="col-md-4"><div class="card shadow-sm"><div class="card-body text-center"><h4>{{ stats.corrected }}</h4><span class="text-muted">{{ t('Corrected') }}</span></div></div></div>
+  <div class="col-md-4">
+    <div class="card shadow-sm"><div class="card-body text-center">
+      <h4>{{ stats.total }}</h4>
+      <span class="text-muted">{{ t('Total') }}</span>
+      <small class="d-block text-muted">{{ t('Total_Includes_Inactive_Hint') }}</small>
+    </div></div>
+  </div>
+  <div class="col-md-4">
+    <div class="card shadow-sm"><div class="card-body text-center">
+      <h4>{{ stats.active }}</h4>
+      <span class="text-muted">{{ t('Active') }}</span>
+      <small class="d-block text-muted">{{ t('Active_Used_By_Assistant_Hint') }}</small>
+    </div></div>
+  </div>
+  <div class="col-md-4">
+    <div class="card shadow-sm"><div class="card-body text-center">
+      <h4>{{ stats.corrected }}</h4>
+      <span class="text-muted">{{ t('Corrected') }}</span>
+      <small class="d-block text-muted">{{ t('Corrected_From_Owner_Fix_Hint') }}</small>
+    </div></div>
+  </div>
 </div>
 
 <div class="row mb-3">
@@ -51,9 +79,9 @@
           <div class="form-group">
             <label for="category">{{ t('Category') }}</label>
             <select id="category" name="category" class="form-control">
-              <option value="general">general</option>
-              <option value="learned">learned</option>
-              <option value="corrected">corrected</option>
+              <option value="general">{{ t('General') }}</option>
+              <option value="learned">{{ t('Learned') }}</option>
+              <option value="corrected">{{ t('Corrected') }}</option>
             </select>
           </div>
           <button type="submit" class="btn btn-success btn-block">{{ t('Save') }}</button>
@@ -84,7 +112,10 @@
 </div>
 
 <div class="card shadow-sm border-0">
-  <div class="card-header bg-light"><strong>{{ t('Memories') }} ({{ memories|length }})</strong></div>
+  <div class="card-header bg-light d-flex justify-content-between align-items-center">
+    <strong>{{ t('Memories') }} ({{ memories|length }})</strong>
+    <small class="text-muted">{% if show_all %}{{ t('Including_Inactive') }}{% else %}{{ t('Active_Only') }}{% endif %}</small>
+  </div>
   <div class="card-body p-0">
     <div class="table-responsive">
       <table class="table table-striped table-hover mb-0">
@@ -104,7 +135,12 @@
             <td>{{ mem.id }}</td>
             <td>{{ mem.key|truncate(60) }}</td>
             <td>{{ mem.value|truncate(80) }}</td>
-            <td><code>{{ mem.category }}</code></td>
+            <td>
+              {% if mem.category == 'general' %}<span class="badge badge-light">{{ t('General') }}</span>
+              {% elif mem.category == 'learned' %}<span class="badge badge-info">{{ t('Learned') }}</span>
+              {% elif mem.category == 'corrected' %}<span class="badge badge-warning">{{ t('Corrected') }}</span>
+              {% else %}<code>{{ mem.category }}</code>{% endif %}
+            </td>
             <td>
               {% if mem.is_active %}<span class="badge badge-success">{{ t('Active') }}</span>
               {% else %}<span class="badge badge-secondary">{{ t('Stopped') }}</span>{% endif %}
@@ -116,6 +152,14 @@
                 <input type="hidden" name="active" value="{% if mem.is_active %}0{% else %}1{% endif %}">
                 <button type="submit" class="btn btn-sm {% if mem.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}">
                   {% if mem.is_active %}{{ t('Deactivate') }}{% else %}{{ t('Activate') }}{% endif %}
+                </button>
+              </form>
+              <form class="d-inline" method="POST" action="{{ url_for('owner.ai_training_delete', memory_id=mem.id, tenant_id=tenant.id) }}"
+                    data-confirm="{{ t('Confirm_Delete') }}: {{ mem.key|truncate(40) }}?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+                <input type="hidden" name="tenant_id" value="{{ tenant.id }}">
+                <button type="submit" class="btn btn-sm btn-outline-dark" title="{{ t('Delete') }}">
+                  <i class="fas fa-trash" aria-hidden="true"></i> {{ t('Delete') }}
                 </button>
               </form>
             </td>

@@ -8,6 +8,7 @@ from flask_login import current_user
 from services.ai_training_service import (
     add_qa,
     count_memories,
+    delete_memory,
     list_memories,
     submit_correction,
     toggle_memory,
@@ -65,6 +66,8 @@ def ai_training():
         tenants=tenants,
         memories=memories,
         stats=stats,
+        show_all=(request.args.get("show_all") == "1"),
+        category=request.args.get("category", ""),
     )
 
 
@@ -107,6 +110,27 @@ def ai_training_toggle(memory_id):
     except Exception:
         logger.exception("Owner AI training toggle failed")
         flash(gettext("تعذر تحديث الذاكرة."), "danger")
+    return _redirect_back(tenant.id)
+
+
+@owner_bp.route("/ai-training/<int:memory_id>/delete", methods=["POST"])
+@owner_required
+def ai_training_delete(memory_id):
+    """Delete one memory row permanently (ownership-checked)."""
+    from werkzeug.exceptions import NotFound
+
+    tenant = _resolve_training_tenant()
+    if tenant is None:
+        abort(404)
+    try:
+        with atomic_transaction("ai_training_delete"):
+            delete_memory(memory_id, tenant.id)
+        flash(gettext("تم حذف الذاكرة نهائياً."), "success")
+    except NotFound:
+        flash(gettext("الذاكرة غير موجودة أو لا تنتمي لهذا المستأجر."), "warning")
+    except Exception:
+        logger.exception("Owner AI training delete failed")
+        flash(gettext("تعذر حذف الذاكرة."), "danger")
     return _redirect_back(tenant.id)
 
 

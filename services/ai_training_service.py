@@ -102,6 +102,20 @@ def toggle_memory(memory_id: int, tenant_id: int, active: bool) -> dict:
     return mem.to_dict()
 
 
+def delete_memory(memory_id: int, tenant_id: int) -> dict:
+    """Delete one memory row permanently after a tenant-ownership check."""
+    from werkzeug.exceptions import NotFound
+
+    mem = db.session.get(AiMemory, int(memory_id))
+    if mem is None or int(mem.tenant_id or 0) != int(tenant_id):
+        raise NotFound()
+    data = mem.to_dict()
+    db.session.delete(mem)
+    db.session.flush()
+    logger.info("Owner deleted AI memory id=%s tenant=%s", memory_id, tenant_id)
+    return data
+
+
 def submit_correction(question: str, correct_answer: str, tenant_id: int, user_id: int | None) -> dict:
     """Store an owner correction via the trainer (flush only, tenant-scoped)."""
     from ai_knowledge.trainer import trainer
