@@ -11,7 +11,9 @@
           {% if tenant.logo_url %}
           <img src="{{ tenant.logo_url }}" alt="Company Logo">
           {% else %}
-          <div class="logo-placeholder" role="img" aria-label="{{ tenant.name_ar or tenant.name or 'AZ' }}">{{ (tenant.name_ar or tenant.name or 'AZ')[:1] }}</div>
+          {% set _is_en = (current_language or 'ar')[:2] == 'en' %}
+          {% set _logo_name = (tenant.name_en or tenant.name) if _is_en else (tenant.name_ar or tenant.name) %}
+          <div class="logo-placeholder" role="img" aria-label="{{ _logo_name or 'AZ' }}">{{ (_logo_name or 'AZ')[:1] }}</div>
           {% endif %}
         </div>
         <div>
