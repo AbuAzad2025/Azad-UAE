@@ -163,10 +163,27 @@ def _known_template(folder: str, name: str) -> bool:
 @owner_required
 def integrations():
     """عرض إعدادات التكاملات من قاعدة البيانات"""
+    import os
+    import socket
+    from urllib.parse import urlparse
+
     from services.integration_service import IntegrationService
 
     integrations_data = IntegrationService.get_integrations_context()
-    return render_template("owner/integrations.html", integrations=integrations_data)
+    # Redis is configured by the deployment (CACHE_TYPE / RATELIMIT_STORAGE_URI
+    # are read at boot), so the page reports its real state instead of offering
+    # a form whose values nothing would ever read.
+    uri = (os.environ.get("RATELIMIT_STORAGE_URI") or os.environ.get("REDIS_URL") or "").strip()
+    redis_runtime = {"configured": False, "host": None, "port": None, "reachable": None}
+    if uri.startswith(("redis://", "rediss://")):
+        parsed = urlparse(uri)
+        redis_runtime.update({"configured": True, "host": parsed.hostname, "port": parsed.port or 6379})
+        try:
+            with socket.create_connection((parsed.hostname, redis_runtime["port"]), timeout=0.5):
+                redis_runtime["reachable"] = True
+        except OSError:
+            redis_runtime["reachable"] = False
+    return render_template("owner/integrations.html", integrations=integrations_data, redis_runtime=redis_runtime)
 
 
 @owner_bp.route("/integrations/update/<service>", methods=["POST"])
@@ -176,7 +193,6 @@ def update_integration(service):
     allowed_services = {
         "whatsapp",
         "email",
-        "redis",
         "currency_api",
         "shipping",
         "sms",
@@ -211,14 +227,6 @@ def update_integration(service):
                 "from_email": request.form.get("from_email") or request.form.get("smtp_user", ""),
                 "from_name": request.form.get("from_name") or request.form.get("sender_name", ""),
                 "sender_name": request.form.get("sender_name", ""),
-            }
-
-        elif service == "redis":
-            config_data = {
-                "redis_host": request.form.get("redis_host", "localhost"),
-                "redis_port": request.form.get("redis_port", "6379"),
-                "redis_password": request.form.get("redis_password", ""),
-                "redis_db": request.form.get("redis_db", "0"),
             }
 
         elif service == "currency_api":

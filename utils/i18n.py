@@ -812,6 +812,13 @@ TRANSLATIONS = {
     "Account SID": {"ar": "معرّف الحساب (SID)", "en": "Account SID"},
     "Auth Token": {"ar": "رمز المصادقة", "en": "Auth Token"},
     "From Number": {"ar": "رقم المُرسل", "en": "From Number"},
+    "Connected": {"ar": "متصل", "en": "Connected"},
+    "Not_Reachable": {"ar": "غير قابل للوصول", "en": "Not reachable"},
+    "Not_Configured": {"ar": "غير مضبوط", "en": "Not configured"},
+    "Redis_Configured_By_Deployment": {
+        "ar": "يُضبط Redis عبر ملف بيئة النشر عند الإقلاع، وليس من هذه الصفحة.",
+        "en": "Redis is configured by the deployment environment at boot, not from this page.",
+    },
     "Learn_From_Tenant_Data": {"ar": "التعلّم من بيانات الشركة", "en": "Learn from the tenant's data"},
     "Learn_From_Tenant_Data_Hint": {
         "ar": "يجمع المساعد ملخصات من بيانات الشركة نفسها (منتجات، فئات، عملاء، موردون، فروع، مستودعات، الأكثر مبيعاً) ضمن نطاق الشركة وحدودها.",

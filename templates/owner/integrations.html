@@ -256,55 +256,17 @@
                             </div>
                             
                             <hr>
-                            
-                            <form method="POST" action="{{ url_for('owner.update_integration', service='redis') }}">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                                
-                                <div class="form-group">
-                                    <label>
-                                        <i class="fas fa-toggle-on text-success mr-1" aria-hidden="true"></i>{{ t('Enable_Redis') }}
-                                    </label>
-                                    <div class="custom-control custom-switch custom-switch-on-success">
-                                        <input type="checkbox" class="custom-control-input" id="redis_enabled" name="enabled" {% if integrations.redis.enabled %}checked{% endif %} aria-label="enabled">
-                                        <label class="custom-control-label" for="redis_enabled">{{ t('Enable_Redis_Cache') }}</label>
-                                    </div>
-                                </div>
-                                
-                                <div class="form-group">
-                                    <label for="redis_host">
-                                        <i class="fas fa-server text-primary mr-1" aria-hidden="true"></i>{{ t('Redis Host') }}
-                                    </label>
-                                    <input type="text" class="form-control" name="redis_host" id="redis_host" placeholder="localhost" value="{{ integrations.redis.config.redis_host or 'localhost' }}">
-                                    <small class="form-text text-muted">
-                                        <strong>{{ t('Local') }}</strong> localhost {{ t('Or') }} 127.0.0.1<br>
-                                        <strong>{{ t('Cloud') }}</strong> redis-12345.c1.us-east-1.redislabs.com
-                                    </small>
-                                </div>
-                                
-                                <div class="form-group">
-                                    <label for="redis_port">
-                                        <i class="fas fa-network-wired text-info mr-1" aria-hidden="true"></i>{{ t('Redis Port') }}
-                                    </label>
-                                    <input type="number" class="form-control" name="redis_port" id="redis_port" placeholder="6379" value="{{ integrations.redis.config.redis_port or '6379' }}">
-                                    <small class="form-text text-muted">
-                                        <strong>{{ t('Default') }}</strong> 6379
-                                    </small>
-                                </div>
-                                
-                                <div class="form-group">
-                                    <label for="redis_password">
-                                        <i class="fas fa-key text-warning mr-1" aria-hidden="true"></i>Redis Password ({{ t('Optional') }})
-                                    </label>
-                                    <input type="password" class="form-control" name="redis_password" id="redis_password" placeholder="••••••••••" value="{{ integrations.redis.config.redis_password or '' }}" minlength="6">
-                                    <small class="form-text text-muted">
-                                        {{ t('Desc_Redis_Password') }}
-                                    </small>
-                                </div>
-                                
-                                <button type="submit" class="btn btn-danger">
-                                    <i class="fas fa-save mr-1" aria-hidden="true"></i>{{ t('Save_Redis_Settings') }}
-                                </button>
-                            </form>
+
+                            <div class="alert alert-{{ 'success' if redis_runtime.reachable else ('warning' if redis_runtime.configured else 'secondary') }} mb-0" role="status">
+                                <strong><i class="fas fa-circle-info mr-1" aria-hidden="true"></i>{{ t('Status') }}:</strong>
+                                {% if redis_runtime.reachable %}{{ t('Connected') }}
+                                {% elif redis_runtime.configured %}{{ t('Not_Reachable') }}
+                                {% else %}{{ t('Not_Configured') }}{% endif %}
+                                {% if redis_runtime.host %}
+                                <span class="d-block small" dir="ltr">{{ redis_runtime.host }}:{{ redis_runtime.port }}</span>
+                                {% endif %}
+                                <span class="d-block small mt-1">{{ t('Redis_Configured_By_Deployment') }}</span>
+                            </div>
                         </div>
                     </div>
                 </div>
