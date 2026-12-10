@@ -156,12 +156,11 @@
         <div class="col-md-4">
           <div class="form-group">
             <label for="currency"><i class="fas fa-dollar-sign" aria-hidden="true"></i> {{ t('Currency') }}:</label>
-            {% set dc = company_default_currency or system_default_currency or 'AED' %}
+            {% set dc = company_default_currency or system_default_currency or 'ILS' %}
             <select name="currency" id="currency" class="form-control">
-              <option value="AED" {% if dc == 'AED' %}selected{% endif %}>AED - {{ tenant_currency_name_ar or "درهم إماراتي" }}</option>
-              <option value="USD" {% if dc == 'USD' %}selected{% endif %}>USD - {{ t('Dollar') }} {{ t('أمريكي') }}</option>
-              <option value="EUR" {% if dc == 'EUR' %}selected{% endif %}>EUR - {{ t('Euro') }}</option>
-              <option value="SAR" {% if dc == 'SAR' %}selected{% endif %}>SAR - {{ t('Riyal') }} {{ t('سعودي') }}</option>
+              {% for code, label in active_currencies() %}
+              <option value="{{ code }}" {% if dc == code %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
             </select>
           </div>
         </div>
