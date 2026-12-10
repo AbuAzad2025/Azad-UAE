@@ -363,7 +363,10 @@ def company_info():
     """معلومات الشركة/الكراج"""
     tenant = Tenant.get_current(user=current_user)
     if tenant is None:
-        abort(404)
+        # The owner has no active tenant until one is switched into. A bare
+        # 404 for a menu entry reads as "the page is broken"; say what to do.
+        flash(gettext("اختر الشركة أولاً من قائمة الشركات قبل فتح بيانات الشركة."), "warning")
+        return redirect(url_for("owner.tenants_list"))
 
     if request.method == "POST":
         slug = (request.form.get("slug") or "").strip().lower()
