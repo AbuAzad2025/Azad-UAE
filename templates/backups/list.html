@@ -43,18 +43,18 @@
             <td><span class="badge badge-info">{{ backup.get('backup_scope', '') }}</span></td>
             <td>{{ backup.get('description', '')|truncate(80) }}</td>
             <td class="text-center text-nowrap">
-              <a href="{{ url_for('tenant_backups.download', filename=backup.get('filename', '')) }}" class="btn btn-sm btn-outline-primary">
+              <a href="{{ url_for('tenant_backups.download', filename=backup.get('filename', '')) }}" class="btn btn-sm btn-outline-primary" aria-label="{{ t('Download') }}" title="{{ t('Download') }}">
                 <i class="fas fa-download" aria-hidden="true"></i>
               </a>
               <form class="d-inline" method="POST" action="{{ url_for('tenant_backups.verify', filename=backup.get('filename', '')) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                <button type="submit" class="btn btn-sm btn-outline-success">
+                <button type="submit" class="btn btn-sm btn-outline-success" aria-label="{{ t('Verify') }}" title="{{ t('Verify') }}">
                   <i class="fas fa-check-double" aria-hidden="true"></i>
                 </button>
               </form>
               <form class="d-inline" method="POST" action="{{ url_for('tenant_backups.delete', filename=backup.get('filename', '')) }}" data-confirm="{{ t('Confirm_Delete') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                <button type="submit" class="btn btn-sm btn-outline-danger">
+                <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="{{ t('Delete') }}" title="{{ t('Delete') }}">
                   <i class="fas fa-trash" aria-hidden="true"></i>
                 </button>
               </form>
