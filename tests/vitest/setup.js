@@ -120,7 +120,7 @@ if (typeof window !== 'undefined') {
     currency_egp: { ar: 'جنيه مصري', en: 'Egyptian Pound' },
     currency_eur: { ar: 'يورو', en: 'Euro' },
     currency_gbp: { ar: 'جنيه إسترليني', en: 'British Pound' },
-    currency_ils: { ar: 'شيكل فلسطيني', en: 'Israeli Shekel' },
+    currency_ils: { ar: 'شيكل إسرائيلي', en: 'Israeli Shekel' },
     currency_jod: { ar: 'دينار أردني', en: 'Jordanian Dinar' },
     currency_sar: { ar: 'ريال سعودي', en: 'Saudi Riyal' },
     currency_usd: { ar: 'دولار أمريكي', en: 'US Dollar' },

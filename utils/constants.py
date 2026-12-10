@@ -66,7 +66,7 @@ USER_ROLES = [
 ]
 
 CURRENCIES = [
-    ("ILS", {"ar": "شيكل فلسطيني", "en": "Palestinian Shekel", "symbol": "₪"}),
+    ("ILS", {"ar": "شيكل إسرائيلي", "en": "Israeli Shekel", "symbol": "₪"}),
     ("JOD", {"ar": "دينار أردني", "en": "Jordanian Dinar", "symbol": "د.أ"}),
     ("USD", {"ar": "دولار أمريكي", "en": "US Dollar", "symbol": "$"}),
     ("AED", {"ar": "درهم إماراتي", "en": "UAE Dirham", "symbol": "د.إ"}),
