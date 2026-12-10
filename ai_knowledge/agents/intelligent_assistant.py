@@ -669,6 +669,20 @@ class IntelligentAssistant:
                 tenant_id=tenant_id,
             )
 
+            # Self-training: a substantive answer becomes a reusable memory for
+            # this tenant, so the assistant improves from its own work instead of
+            # only from text the owner types. Owner-curated rows are never
+            # overwritten (see remember_auto_learned).
+            if tenant_id is not None and response:
+                try:
+                    from services.ai_training_service import remember_auto_learned
+                    from utils.db_safety import atomic_transaction
+
+                    with atomic_transaction("ai_auto_learn"):
+                        remember_auto_learned(message, response, tenant_id)
+                except Exception as exc:
+                    logger.debug("Auto-learn memory write failed: %s", exc)
+
         except Exception as e:
             logger.error(f"Learning failed: {e}")
 

@@ -68,10 +68,16 @@ def ai_training_upload():
     tenants = OwnerOpsService.active_ai_tenants()
 
     if request.method == "GET":
+        batches = []
+        if tenant is not None:
+            from services.ai_training_service import list_batches
+
+            batches = list_batches(tenant.id)
         return render_template(
             "owner/ai_training_upload.html",
             tenant=tenant,
             tenants=tenants,
+            batches=batches,
         )
 
     # POST - Handle file upload

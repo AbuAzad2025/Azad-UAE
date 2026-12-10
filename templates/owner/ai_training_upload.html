@@ -75,8 +75,22 @@
           </tr>
         </thead>
         <tbody>
-          <!-- Batches would be loaded here -->
+          {% for batch in batches|default([]) %}
+          <tr>
+            <td>{{ batch.source_file }}</td>
+            <td><code>{{ batch.file_type }}</code></td>
+            <td class="text-center">
+              {% if batch.status == 'completed' %}<span class="badge badge-success">{{ t('Completed') }}</span>
+              {% elif batch.status == 'completed_with_errors' %}<span class="badge badge-warning">{{ t('Completed_With_Errors') }}</span>
+              {% elif batch.status == 'failed' %}<span class="badge badge-danger">{{ t('Failed') }}</span>
+              {% else %}<span class="badge badge-info">{{ batch.status }}</span>{% endif %}
+            </td>
+            <td class="text-center">{{ batch.processed_count }} / {{ batch.record_count }}</td>
+            <td>{{ batch.created_at.strftime('%Y-%m-%d %H:%M') if batch.created_at else '—' }}</td>
+          </tr>
+          {% else %}
           <tr><td colspan="5" class="text-center text-muted py-3">{{ t('No_Imports_Found') }}</td></tr>
+          {% endfor %}
         </tbody>
       </table>
     </div>

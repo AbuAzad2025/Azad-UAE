@@ -116,6 +116,69 @@ def delete_memory(memory_id: int, tenant_id: int) -> dict:
     return data
 
 
+def list_batches(tenant_id: int, limit: int = 20) -> list[dict]:
+    """Recent import batches for the upload page (tenant-scoped, newest first)."""
+    from models.ai_training_advanced import AiTrainingBatch
+
+    rows = (
+        tenant_query(AiTrainingBatch)
+        .filter(AiTrainingBatch.tenant_id == int(tenant_id))
+        .order_by(AiTrainingBatch.id.desc())
+        .limit(int(limit))
+        .all()
+    )
+    return [
+        {
+            "id": row.id,
+            "source_file": row.source_file,
+            "file_type": row.file_type,
+            "status": row.status,
+            "record_count": int(row.record_count or 0),
+            "processed_count": int(row.processed_count or 0),
+            "error_message": row.error_message,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
+
+def remember_auto_learned(question: str, answer: str, tenant_id: int) -> dict | None:
+    """Store a Q&A the assistant learned from its own answer, safely.
+
+    Only a substantive answer becomes a memory, and never over an
+    owner-curated one: an ``owner_training`` row is left untouched, and an
+    earlier ``auto_learned`` row is refreshed in place instead of duplicated.
+    """
+    key = _clean(question, 255).lower()
+    value = _clean(answer, 4000)
+    if len(key) < 3 or len(value) < 20 or int(tenant_id or 0) <= 0:
+        return None
+    if any(marker in value for marker in ("لم أفهم", "تعذر", "حدث خطأ", "Traceback")):
+        return None
+    existing = tenant_query(AiMemory).filter(AiMemory.tenant_id == int(tenant_id), AiMemory.key == key).first()
+    if existing is not None:
+        if existing.source != "auto_learned":
+            return None
+        if existing.value != value:
+            existing.value = value
+            existing.confidence = 0.6
+            db.session.flush()
+        return existing.to_dict()
+    mem = AiMemory(
+        key=key,
+        value=value,
+        category="learned",
+        tenant_id=int(tenant_id),
+        confidence=0.6,
+        source="auto_learned",
+        is_active=True,
+    )
+    db.session.add(mem)
+    db.session.flush()
+    logger.info("Auto-learned AI memory key=%s tenant=%s", key[:40], tenant_id)
+    return mem.to_dict()
+
+
 def submit_correction(question: str, correct_answer: str, tenant_id: int, user_id: int | None) -> dict:
     """Store an owner correction via the trainer (flush only, tenant-scoped)."""
     from ai_knowledge.trainer import trainer
