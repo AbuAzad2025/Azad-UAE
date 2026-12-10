@@ -275,7 +275,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
         <div class="modal-header bg-warning text-dark">
           <h5 class="modal-title"><i class="bi bi-pause-circle mr-2"></i>{{ t('Suspend_Tenant') }}</h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ t('Close') }}"></button>
         </div>
         <div class="modal-body">
           <p>{{ t('Are_You_Sure_Suspend_Tenant') }} <strong>{{ tenant.name_ar or tenant.name }}</strong>?</p>
@@ -303,7 +303,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
         <div class="modal-header bg-danger text-white">
           <h5 class="modal-title"><i class="bi bi-trash mr-2"></i>{{ t('Delete_Tenant') }}</h5>
-          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="{{ t('Close') }}"></button>
         </div>
         <div class="modal-body">
           <p>{{ t('Are_You_Sure_Delete_Tenant') }} <strong>{{ tenant.name_ar or tenant.name }}</strong>?</p>
