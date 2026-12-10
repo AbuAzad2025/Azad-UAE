@@ -29,7 +29,8 @@
         </div>
         <div class="profile-card__stat">
           <span class="label">{{ t('Country') }}</span>
-          <span class="value">{{ tenant.country or t('Not_Specified') }}</span>
+          {% set _country_key = {'UAE': 'UAE', 'Saudi': 'Saudi_Arabia', 'Palestine': 'Palestine', 'Jordan': 'Jordan', 'Israel': 'إسرائيل', 'Other': 'Other'}.get(tenant.country, tenant.country) %}
+          <span class="value">{{ t(_country_key) if _country_key else t('Not_Specified') }}</span>
         </div>
         <div class="profile-card__stat">
           <span class="label">{{ t('City') }}</span>
