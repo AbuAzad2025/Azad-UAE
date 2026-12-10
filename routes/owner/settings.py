@@ -573,6 +573,7 @@ def system_config():
                 settings.enable_multi_warehouse = request.form.get("enable_multi_warehouse") == "on"
                 settings.enable_multi_currency = request.form.get("enable_multi_currency") == "on"
                 settings.enable_ecommerce = request.form.get("enable_ecommerce") == "on"
+                settings.maintenance_mode = request.form.get("maintenance_mode") == "on"
 
                 # Azad Platform Fees — only validated values reach the row.
                 for name in (

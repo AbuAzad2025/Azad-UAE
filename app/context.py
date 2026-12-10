@@ -654,4 +654,7 @@ def register_context_processors(app):
             # Only the keys JavaScript actually calls through window.t(); the
             # full 660 KB server dictionary would be a render-blocking payload.
             "js_translation_dict": js_translation_dict(),
+            # Read from the request cache the before_request gate filled, so the
+            # login banner and the gate cost one query together.
+            "maintenance_mode": bool(getattr(g, "_azad_maintenance_mode", False)),
         }

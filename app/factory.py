@@ -405,7 +405,14 @@ def create_app(config_class=Config) -> Flask:
             is_global_owner_user,
         )
         from utils.feature_guards import system_module_denial
+        from utils.maintenance_mode import maintenance_denial
         from utils.tenanting import _current_request_id, get_active_tenant_id, get_tenant_status
+
+        # Platform maintenance answers 503 for every tenant surface; the
+        # owner console, login, webhooks, static files and health stay open.
+        _maintenance = maintenance_denial(request.blueprint or "")
+        if _maintenance is not None:
+            return _maintenance
 
         g.active_tenant_id = None
         # Stamp which request the value below belongs to. `g` is scoped to the app

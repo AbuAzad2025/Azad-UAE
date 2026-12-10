@@ -26,6 +26,24 @@
   </style>
 </head>
 <body class="azad-login-page">
+  {% if maintenance_mode %}
+  <div class="azad-maintenance-banner" role="alert">
+    <i class="fas fa-tools" aria-hidden="true"></i>
+    {{ _('النظام قيد الصيانة حالياً. قد تكون بعض الصفحات غير متاحة مؤقتاً.') }}
+  </div>
+  <style nonce="{{ csp_nonce() }}">
+    .azad-maintenance-banner {
+      position: relative;
+      z-index: 3;
+      margin: 0;
+      padding: 0.75rem 1rem;
+      background: #b45309;
+      color: #fff;
+      font-weight: 600;
+      text-align: center;
+    }
+  </style>
+  {% endif %}
   {% if not is_rtl %}
   {% set _forgot_label = 'Need help accessing your account?' %}
   {% set _admin_hint = 'Contact your administrator' %}

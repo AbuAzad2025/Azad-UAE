@@ -771,6 +771,19 @@ TRANSLATIONS = {
     },
     "Example_Phone": {"ar": "مثال: +00 000 000 000", "en": "e.g., +00 000 000 000"},
     "تُعدَّل مستندات الشركة:": {"ar": "تُعدَّل مستندات الشركة:", "en": "Editing documents of:"},
+    "System_Under_Maintenance": {"ar": "النظام قيد الصيانة", "en": "System under maintenance"},
+    "Maintenance_Notice_Body": {
+        "ar": "نقوم حالياً بأعمال صيانة مخططة. سيعود النظام للعمل قريباً، ويمكنك المحاولة لاحقاً.",
+        "en": "We are performing scheduled maintenance. The system will be back shortly; please try again later.",
+    },
+    "Maintenance_Mode_Effect_Hint": {
+        "ar": "عند التفعيل تُعرض صفحة الصيانة لكل صفحات المستأجرين، وتبقى لوحة المالك وصفحة الدخول ومدفوعات المتجر متاحة.",
+        "en": "When enabled, every tenant page shows the maintenance notice; the owner console, login and store payments stay reachable.",
+    },
+    "النظام قيد الصيانة حالياً. قد تكون بعض الصفحات غير متاحة مؤقتاً.": {
+        "ar": "النظام قيد الصيانة حالياً. قد تكون بعض الصفحات غير متاحة مؤقتاً.",
+        "en": "The system is under maintenance. Some pages may be temporarily unavailable.",
+    },
     "ZATCA المرحلة الثانية (KSA)": {"ar": "ZATCA المرحلة الثانية (KSA)", "en": "ZATCA Phase 2 (KSA)"},
     "إجمالي الفاتورة دون الحد الأدنى": {"ar": "إجمالي الفاتورة دون الحد الأدنى", "en": "Invoice total below the minimum"},
     "إن وُجدت منتجات خاضعة (تبغ/مشروبات طاقة/غازية) في الاستيراد تُحتسب تلقائياً.": {"ar": "إن وُجدت منتجات خاضعة (تبغ/مشروبات طاقة/غازية) في الاستيراد تُحتسب تلقائياً.", "en": "Excise-taxed products (tobacco/energy/soft drinks) in an import are computed automatically."},

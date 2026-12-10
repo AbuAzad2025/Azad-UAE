@@ -163,6 +163,18 @@
           <h3 class="card-title text-white">{{ t('General_Settings') }}</h3>
         </div>
         <div class="card-body">
+          <div class="alert alert-warning d-flex align-items-start" role="note">
+            <i class="fas fa-tools mt-1 mr-2" aria-hidden="true"></i>
+            <div class="flex-grow-1">
+              <div class="custom-control custom-switch">
+                <input type="checkbox" class="custom-control-input" id="maintenance_mode" name="maintenance_mode" {{ 'checked' if settings.maintenance_mode }} aria-label="maintenance mode">
+                <label class="custom-control-label font-weight-bold" for="maintenance_mode">
+                  {{ t('System_Under_Maintenance') }}
+                </label>
+              </div>
+              <small class="d-block mt-1">{{ t('Maintenance_Mode_Effect_Hint') }}</small>
+            </div>
+          </div>
           <div class="row">
             <div class="col-md-3">
               <div class="form-group">

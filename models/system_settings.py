@@ -24,6 +24,9 @@ class SystemSettings(db.Model):
     system_name = db.Column(db.String(200), default="Azad ERP System")
     system_version = db.Column(db.String(20), default="2.0.0")
     system_mode = db.Column(db.String(20), default="production")  # development, production
+    # Platform-wide maintenance notice: tenant pages answer 503 while the
+    # owner console, login and payment webhooks stay reachable.
+    maintenance_mode = db.Column(db.Boolean, default=False)
 
     # UI Settings - إعدادات الواجهة
     theme = db.Column(db.String(50), default="modern")  # modern, classic, custom
