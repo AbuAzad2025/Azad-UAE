@@ -37,8 +37,9 @@ def _timesheet_redirect(entry, posted_project_id):
 @login_required
 @permission_required("project.view")
 def list_projects():
-    projects = ProjectService.list_projects(current_user)
-    return render_template("projects/list.html", projects=projects)
+    archived = request.args.get("archived") == "1"
+    projects = ProjectService.list_projects(current_user, archived=archived)
+    return render_template("projects/list.html", projects=projects, archived=archived)
 
 
 @projects_bp.route("/create", methods=["GET", "POST"])

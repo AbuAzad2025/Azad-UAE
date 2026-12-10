@@ -3,10 +3,17 @@
 {% block content %}
 <div class="container-fluid">
   <div class="d-flex justify-content-between align-items-center mb-3">
-    <h4><i class="fas fa-project-diagram" aria-hidden="true"></i> {{ t('Projects') }}</h4>
-    {% if current_user.has_permission('project.manage') %}
-    <a href="{{ url_for('projects.create_project') }}" class="btn btn-success btn-sm"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('New_Project') }}</a>
-    {% endif %}
+    <h4><i class="fas fa-project-diagram" aria-hidden="true"></i> {{ t('Projects') }}{% if archived %} <span class="badge badge-secondary">{{ t('Archived') }}</span>{% endif %}</h4>
+    <div>
+      {% if archived %}
+      <a href="{{ url_for('projects.list_projects') }}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-list" aria-hidden="true"></i> {{ t('Active') }}</a>
+      {% else %}
+      <a href="{{ url_for('projects.list_projects', archived=1) }}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-archive" aria-hidden="true"></i> {{ t('Archived') }}</a>
+      {% endif %}
+      {% if current_user.has_permission('project.manage') and not archived %}
+      <a href="{{ url_for('projects.create_project') }}" class="btn btn-success btn-sm"><i class="fas fa-plus" aria-hidden="true"></i> {{ t('New_Project') }}</a>
+      {% endif %}
+    </div>
   </div>
   <div class="row">
     {% for p in projects %}
@@ -20,6 +27,12 @@
           <small class="d-block mt-2"><span class="badge badge-{{ 'success' if p.status == 'done' else ('info' if p.status == 'active' else 'secondary') }}">{{ t(p.status) }}</span></small>
           {% if p.date_start or p.date_end %}
           <small class="d-block text-muted mt-1">{{ format_date(p.date_start) if p.date_start }} → {{ format_date(p.date_end) if p.date_end }}</small>
+          {% endif %}
+          {% if archived %}
+          <form method="POST" action="{{ url_for('projects.restore_project', project_id=p.id) }}" class="mt-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+            <button type="submit" class="btn btn-sm btn-outline-success w-100"><i class="fas fa-undo" aria-hidden="true"></i> {{ t('Restore') }}</button>
+          </form>
           {% endif %}
         </div>
       </div>

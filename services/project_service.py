@@ -334,9 +334,13 @@ class ProjectService:
         return project
 
     @staticmethod
-    def list_projects(user):
+    def list_projects(user, archived: bool = False):
         tid = get_active_tenant_id(user)
-        query = tenant_query(Project, user).filter(Project.is_active.is_(True))
+        # Archived projects are hidden by default, but they must stay reachable:
+        # restore used to be impossible from the UI because both the list and
+        # the detail page filtered is_active, leaving the restore route
+        # unreachable for the rows it exists for.
+        query = tenant_query(Project, user).filter(Project.is_active.is_(not archived))
         if tid is not None:
             query = query.filter(Project.tenant_id == int(tid))
         if not is_global_owner_user(user):
