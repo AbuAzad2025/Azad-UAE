@@ -41,27 +41,31 @@
             {% for m in methods|default([]) %}
             <tr>
               <td>{{ m.sort_order|default(0) }}</td>
-              <td><code>{{ m.code|default('') }}</code></td>
+              <td><code class="text-muted" dir="ltr">{{ m.code|default('') }}</code></td>
               <td>
                 <i class="{{ m.icon|default('') }} mr-1 text-muted"></i>
+                {% if (current_language or 'ar')[:2] == 'en' %}
+                {{ m.name_en|default('') }}<br><small class="text-muted">{{ m.name_ar|default('') }}</small>
+                {% else %}
                 {{ m.name_ar|default('') }}<br><small class="text-muted">{{ m.name_en|default('') }}</small>
+                {% endif %}
               </td>
               <td>{% if m.is_builtin|default(false) %}<span class="badge badge-secondary">{{ t('Builtin') }}</span>{% else %}<span class="badge badge-primary">{{ t('Custom') }}</span>{% endif %}</td>
               <td>
                 <form class="needs-validation d-inline" method="post" action="{{ url_for('owner.store_payment_method_toggle', method_id=m.id|default(0)) }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
                   <input type="hidden" name="is_enabled" value="{{ '0' if m.is_enabled|default(false) else '1' }}" aria-label="is enabled">
-                  <button type="submit" class="btn btn-{{ 'success' if m.is_enabled|default(false) else 'outline-secondary' }}">
+                  <button type="submit" class="btn btn-sm btn-{{ 'success' if m.is_enabled|default(false) else 'outline-secondary' }}">
                     {% if m.is_enabled|default(false) %}<i class="fas fa-check-circle" aria-hidden="true"></i> {{ t('Enabled') }}{% else %}<i class="fas fa-pause-circle" aria-hidden="true"></i> {{ t('Stopped') }}{% endif %}
                   </button>
                 </form>
               </td>
               <td class="text-left">
-                <a href="{{ url_for('owner.store_payment_method_edit', method_id=m.id|default(0)) }}" class="btn btn-outline-primary" title="{{ t('Edit') }}"><i class="fas fa-edit" aria-hidden="true"></i></a>
+                <a href="{{ url_for('owner.store_payment_method_edit', method_id=m.id|default(0)) }}" class="btn btn-sm btn-outline-primary" title="{{ t('Edit') }}"><i class="fas fa-edit" aria-hidden="true"></i></a>
                 {% if not m.is_builtin|default(false) %}
                 <form method="post" action="{{ url_for('owner.store_payment_method_delete', method_id=m.id|default(0)) }}" class="d-inline" data-action="confirm-submit" data-confirm-message="{{ t('Delete_Payment_Method_Confirm') }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                  <button type="submit" class="btn btn-outline-danger" title="{{ t('Delete') }}"><i class="fas fa-trash" aria-hidden="true"></i></button>
+                  <button type="submit" class="btn btn-sm btn-outline-danger" title="{{ t('Delete') }}"><i class="fas fa-trash" aria-hidden="true"></i></button>
                 </form>
                 {% endif %}
               </td>
