@@ -127,6 +127,20 @@
             <input type="date" name="expense_date" id="expense_date" class="form-control" value="{{ today.isoformat() if today else '' }}" required aria-label="{{ t('Date') }}">
           </div>
         </div>
+        <div class="col-md-4">
+          <div class="form-group">
+            <label for="branch_id">
+              <i class="fas fa-code-branch text-secondary" aria-hidden="true"></i> {{ t('Branch') }}
+            </label>
+            <select name="branch_id" id="branch_id" class="form-control" aria-label="{{ t('Branch') }}">
+              <option value="">{{ t('Auto_From_Warehouse_Or_Liquidity') }}</option>
+              {% for b in branches|default([]) %}
+              <option value="{{ b.id }}">{{ b.name }}{% if b.code %} ({{ b.code }}){% endif %}</option>
+              {% endfor %}
+            </select>
+            <small class="form-text text-muted">{{ t('Expense_Branch_Hint') }}</small>
+          </div>
+        </div>
       </div>
 
       <div class="row">

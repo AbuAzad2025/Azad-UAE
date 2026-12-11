@@ -168,7 +168,11 @@ def index():
 def create():
     if request.method == "POST":
         try:
-            expense_branch_id = branch_scope_id() or getattr(current_user, "branch_id", None)
+            expense_branch_id = (
+            request.form.get("branch_id", type=int)
+            or branch_scope_id()
+            or getattr(current_user, "branch_id", None)
+        )
             tenant_id = require_active_tenant_id(current_user)
             expense_number = generate_number(
                 "EXP",
@@ -368,12 +372,16 @@ def create():
     if scoped_branch is not None:
         warehouse_query = warehouse_query.filter(Warehouse.branch_id == scoped_branch)
     expense_warehouses = warehouse_query.all()
+    from models import Branch
+
+    expense_branches = tenant_query(Branch).filter_by(is_active=True).all()
 
     return render_template(
         "expenses/create.html",
         categories=expense_categories,
         exchange_rates=exchange_rates,
         warehouses=expense_warehouses,
+        branches=expense_branches,
         today=date.today(),
     )
 
