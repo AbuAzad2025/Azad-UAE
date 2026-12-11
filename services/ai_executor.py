@@ -15,6 +15,7 @@ from flask_login import current_user as flask_user
 from ai_knowledge.cognitive.read_cache import ai_write_transaction
 from extensions import db
 from utils.auth_helpers import is_platform_authority
+from utils.currency_utils import resolve_tenant_base_currency
 from utils.tenanting import get_active_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -291,7 +292,7 @@ class AIExecutor:
             payment_data = {
                 "amount": paid_amount,
                 "payment_method": payment_method.lower(),
-                "currency": "AED",
+                "currency": resolve_tenant_base_currency(tenant_id=self.tenant_id),
             }
 
         with ai_write_transaction("ai_create_sale", self.tenant_id):
@@ -363,7 +364,7 @@ class AIExecutor:
                 direction="incoming",
                 customer_id=customer.id,
                 amount=amount_dec,
-                currency="AED",
+                currency=resolve_tenant_base_currency(tenant_id=self.tenant_id),
                 exchange_rate=Decimal("1"),
                 amount_aed=amount_dec,
                 payment_method=method.lower(),
@@ -454,7 +455,7 @@ class AIExecutor:
                 category_id=category_id,
                 description=description,
                 amount=amount_dec,
-                currency="AED",
+                currency=resolve_tenant_base_currency(tenant_id=self.tenant_id),
                 exchange_rate=Decimal("1"),
                 amount_aed=amount_dec,
                 payment_method=payment_method.lower(),

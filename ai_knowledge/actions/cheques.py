@@ -85,6 +85,7 @@ def _create_cheque(args: dict) -> ActionResult:
     try:
         from models import Cheque
         from services.cheque_service import ChequeService
+        from utils.currency_utils import resolve_tenant_base_currency
 
         tid, guard = tenant_guard()
         if guard:
@@ -111,7 +112,7 @@ def _create_cheque(args: dict) -> ActionResult:
                 cheque_type=cheque_type,
                 bank_name=str(args.get("bank_name") or ""),
                 amount=Decimal(str(args.get("amount", 0))),
-                currency="AED",
+                currency=resolve_tenant_base_currency(tenant_id=tid),
                 due_date=due_date,
                 issue_date=datetime.now(),
                 customer_id=customer.id if customer else None,

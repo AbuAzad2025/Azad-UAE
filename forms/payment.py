@@ -9,6 +9,7 @@ from wtforms import (
 )
 from wtforms.validators import DataRequired, NumberRange, Optional
 
+from utils.constants import CURRENCIES
 from utils.currency_utils import context_aware_default_currency
 
 
@@ -17,7 +18,7 @@ class ReceiptForm(FlaskForm):
     amount = DecimalField("المبلغ", validators=[DataRequired(), NumberRange(min=0.01)])
     currency = SelectField(
         "العملة",
-        choices=[("AED", "درهم"), ("USD", "دولار"), ("EUR", "يورو")],
+        choices=[(code, data["ar"]) for code, data in CURRENCIES],
         default=context_aware_default_currency,
         validators=[DataRequired()],
     )

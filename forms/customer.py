@@ -2,6 +2,8 @@ from flask_wtf import FlaskForm
 from wtforms import BooleanField, SelectField, StringField, SubmitField, TextAreaField
 from wtforms.validators import DataRequired, Email, Optional
 
+from utils.constants import CURRENCIES
+
 
 class CustomerForm(FlaskForm):
     name = StringField("الاسم", validators=[DataRequired()])
@@ -17,12 +19,7 @@ class CustomerForm(FlaskForm):
     tax_number = StringField("الرقم الضريبي", validators=[Optional()])
     preferred_currency = SelectField(
         "العملة الافتراضية",
-        choices=[
-            ("AED", "درهم إماراتي"),
-            ("USD", "دولار أمريكي"),
-            ("EUR", "يورو"),
-            ("ILS", "شيقل إسرائيلي"),
-        ],
+        choices=[(code, data["ar"]) for code, data in CURRENCIES],
         validators=[Optional()],
     )
     is_active = BooleanField("نشط", default=True)

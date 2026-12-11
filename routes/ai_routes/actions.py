@@ -30,6 +30,7 @@ from routes.ai_routes.shared import (
 from services.ai_actions_query_service import AiActionsQueryService
 from services.logging_core import LoggingCore
 from services.stock_service import StockService
+from utils.currency_utils import resolve_tenant_base_currency
 from utils.db_safety import atomic_transaction
 from utils.numeric_input import parse_decimal_field
 from utils.tenanting import assign_tenant_id, get_active_tenant_id
@@ -1211,7 +1212,7 @@ def _process_user_action(message, user):
                         customer_id=data["customer_id"],
                         amount=-data["amount"],
                         amount_aed=-data["amount"],
-                        currency="AED",
+                        currency=resolve_tenant_base_currency(tenant_id=tid),
                         exchange_rate=1,
                         payment_date=datetime.now(UTC),
                         payment_method="refund",
@@ -2770,7 +2771,7 @@ http://localhost:5000/ai/assistant
                         customer_id=customer.id,
                         amount=-amount,
                         amount_aed=-amount,
-                        currency="AED",
+                        currency=resolve_tenant_base_currency(tenant_id=tid),
                         exchange_rate=1,
                         payment_date=datetime.now(UTC),
                         payment_method="refund",

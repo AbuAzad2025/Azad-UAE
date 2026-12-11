@@ -2445,6 +2445,7 @@ class AIService:
         """محرك التسعير الذكي"""
         try:
             from models import Product
+            from utils.currency_utils import resolve_tenant_base_currency
 
             product = AIService._get_model(Product, product_id)
             if not product:
@@ -2463,7 +2464,7 @@ class AIService:
                 "total_before_discount": round(base_price * quantity, 2),
                 "total_after_discount": round(base_price * quantity * (1 - discount), 2),
                 "unit_price_after_discount": round(base_price * (1 - discount), 2),
-                "currency": "AED",
+                "currency": resolve_tenant_base_currency(tenant_id=getattr(product, "tenant_id", None)),
             }
         except Exception:
             logger.debug("Promotion preview calc failed", exc_info=True)

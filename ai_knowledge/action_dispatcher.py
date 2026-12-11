@@ -24,6 +24,7 @@ from sqlalchemy import func
 
 from extensions import db
 from services.logging_core import LoggingCore
+from utils.currency_utils import resolve_tenant_base_currency
 
 logger = logging.getLogger(__name__)
 
@@ -806,7 +807,7 @@ class ActionDispatcher:
                     expense_number=str(args.get("expense_number") or f"AIE-{uuid4().hex[:12].upper()}"),
                     description=description,
                     amount=amount,
-                    currency="AED",
+                    currency=resolve_tenant_base_currency(tenant_id=tid),
                     amount_aed=amount,
                     expense_date=datetime.now(UTC),
                     payment_method=args.get("method", "cash"),

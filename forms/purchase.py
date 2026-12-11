@@ -4,6 +4,7 @@ from flask_wtf import FlaskForm
 from wtforms import DecimalField, SelectField, StringField, SubmitField, TextAreaField
 from wtforms.validators import DataRequired, Email, NumberRange, Optional
 
+from utils.constants import CURRENCIES
 from utils.currency_utils import context_aware_default_currency
 
 
@@ -13,7 +14,7 @@ class PurchaseForm(FlaskForm):
     supplier_email = StringField("بريد المورد", validators=[Optional(), Email()])
     currency = SelectField(
         "العملة",
-        choices=[("AED", "درهم"), ("USD", "دولار"), ("EUR", "يورو")],
+        choices=[(code, data["ar"]) for code, data in CURRENCIES],
         default=context_aware_default_currency,
         validators=[DataRequired()],
     )
