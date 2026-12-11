@@ -14,20 +14,26 @@ from utils.currency_utils import get_system_default_currency
 class TreasuryService:
     """خدمة المركز المالي والخزينة"""
 
+    # Arabic msgids, translated at CALL time: evaluating gettext() here froze
+    # the import-time (Arabic) locale into every later English page.
     LIQUIDITY_KINDS = {
-        "cash": gettext("نقدية"),
-        "bank": gettext("بنك"),
-        "gateway": gettext("بوابة دفع"),
-        "card": gettext("بطاقة"),
-        "in_transit": gettext("تحت التحصيل"),
+        "cash": "نقدية",
+        "bank": "بنك",
+        "gateway": "بوابة دفع",
+        "card": "بطاقة",
+        "in_transit": "تحت التحصيل",
     }
 
     CHEQUE_BUCKETS = [
-        ("overdue", gettext("متأخر"), lambda d: d < 0),
+        ("overdue", "متأخر", lambda d: d < 0),
         ("0_7_days", "0-7 أيام", lambda d: 0 <= d <= 7),
         ("8_30_days", "8-30 يوم", lambda d: 8 <= d <= 30),
         ("31_plus_days", "31+ يوم", lambda d: d > 30),
     ]
+
+    @staticmethod
+    def _kind_label(kind):
+        return gettext(TreasuryService.LIQUIDITY_KINDS.get(kind, kind))
 
     @staticmethod
     def get_liquidity_position(tenant_id, branch_id=None):
@@ -73,7 +79,7 @@ class TreasuryService:
                         "name": box.name_ar or box.name_en or box.code,
                         "name_en": box.name_en,
                         "kind": kind,
-                        "kind_label": TreasuryService.LIQUIDITY_KINDS.get(kind, kind),
+                        "kind_label": TreasuryService._kind_label(kind),
                         "currency": box.currency or get_system_default_currency(),
                         "balance": float(balance),
                         "balance_aed": float(balance),
@@ -104,7 +110,7 @@ class TreasuryService:
                         "name": getattr(acc, "name_ar", None) or getattr(acc, "name", None) or acc.code,
                         "name_en": getattr(acc, "name_en", None),
                         "kind": kind,
-                        "kind_label": TreasuryService.LIQUIDITY_KINDS.get(kind, kind),
+                        "kind_label": TreasuryService._kind_label(kind),
                         "currency": getattr(acc, "currency", get_system_default_currency())
                         or get_system_default_currency(),
                         "balance": float(balance),
@@ -121,7 +127,7 @@ class TreasuryService:
             if k not in kind_summary:
                 kind_summary[k] = {
                     "kind": k,
-                    "label": TreasuryService.LIQUIDITY_KINDS.get(k, k),
+                    "label": TreasuryService._kind_label(k),
                     "count": 0,
                     "total_balance": Decimal("0"),
                 }
@@ -178,7 +184,7 @@ class TreasuryService:
                 items = [c for c in cheque_list if pred(cheque_meta.get(c.id, 0))]
                 total = sum(Decimal(str(c.amount_aed or 0)) for c in items)
                 buckets[key] = {
-                    "label": label,
+                    "label": gettext(label),
                     "count": len(items),
                     "total_amount": float(total),
                     "items": [

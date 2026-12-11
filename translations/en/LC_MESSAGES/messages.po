@@ -20881,3 +20881,30 @@ msgstr "Owner withdrawals"
 
 msgid "سداد قروض"
 msgstr "Loan repayments"
+
+msgid "نقدية"
+msgstr "Cash"
+
+msgid "بنك"
+msgstr "Bank"
+
+msgid "بوابة دفع"
+msgstr "Payment gateway"
+
+msgid "متأخر"
+msgstr "Overdue"
+
+msgid "0-7 أيام"
+msgstr "0-7 days"
+
+msgid "8-30 يوم"
+msgstr "8-30 days"
+
+msgid "31+ يوم"
+msgstr "31+ days"
+
+msgid "Treasury_And_Financial_Center"
+msgstr "Treasury and Financial Center"
+
+msgid "In_Transit"
+msgstr "In transit"

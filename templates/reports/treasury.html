@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}{{ t('center') }} {{ t('treasury') }} {{ t('and') }} {{ t('financial_center') }}{% endblock %}
+{% block title %}{{ t('Treasury_And_Financial_Center') }}{% endblock %}
 
 {% block content %}
 {% include 'partials/print_action_bar.html' %}
 <div class="container-fluid">
   <div class="row mb-3">
     <div class="col-12">
-      <h2><i class="fas fa-university mr-2" aria-hidden="true"></i> {{ t('center') }} {{ t('treasury') }} {{ t('and') }} {{ t('financial_center') }}</h2>
+      <h2><i class="fas fa-university mr-2" aria-hidden="true"></i> {{ t('Treasury_And_Financial_Center') }}</h2>
     </div>
   </div>
 
@@ -20,14 +20,14 @@
             <div class="form-group mr-3">
               <label for="branch_id" class="mr-2">{{ t('Branch') }}:</label>
               <select name="branch_id" id="branch_id" class="form-control" aria-label="{{ t('اختر') }} {{ t('Branch') }}">
-                <option value="">{{ t('جميع') }} {{ t('Branches') }}</option>
+                <option value="">{{ t('All') }} {{ t('Branches') }}</option>
                 {% for b in branches %}
                 <option value="{{ b.id }}" {% if selected_branch == b.id %}selected{% endif %}>{{ b.name }}</option>
                 {% endfor %}
               </select>
             </div>
             <button type="submit" class="btn btn-primary mr-2">
-              <i class="fas fa-filter" aria-hidden="true"></i> {{ t('تصفية') }}
+              <i class="fas fa-filter" aria-hidden="true"></i> {{ t('Filter') }}
             </button>
             <a href="{{ url_for('treasury.treasury_export', format='xlsx', branch_id=selected_branch) }}" class="btn btn-success mr-2">
               <i class="fas fa-file-excel" aria-hidden="true"></i> Excel
@@ -65,7 +65,7 @@
       <div class="small-box bg-warning">
         <div class="inner">
           <h3>{{ format_currency(report.liquidity.kind_summary.get('in_transit', {}).get('total_balance', 0)) }}</h3>
-          <p>{{ t('collection') }}</p>
+          <p>{{ t('In_Transit') }}</p>
         </div>
         <div class="icon"><i class="fas fa-exchange-alt" aria-hidden="true"></i></div>
       </div>
@@ -74,7 +74,7 @@
       <div class="small-box bg-info">
         <div class="inner">
           <h3>{{ format_currency(report.liquidity.kind_summary.get('gateway', {}).get('total_balance', 0)) }}</h3>
-          <p>{{ t('بوابات') }} {{ t('Payment') }}</p>
+          <p>{{ t('Payment_Gateways') }}</p>
         </div>
         <div class="icon"><i class="fas fa-credit-card" aria-hidden="true"></i></div>
       </div>

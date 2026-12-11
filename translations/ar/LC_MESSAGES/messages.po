@@ -20886,3 +20886,30 @@ msgstr "سحوبات المالك"
 
 msgid "سداد قروض"
 msgstr "سداد قروض"
+
+msgid "نقدية"
+msgstr "نقدية"
+
+msgid "بنك"
+msgstr "بنك"
+
+msgid "بوابة دفع"
+msgstr "بوابة دفع"
+
+msgid "متأخر"
+msgstr "متأخر"
+
+msgid "0-7 أيام"
+msgstr "0-7 أيام"
+
+msgid "8-30 يوم"
+msgstr "8-30 يوم"
+
+msgid "31+ يوم"
+msgstr "31+ يوم"
+
+msgid "Treasury_And_Financial_Center"
+msgstr "المركز الخزينة والمركز المالي"
+
+msgid "In_Transit"
+msgstr "تحت التحصيل"
