@@ -19,6 +19,7 @@ from extensions import db
 from models import Cheque, GLAccount, GLJournalEntry, PaymentVault
 from services.aging_analysis_service import AgingAnalysisService
 from services.cash_flow_service import CashFlowService
+from services.gl_posting import GlPostingError
 from services.gl_service import GLService
 from services.logging_core import LoggingCore
 from services.print_service import PrintService
@@ -598,6 +599,12 @@ def manual_entry():
             # A closed period or a refused amount carries an Arabic reason
             # written for the user; a crash reference would hide it.
             refuse(e, context="ledger.manual_entry", category=ErrorCategory.VALIDATION)
+        except GlPostingError as e:
+            # The posting gateway refuses with a readable Arabic reason (an
+            # unbalanced entry, a header account, a closed period). It is a
+            # GlPostingError - not a ValueError - so without this branch the
+            # reason was buried under a generic "technical error" reference.
+            refuse(e, context="ledger.manual_entry", category=ErrorCategory.BUSINESS)
         except Exception as e:
             flash(
                 gettext(
