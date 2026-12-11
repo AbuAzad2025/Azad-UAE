@@ -113,6 +113,12 @@ class TestStripeProvider:
         assert result["payment_status"] == "paid"
         assert result["donation_id"] == "7"
 
-    def test_not_configured_without_publishable_key(self):
+    def test_configured_with_secret_only(self):
+        # Hosted Checkout needs only the secret key; the publishable key is
+        # an optional public identifier, not an enablement requirement.
         provider = StripeProvider(_stripe_vault(stripe_publishable_key=""))
+        assert provider.is_configured() is True
+
+    def test_not_configured_without_secret_key(self):
+        provider = StripeProvider(_stripe_vault(stripe_secret_key=""))
         assert provider.is_configured() is False

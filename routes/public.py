@@ -47,7 +47,6 @@ def _safe_vault_for_public(vault):
         "donations_enabled",
         "donation_page_enabled",
         "paypal_client_id",
-        "stripe_publishable_key",
     ]
     safe = {}
     for f in safe_fields:
@@ -56,9 +55,7 @@ def _safe_vault_for_public(vault):
     # gateway exists (and the public client/publishable identifiers), never
     # either secret.
     safe["paypal_enabled"] = bool(_vault_str(vault, "paypal_client_id") and _vault_str(vault, "paypal_client_secret"))
-    safe["stripe_enabled"] = bool(
-        _vault_str(vault, "stripe_publishable_key") and _vault_str(vault, "stripe_secret_key")
-    )
+    safe["stripe_enabled"] = bool(_vault_str(vault, "stripe_secret_key"))
     return safe
 
 
@@ -320,7 +317,7 @@ def donate_azad_submit():
                 return redirect(url_for("public.donate_azad"))
             return redirect(order["approve_url"])
 
-        if method == "stripe" and _vault_str(vault, "stripe_publishable_key") and _vault_str(vault, "stripe_secret_key"):
+        if method == "stripe" and _vault_str(vault, "stripe_secret_key"):
             from services.payments.stripe_provider import StripeProvider
 
             try:

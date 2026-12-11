@@ -1,8 +1,8 @@
 """Stripe hosted Checkout provider for owner-vault donations.
 
-The secret key creates Checkout Sessions through the REST API and the
-publishable key gates the option on the donation form (its presence is
-also handed to the page as a public identifier). Completion is verified
+The secret key alone creates Checkout Sessions through the REST API and
+gates the option on the donation form; the publishable key remains an
+optional public identifier on the vault row. Completion is verified
 by retrieving the session server-side — the return URL alone is never
 trusted. Credentials come from the platform vault row, config is fallback.
 """
@@ -43,7 +43,9 @@ class StripeProvider:
         return 30
 
     def is_configured(self):
-        return bool(self.publishable_key and self.secret_key)
+        # Hosted Checkout is server-side only; the publishable key is not
+        # required (it stays an optional public identifier on the vault row).
+        return bool(self.secret_key)
 
     def _headers(self):
         return {"Authorization": f"Bearer {self.secret_key}"}

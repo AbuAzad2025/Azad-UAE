@@ -807,9 +807,9 @@ def settings():
         vault.donation_debit_account = (request.form.get("donation_debit_account") or default_debit).strip()
         vault.donation_credit_account = (request.form.get("donation_credit_account") or default_credit).strip()
 
-        # require_2fa has no verification backend: the settings UI relabels it
-        # as unavailable rather than offering a switch that grants false
-        # assurance. Keep the stored value untouched.
+        # require_2fa has no verification backend and no UI control (removed
+        # rather than presenting a switch that grants false assurance). The
+        # column stays for schema compatibility; nothing reads it.
         vault.auto_lock_minutes = _as_int(request.form.get("auto_lock_minutes"), vault.auto_lock_minutes)
         vault.max_failed_attempts = _as_int(request.form.get("max_failed_attempts"), vault.max_failed_attempts)
 
