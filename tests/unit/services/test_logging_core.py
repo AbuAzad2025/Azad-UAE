@@ -391,11 +391,26 @@ class TestPerformanceAndActivity:
 
     def test_get_performance_metrics_data(self, tmp_path, monkeypatch):
         basedir = os.path.abspath(os.path.join(os.path.dirname(logging_core.__file__), os.pardir))
+        perf_file = os.path.join(basedir, "logs", "performance.log")
         os.makedirs(os.path.join(basedir, "logs"), exist_ok=True)
-        with open(os.path.join(basedir, "logs", "performance.log"), "w", encoding="utf-8") as f:
-            f.write("SLOW endpoint\n")
-        data = LoggingCore.get_performance_metrics_data()
-        assert data["slow_queries_count"] == 1
+        # The service reads the real logs/performance.log by absolute path;
+        # preserve its bytes so the test cannot wipe the live log.
+        original = None
+        if os.path.exists(perf_file):
+            with open(perf_file, "rb") as f:
+                original = f.read()
+        try:
+            with open(perf_file, "w", encoding="utf-8") as f:
+                f.write("SLOW endpoint\n")
+            data = LoggingCore.get_performance_metrics_data()
+            assert data["slow_queries_count"] == 1
+        finally:
+            if original is None:
+                if os.path.exists(perf_file):
+                    os.remove(perf_file)
+            else:
+                with open(perf_file, "wb") as f:
+                    f.write(original)
 
     def test_resolve_table_and_db_stats(self, app, mocker):
         mocker.patch.object(LoggingCore, "_resolve_table_name", return_value="sales")

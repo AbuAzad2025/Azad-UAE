@@ -711,3 +711,24 @@ class TestRemainingLoggingBranches:
         opened = mock_open(read_data="slow query 1\nfast query\n")
         with patch.object(lc.os.path, "exists", return_value=True), patch("builtins.open", opened):
             assert lc.LoggingCore.get_performance_metrics_data()["slow_queries_count"] == 1
+
+    def test_performance_metrics_data_parses_slow_requests(self):
+        from unittest.mock import mock_open
+
+        payload = (
+            "[2026-12-11 22:41:10] PERF - SLOW REQUEST: GET /owner/system-stats -> 200 (9819ms)\n"
+            "[2026-12-11 22:41:11] PERF - REQUEST: GET /owner/dashboard -> 200 (100ms)\n"
+            "SLOW QUERY legacy line\n"
+        )
+        opened = mock_open(read_data=payload)
+        with patch.object(lc.os.path, "exists", return_value=True), patch("builtins.open", opened):
+            data = lc.LoggingCore.get_performance_metrics_data()
+        assert data["slow_queries_count"] == 2
+        parsed, legacy = data["slow_requests"]
+        assert parsed["method"] == "GET"
+        assert parsed["path"] == "/owner/system-stats"
+        assert parsed["status"] == "200"
+        assert parsed["duration_ms"] == 9819
+        assert parsed["timestamp"] == "2026-12-11 22:41:10"
+        assert legacy["raw"] == "SLOW QUERY legacy line"
+        assert legacy["duration_ms"] is None

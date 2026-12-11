@@ -12,25 +12,45 @@
     <div class="card-header">
       <h3><i class="fas fa-tachometer-alt" aria-hidden="true"></i> {{ _('مقاييس الأداء') }}</h3>
       <div class="card-tools">
-        <span class="badge badge-warning">{{ metrics.slow_queries_count|default(0) }} {{ _('استعلام بطيء') }}</span>
+        <span class="badge badge-warning">{{ metrics.slow_queries_count|default(0) }} {{ _('طلب بطيء') }}</span>
       </div>
     </div>
     <div class="card-body">
-      <h5 class="mb-3">{{ _('الاستعلامات البطيئة') }}</h5>
-      <div class="slow-queries-list">
-        {% if metrics.slow_queries|default([]) %}
-          {% for query in metrics.slow_queries %}
-          <div class="slow-query-item">
-            {{ query }}
-          </div>
-          {% endfor %}
-        {% else %}
-          <div class="text-center text-white-50 py-5">
-            <i class="fas fa-check-circle fa-3x mb-3" aria-hidden="true"></i>
-            <p>{{ _('لا توجد استعلامات بطيئة') }}</p>
-          </div>
-        {% endif %}
+      <h5 class="mb-3">{{ _('طلبات بطيئة') }}</h5>
+      {% set slow_requests = metrics.slow_requests|default([]) %}
+      {% if slow_requests %}
+      <div class="table-responsive">
+        <table class="table table-sm table-striped table-hover mb-0">
+          <thead>
+            <tr>
+              <th>{{ t('Time') }}</th>
+              <th>{{ t('URL') }}</th>
+              <th>{{ t('Status') }}</th>
+              <th>{{ t('Duration') }} (ms)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for req in slow_requests %}
+            <tr>
+              <td class="small text-nowrap">{{ req.timestamp or '-' }}</td>
+              {% if req.path %}
+              <td><code dir="ltr">{{ req.method }} {{ req.path }}</code></td>
+              <td>{{ req.status }}</td>
+              <td>{{ req.duration_ms }}</td>
+              {% else %}
+              <td colspan="3"><code>{{ req.raw }}</code></td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
+      {% else %}
+      <div class="text-center text-muted py-5">
+        <i class="fas fa-check-circle fa-3x mb-3" aria-hidden="true"></i>
+        <p>{{ _('لا توجد طلبات بطيئة') }}</p>
+      </div>
+      {% endif %}
     </div>
   </div>
 </div>

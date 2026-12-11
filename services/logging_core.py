@@ -2327,23 +2327,61 @@ class LoggingCore:
 
     @classmethod
     def get_performance_metrics_data(cls) -> dict:
-        """Read performance.log and return slow-query data.
+        """Read performance.log and return slow-request data.
+
+        The count covers the whole file (the previous last-200-lines window
+        silently understated it once the log grew). ``slow_requests`` parses
+        the ``PERF - SLOW REQUEST`` lines the timing middleware writes into
+        structured entries; unparsed lines keep their raw text so older
+        formats (``SLOW QUERY ...``) still render. ``slow_queries`` remains
+        the raw list for backward compatibility.
 
         Replaces services/monitoring_service.py → get_performance_metrics_data()
         """
+        import re
+
         basedir = os.path.abspath(os.path.join(os.path.dirname(str(__file__)), os.pardir))
         perf_file = os.path.join(basedir, "logs", "performance.log")
         slow_queries: list[str] = []
 
         if os.path.exists(perf_file):
             with open(perf_file, encoding="utf-8") as f:
-                for line in f.readlines()[-200:]:
+                for line in f:
                     if "slow" in line.lower():
                         slow_queries.append(line.strip())
+
+        pattern = re.compile(
+            r"^\[(?P<timestamp>[^\]]+)\]\s*PERF - SLOW REQUEST:\s*(?P<method>\S+)\s+"
+            r"(?P<path>\S+)\s+->\s*(?P<status>\d+)\s+\((?P<duration>\d+)ms\)"
+        )
+        slow_requests = []
+        for raw in slow_queries[-20:]:
+            match = pattern.search(raw)
+            if match:
+                slow_requests.append(
+                    {
+                        **match.groupdict(),
+                        "duration_ms": int(match.group("duration")),
+                        "raw": raw,
+                    }
+                )
+            else:
+                slow_requests.append(
+                    {
+                        "timestamp": "",
+                        "method": "",
+                        "path": "",
+                        "status": "",
+                        "duration": "",
+                        "duration_ms": None,
+                        "raw": raw,
+                    }
+                )
 
         return {
             "slow_queries_count": len(slow_queries),
             "slow_queries": slow_queries[-20:],
+            "slow_requests": slow_requests,
         }
 
     @classmethod
