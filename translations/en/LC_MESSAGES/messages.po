@@ -20851,3 +20851,33 @@ msgstr "Full Details"
 
 msgid "Donations"
 msgstr "Donations"
+
+msgid "مقبوضات من العملاء"
+msgstr "Receipts from customers"
+
+msgid "مدفوعات للموردين"
+msgstr "Payments to suppliers"
+
+msgid "مدفوعات مصروفات"
+msgstr "Payments for expenses"
+
+msgid "رواتب وأجور"
+msgstr "Salaries and wages"
+
+msgid "شراء أصول ثابتة"
+msgstr "Purchase of fixed assets"
+
+msgid "بيع أصول ثابتة"
+msgstr "Sale of fixed assets"
+
+msgid "إضافات رأس المال"
+msgstr "Capital contributions"
+
+msgid "قروض مستلمة"
+msgstr "Loans received"
+
+msgid "سحوبات المالك"
+msgstr "Owner withdrawals"
+
+msgid "سداد قروض"
+msgstr "Loan repayments"
