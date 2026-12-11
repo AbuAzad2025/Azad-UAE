@@ -40,7 +40,7 @@
             <label for="vat_country">{{ t('Tax_Country') }}</label>
             <select name="vat_country" class="form-control" id="vat_country" aria-label="vat country">
               {% for code, label in (vat_countries|default({})).items() %}
-              <option value="{{ code }}" {% if (tenant.vat_country|default('AE')) == code %}selected{% endif %}>{{ label }}</option>
+              <option value="{{ code }}" {% if (tenant.vat_country|default('PS')) == code %}selected{% endif %}>{{ label }}</option>
               {% endfor %}
             </select>
           </div>
@@ -82,7 +82,6 @@
       </form>
     </div>
   </div>
-</div>
   <div class="card mt-4">
     <div class="card-header">
       <h3><i class="fas fa-shield-alt" aria-hidden="true"></i> {{ _('الامتثال الضريبي والفواتير الإلكترونية') }}</h3>
@@ -239,6 +238,7 @@
       </form>
     </div>
   </div>
+</div>
 
 <script nonce="{{ csp_nonce() }}">
 (() => {
