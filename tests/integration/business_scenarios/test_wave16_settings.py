@@ -363,9 +363,11 @@ class TestSET25TheMoneySettings:
         assert resp.status_code == 200
 
     def test_the_payment_gateways_page_answers(self, client, scenario_owner):
-        """SET-29."""
-        resp = client.get("/owner/payment-gateways")
-        assert resp.status_code == 200
+        """SET-29: the legacy standalone page was deleted; its URL redirects
+        to the vault settings, the single place gateway keys are managed."""
+        resp = client.get("/owner/payment-gateways", follow_redirects=False)
+        assert resp.status_code in (301, 302, 303)
+        assert "/payment-vault/settings" in resp.headers.get("Location", "")
 
 
 class TestSET30TheStorePaymentMethods:

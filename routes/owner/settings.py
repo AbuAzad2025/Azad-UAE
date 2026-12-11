@@ -1441,48 +1441,17 @@ def exchange_rates():
 @owner_bp.route("/payment-gateways", methods=["GET", "POST"])
 @owner_required
 def payment_gateways():
-    from models import PaymentVault
-    from utils.tenanting import without_tenant_scope
+    """Legacy path: gateway credentials live only in the vault settings.
 
-    vault = PaymentVault.get_platform_vault()
-    if not vault and not current_app.config.get("SECRET_KEY"):
-        abort(500, description="SECRET_KEY must be configured before creating the platform vault")
-    if not vault:
-        # The platform vault is tenant-less by design, and the ORM's auto-stamp
-        # would give it the active tenant instead - which both defeats the point
-        # and collides with that tenant's own vault. The scope has to stay off
-        # through the commit, because that is where the stamp happens.
-        with without_tenant_scope(), atomic_transaction("payment_gateway_create_vault"):
-            vault = PaymentVault(tenant_id=None)
-            vault.set_vault_password(current_app.config["SECRET_KEY"])
-            db.session.add(vault)
-        _invalidate_owner_changes()
-
-    if request.method == "POST":
-        gateway_fields = (
-            "stripe_publishable_key",
-            "stripe_secret_key",
-            "paypal_client_id",
-            "paypal_client_secret",
-            "nowpayments_api_key",
-        )
-        with atomic_transaction("payment_gateway_update"):
-            for field in gateway_fields:
-                if field in request.form:
-                    setattr(vault, field, request.form.get(field))
-        # Never put a credential in the audit row — record only which fields
-        # were submitted and whether a value was supplied for each.
-        LoggingCore.log_audit(
-            "payment_gateways_saved",
-            "payment_vault",
-            vault.id,
-            {"submitted": sorted(f for f in gateway_fields if f in request.form)},
-        )
-        _invalidate_owner_changes()
-        flash(gettext("✅ تم تحديث إعدادات بوابات الدفع"), "success")
-        return redirect(url_for("owner.payment_gateways"))
-
-    return render_template("owner/payment_gateways.html", vault=vault)
+    The standalone page duplicated five fields of the platform vault row
+    (rendering secret values back into the HTML and bypassing the vault
+    unlock). It is deleted; this route remains as a redirect so existing
+    links and bookmarks land in the vault settings, the single place
+    these credentials are managed.
+    """
+    # Literal path (not url_for): partial-blueprint apps/tests must not need
+    # the payment_vault blueprint registered for this legacy redirect.
+    return redirect("/payment-vault/settings")
 
 
 @owner_bp.route("/email-settings", methods=["GET", "POST"])

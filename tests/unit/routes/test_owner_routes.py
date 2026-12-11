@@ -1801,24 +1801,22 @@ class TestSystemStatsSummary:
         assert resp.status_code in (302, 303, 200)
 
     def test_payment_gateways_post(self, owner_client):
+        # Legacy path: the standalone gateways page was deleted (it duplicated
+        # five vault fields and rendered secrets back into the HTML). POSTs
+        # now redirect to the vault settings without saving anything there.
         resp = owner_client.post(
             "/owner/payment-gateways",
             data={"stripe_publishable_key": "pk_test"},
             follow_redirects=False,
         )
         assert resp.status_code in (302, 303, 200)
+        if resp.status_code in (302, 303):
+            assert "/payment-vault/settings" in resp.headers.get("Location", "")
 
-    def test_payment_gateways_creates_vault(self, app_factory, bypass_owner_auth):
-        from routes.owner import owner_bp
-
-        app = app_factory(owner_bp)
-        MagicMock()
-        with (
-            _owner_route_patches(),
-            patch("models.PaymentVault.get_platform_vault", return_value=None),
-        ):
-            resp = app.test_client().get("/owner/payment-gateways")
-        assert resp.status_code == 200
+    def test_payment_gateways_redirects_to_vault_settings(self, owner_client):
+        resp = owner_client.get("/owner/payment-gateways", follow_redirects=False)
+        assert resp.status_code in (302, 303)
+        assert "/payment-vault/settings" in resp.headers.get("Location", "")
 
     def test_email_settings_post(self, owner_client):
         resp = owner_client.post(
