@@ -31,10 +31,9 @@
           <div class="form-group">
             <label for="f_currency">{{ t('Currency') }} {{ t('الأساسية') }}:</label>
             <select class="form-control" name="currency" aria-label="{{ t('Currency') }} {{ t('الأساسية') }}" id="f_currency" disabled>
-              <option value="AED" selected>{{ t('Dirham') }} {{ t('إماراتي') }} (AED)</option>
-              <option value="USD">{{ t('Dollar') }} {{ t('أمريكي') }} (USD)</option>
-              <option value="EUR">{{ t('Euro') }} (EUR)</option>
-              <option value="SAR">{{ t('Riyal') }} {{ t('سعودي') }} (SAR)</option>
+              {% for code, label in active_currencies() %}
+              <option value="{{ code }}" {% if (tenant_default_currency or 'ILS') == code %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
             </select>
           </div>
           

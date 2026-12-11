@@ -83,7 +83,7 @@
       <div class="small-box bg-dark">
         <div class="inner">
           <h3>{{ format_currency(report.liquidity.total_balance) }}</h3>
-          <p>{{ t('Total_3') }} (AED)</p>
+          <p>{{ t('Total_3') }} ({{ tenant_default_currency or 'ILS' }})</p>
         </div>
         <div class="icon"><i class="fas fa-wallet" aria-hidden="true"></i></div>
       </div>
@@ -105,7 +105,7 @@
                 <th>{{ t('Code_4') }}</th>
                 <th>{{ t('Name') }}</th>
                 <th>{{ t('Currency') }}</th>
-                <th class="text-right">{{ t('Balance') }} (AED)</th>
+                <th class="text-right">{{ t('Balance') }} ({{ tenant_default_currency or 'ILS' }})</th>
                 <th>{{ t('المصدر') }}</th>
               </tr>
             </thead>
@@ -147,7 +147,7 @@
               <tr>
                 <th>{{ t('الفئة') }}</th>
                 <th>{{ t('Count_2') }}</th>
-                <th class="text-right">{{ t('Amount') }} (AED)</th>
+                <th class="text-right">{{ t('Amount') }} ({{ tenant_default_currency or 'ILS' }})</th>
               </tr>
             </thead>
             <tbody>
@@ -180,7 +180,7 @@
               <tr>
                 <th>{{ t('الفئة') }}</th>
                 <th>{{ t('Count_2') }}</th>
-                <th class="text-right">{{ t('Amount') }} (AED)</th>
+                <th class="text-right">{{ t('Amount') }} ({{ tenant_default_currency or 'ILS' }})</th>
               </tr>
             </thead>
             <tbody>

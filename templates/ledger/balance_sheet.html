@@ -29,8 +29,7 @@
   <div class="erp-report-header">
     <h2>{{ t('Balance Sheet') }}</h2>
     <div class="erp-report-meta">
-      {{ date_to }}
-      {% if company_name_ar %} | {{ company_name_ar }}{% endif %}
+      {% if date_to %}{{ date_to }}{% if company_name_ar %} | {% endif %}{% endif %}{% if company_name_ar %}{{ company_name_ar }}{% endif %}
     </div>
   </div>
 

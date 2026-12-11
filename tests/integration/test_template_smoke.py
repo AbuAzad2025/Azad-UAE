@@ -79,6 +79,22 @@ class TestOwnerPanelTemplateSmoke:
         resp = owner_client.get(route, follow_redirects=True)
         assert resp.status_code in (200, 404, 403), f"{route} returned {resp.status_code}"
 
+    def test_currency_pages_offer_every_active_currency(self, owner_client):
+        """Regression: currency selects were hardcoded subsets (5 of 12 on the
+        platform settings, 8 on exchange rates) with AED defaults, so e.g. an
+        ILS-defaulted platform could not even pick BHD/KWD/OMR/QAR."""
+        settings_resp = owner_client.get("/owner/currency-settings")
+        assert settings_resp.status_code == 200
+        body = settings_resp.get_data(as_text=True)
+        for code in ("BHD", "KWD", "OMR", "QAR", "ILS"):
+            assert f'value="{code}"' in body, code
+
+        rates_resp = owner_client.get("/owner/exchange-rates")
+        assert rates_resp.status_code == 200
+        rates_body = rates_resp.get_data(as_text=True)
+        for code in ("BHD", "KWD", "OMR", "QAR"):
+            assert f'value="{code}"' in rates_body, code
+
     def test_audit_logs_filter_by_user_renders(self, owner_client, sample_owner, db_session):
         """Regression: posting the user filter crashed the audit page (500).
 

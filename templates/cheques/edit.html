@@ -98,12 +98,11 @@
         
         <div class="col-md-4">
           <div class="form-group">
-            <label><i class="fas fa-dollar-sign" aria-hidden="true"></i> {{ t('Currency') }}:</label>
-            <select name="currency" class="form-control" aria-label="{{ t('Currency') }}">
-              <option value="AED" {% if cheque.currency == 'AED' %}selected{% endif %}>AED - {{ t('Dirham') }} {{ t('إماراتي') }}</option>
-              <option value="USD" {% if cheque.currency == 'USD' %}selected{% endif %}>USD - {{ t('Dollar') }} {{ t('أمريكي') }}</option>
-              <option value="EUR" {% if cheque.currency == 'EUR' %}selected{% endif %}>EUR - {{ t('Euro') }}</option>
-              <option value="SAR" {% if cheque.currency == 'SAR' %}selected{% endif %}>SAR - {{ t('Riyal') }} {{ t('سعودي') }}</option>
+            <label for="currency"><i class="fas fa-dollar-sign" aria-hidden="true"></i> {{ t('Currency') }}:</label>
+            <select name="currency" id="currency" class="form-control" aria-label="{{ t('Currency') }}">
+              {% for code, label in active_currencies() %}
+              <option value="{{ code }}" {% if cheque.currency == code %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
             </select>
           </div>
         </div>

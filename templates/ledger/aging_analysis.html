@@ -42,7 +42,7 @@
     <form class="needs-validation form-inline" method="get" action="">
       <input type="hidden" name="type" value="{{ analysis_type }}" aria-label="type">
       <label class="ml-2 mr-2" for="input_as_of_date">{{ t('As_of_Date') }}</label>
-      <input type="date" name="as_of_date" class="form-control mr-3" value="{{ as_of_date }}" required id="input_as_of_date" aria-label="as of date">
+      <input type="date" name="as_of_date" class="form-control mr-3" value="{{ as_of_date }}" required id="input_as_of_date">
       <button type="submit" class="btn btn-primary">
         <i class="fas fa-filter mr-2" aria-hidden="true"></i>{{ t('View') }}
       </button>
@@ -225,7 +225,7 @@
 {% if (analysis_type == 'receivables' and not report.customers) or (analysis_type == 'payables' and not report.suppliers) %}
 <div class="alert alert-info text-center mt-3">
   <i class="fas fa-info-circle mr-2" aria-hidden="true"></i>
-  {{ t('No') }} {{ t('receivable') if analysis_type == 'receivables' else t('payable') }} {{ t('accounts currently') }}
+  {{ t('No_Receivable_Accounts_Currently') if analysis_type == 'receivables' else t('No_Payable_Accounts_Currently') }}
 </div>
 {% endif %}
 

@@ -1871,14 +1871,21 @@ class GLService:
         """
         labelled: dict[str, float] = {}
         used: set[str] = set()
+        try:
+            from flask_babel import get_locale
+
+            lang = str(get_locale() or "ar")[:2]
+        except Exception:
+            lang = "ar"
         for acc in accounts:
             debit, credit = balances.get(acc.id, (Decimal("0"), Decimal("0")))
             amount = (debit - credit) * normal
             if not amount:
                 continue
-            label = acc.name
+            name_ar = getattr(acc, "name_ar", None)
+            label = name_ar if lang != "en" and name_ar else acc.name
             if label in used:
-                label = f"{acc.name} ({acc.code})"
+                label = f"{label} ({acc.code})"
             used.add(label)
             labelled[label] = float(amount)
         return labelled

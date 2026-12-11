@@ -209,7 +209,7 @@ table.statement-table thead th {
               <th scope="col">{{ t('Currency') }}</th>
               <th scope="col">{{ t('exchange_rate') }}</th>
               <th scope="col" class="text-left">{{ t('Amount') }}</th>
-              <th scope="col" class="text-left">{{ t('Amount') }} (AED)</th>
+              <th scope="col" class="text-left">{{ t('Amount') }} ({{ tenant_default_currency or 'ILS' }})</th>
               <th scope="col" class="text-center">{{ t('Status') }}</th>
             </tr>
           </thead>
@@ -260,7 +260,7 @@ table.statement-table thead th {
               <th scope="col">{{ t('method') }}</th>
               <th scope="col">{{ t('Status') }}</th>
               <th scope="col">{{ t('History') }} {{ t('Due') }}/{{ t('Exchange') }}</th>
-              <th scope="col" class="text-left">{{ t('Amount') }} (AED)</th>
+              <th scope="col" class="text-left">{{ t('Amount') }} ({{ tenant_default_currency or 'ILS' }})</th>
               <th scope="col">{{ t('Notes') }}</th>
             </tr>
           </thead>

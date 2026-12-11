@@ -418,10 +418,9 @@
           <div class="form-group col-md-6 mb-2">
             <label for="posCustomerCurrency">{{ _('العملة الافتراضية') }}</label>
             <select id="posCustomerCurrency" class="form-control">
-              <option value="AED">{{ _('درهم إماراتي') }}</option>
-              <option value="USD">{{ _('دولار أمريكي') }}</option>
-              <option value="EUR">{{ _('يورو') }}</option>
-              <option value="ILS">{{ _('شيقل إسرائيلي') }}</option>
+              {% for code, label in active_currencies() %}
+              <option value="{{ code }}" {% if (tenant_default_currency or 'ILS') == code %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
             </select>
           </div>
         </div>

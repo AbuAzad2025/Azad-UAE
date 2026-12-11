@@ -62,11 +62,8 @@
             </div>
             <div class="col-md-6">
               <label class="form-label fw-semibold" for="f_default_currency">{{ t('Default_Currency') }}</label>
-              <select name="default_currency" class="form-select" aria-label="default currency" id="f_default_currency">
-                <option value="AED" {% if tenant.default_currency == 'AED' %}selected{% endif %}>{{ t('AED_Description') }}</option>
-                <option value="ILS" {% if tenant.default_currency == 'ILS' %}selected{% endif %}>ILS - {{ t('Shekel') }}</option>
-                <option value="USD" {% if tenant.default_currency == 'USD' %}selected{% endif %}>USD - {{ t('Dollar') }}</option>
-              </select>
+              {% from 'macros/currency_options.html' import currency_select %}
+              {{ currency_select(name='default_currency', id='f_default_currency', default_code=tenant.default_currency, extra_classes='form-select') }}
             </div>
             <div class="col-12">
               <label class="form-label fw-semibold" for="f_address_ar">{{ t('Address_Arabic') }}</label>

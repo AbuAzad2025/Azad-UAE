@@ -239,7 +239,7 @@ function addLine() {
   row.innerHTML = `
     <td class="text-center">${lineCounter + 1}</td>
     <td>
-      <select name="line_${lineCounter}_account" class="form-control account-select" required aria-label="line ${lineCounter} account">
+      <select name="line_${lineCounter}_account" class="form-control account-select" required aria-label="{{ t('Account') }} ${lineCounter}">
         <option value="">{{ t('None') }}</option>
         ${accounts.map(acc => `<option value="${accEsc(acc.code)}">${accEsc(acc.full_name)}</option>`).join('')}
       </select>
@@ -250,14 +250,14 @@ function addLine() {
     </td>
     <td>
       <input type="number" name="line_${lineCounter}_debit" class="form-control text-center debit-input" 
-             step="0.001" min="0" value="0" aria-label="line ${lineCounter} debit">
+             step="0.001" min="0" value="0" aria-label="{{ t('Debit') }} ${lineCounter}">
     </td>
   <td>
     <input type="number" name="line_${lineCounter}_credit" class="form-control text-center credit-input" 
-            step="0.001" min="0" value="0" aria-label="line ${lineCounter} credit">
+            step="0.001" min="0" value="0" aria-label="{{ t('Credit') }} ${lineCounter}">
   </td>
   <td>
-    <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete-line" title="{{ t('Delete_Line') }}">
+    <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete-line" title="{{ t('Delete_Line') }}" aria-label="{{ t('Delete_Line') }}">
       <i class="fas fa-trash" aria-hidden="true"></i>
     </button>
   </td>
@@ -417,7 +417,7 @@ function addLineWithData(accountCode, accountName, debit, credit) {
   row.innerHTML = `
     <td class="text-center">${lineCounter + 1}</td>
     <td>
-      <select name="line_${lineCounter}_account" class="form-control account-select" required aria-label="line ${lineCounter} account">
+      <select name="line_${lineCounter}_account" class="form-control account-select" required aria-label="{{ t('Account') }} ${lineCounter}">
         <option value="">{{ t('None') }}</option>
         ${accounts.map(acc => `<option value="${accEsc(acc.code)}" ${acc.code === accountCode ? 'selected' : ''}>${accEsc(acc.full_name)}</option>`).join('')}
       </select>
@@ -428,11 +428,11 @@ function addLineWithData(accountCode, accountName, debit, credit) {
     </td>
     <td>
       <input type="number" name="line_${lineCounter}_debit" class="form-control text-center debit-input" 
-             step="0.001" min="0" value="${debit}" aria-label="line ${lineCounter} debit">
+             step="0.001" min="0" value="${debit}" aria-label="{{ t('Debit') }} ${lineCounter}">
     </td>
     <td>
       <input type="number" name="line_${lineCounter}_credit" class="form-control text-center credit-input" 
-             step="0.001" min="0" value="${credit}" aria-label="line ${lineCounter} credit">
+             step="0.001" min="0" value="${credit}" aria-label="{{ t('Credit') }} ${lineCounter}">
     </td>
   `;
   tbody.appendChild(row);

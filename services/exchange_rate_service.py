@@ -52,8 +52,8 @@ class ExchangeRateService:
     _display_cache: dict[str, Any] = {}
     _display_cache_ttl: int = 43200  # 12 hours default for display
 
-    # Supported display currencies
-    DISPLAY_CURRENCIES = ("USD", "ILS", "JOD", "EUR", "AED", "SAR", "EGP", "GBP")
+    # Supported display currencies (mirrors the active rows of the currencies table)
+    DISPLAY_CURRENCIES = ("USD", "ILS", "JOD", "EUR", "AED", "SAR", "EGP", "GBP", "QAR", "KWD", "BHD", "OMR")
 
     # Static fallback for display (never used in accounting)
     DISPLAY_FALLBACK = {
@@ -65,6 +65,10 @@ class ExchangeRateService:
         "SAR": 3.75,
         "EGP": 50.5,
         "GBP": 0.79,
+        "QAR": 3.64,
+        "KWD": 0.31,
+        "BHD": 0.38,
+        "OMR": 0.38,
     }
 
     CURRENCY_NAMES_AR = {
@@ -76,6 +80,10 @@ class ExchangeRateService:
         "SAR": gettext("ريال سعودي"),
         "EGP": gettext("جنيه مصري"),
         "GBP": gettext("جنيه إسترليني"),
+        "QAR": gettext("ريال قطري"),
+        "KWD": gettext("دينار كويتي"),
+        "BHD": gettext("دينار بحريني"),
+        "OMR": gettext("ريال عماني"),
     }
 
     CURRENCY_SYMBOLS = {
@@ -87,6 +95,10 @@ class ExchangeRateService:
         "SAR": "ر.س",
         "EGP": "ج.م",
         "GBP": "£",
+        "QAR": "ر.ق",
+        "KWD": "د.ك",
+        "BHD": "د.ب",
+        "OMR": "ر.ع",
     }
 
     @staticmethod

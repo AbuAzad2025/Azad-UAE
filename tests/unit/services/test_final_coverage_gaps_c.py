@@ -855,6 +855,15 @@ class TestGLServiceRemaining:
         result = GLService._labelled_balances([first, second], balances, 1)
         assert result == {"Cash": 1.0, "Cash (1110)": 2.0}
 
+    def test_labelled_balances_prefers_arabic_name_in_arabic_locale(self):
+        """Statement labels follow the UI language (name_ar unless English)."""
+        from services.gl_service import GLService
+
+        acc = SimpleNamespace(id=1, name="Cash", name_ar="النقدية", code="1100")
+        result = GLService._labelled_balances([acc], {1: (Decimal("3"), Decimal("0"))}, 1)
+        # TestConfig locale is Arabic, so the Arabic account name wins.
+        assert result == {"النقدية": 3.0}
+
     def test_close_fiscal_year_is_idempotent(self, mocker):
         """Line 2089 — a prior closing entry refuses a second close."""
         from models.gl import GLJournalEntry

@@ -151,10 +151,9 @@
           <div class="form-group">
             <label for="supplier_preferred_currency">{{ t('preferred_currency') }}</label>
             <select name="preferred_currency" class="form-control" id="supplier_preferred_currency">
-              <option value="AED" {% if supplier.preferred_currency == 'AED' %}selected{% endif %}>AED - {{ t('Dirham') }}</option>
-              <option value="USD" {% if supplier.preferred_currency == 'USD' %}selected{% endif %}>USD - {{ t('Dollar') }}</option>
-              <option value="EUR" {% if supplier.preferred_currency == 'EUR' %}selected{% endif %}>EUR - {{ t('Euro') }}</option>
-              <option value="SAR" {% if supplier.preferred_currency == 'SAR' %}selected{% endif %}>SAR - {{ t('Riyal') }}</option>
+              {% for code, label in active_currencies() %}
+              <option value="{{ code }}" {% if supplier.preferred_currency == code %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
             </select>
           </div>
         </div>

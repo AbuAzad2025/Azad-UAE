@@ -96,10 +96,9 @@
                 <div class="form-group">
                   <label for="input_currency">{{ t('Currency') }}</label>
                   <select name="currency" class="form-control" id="input_currency" aria-label="{{ t('Currency') }}">
-                    <option value="AED" {% if account.currency == 'AED' %}selected{% endif %}>{{ t('Dirham') }} {{ t('إماراتي') }} (AED)</option>
-                    <option value="USD" {% if account.currency == 'USD' %}selected{% endif %}>{{ t('Dollar') }} {{ t('أمريكي') }} (USD)</option>
-                    <option value="EUR" {% if account.currency == 'EUR' %}selected{% endif %}>{{ t('Euro') }} (EUR)</option>
-                    <option value="SAR" {% if account.currency == 'SAR' %}selected{% endif %}>{{ t('Riyal') }} {{ t('سعودي') }} (SAR)</option>
+                    {% for code, label in active_currencies() %}
+                    <option value="{{ code }}" {% if account.currency == code %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
                   </select>
                 </div>
               </div>

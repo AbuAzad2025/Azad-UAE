@@ -49,12 +49,10 @@
 
           <div class="form-group">
             <label for="input_default_currency">{{ t('Default_Currency') }}</label>
-            <select name="default_currency" id="input_default_currency" class="form-control" aria-label="default currency">
-              <option value="AED" {{ 'selected' if (settings.default_currency|default('AED')) == 'AED' }}>AED - {{ t('AED_UAE_Dirham') }}</option>
-              <option value="USD" {{ 'selected' if (settings.default_currency|default('AED')) == 'USD' }}>USD - {{ t('USD_US_Dollar') }}</option>
-              <option value="EUR" {{ 'selected' if (settings.default_currency|default('AED')) == 'EUR' }}>EUR - {{ t('Euro') }}</option>
-              <option value="SAR" {{ 'selected' if (settings.default_currency|default('AED')) == 'SAR' }}>SAR - {{ t('SAR_Saudi_Riyal') }}</option>
-              <option value="ILS" {{ 'selected' if (settings.default_currency|default('AED')) == 'ILS' }}>ILS - {{ t('ILS_Israeli_Shekel') }}</option>
+            <select name="default_currency" id="input_default_currency" class="form-control">
+              {% for code, label in active_currencies() %}
+              <option value="{{ code }}" {{ 'selected' if (settings.default_currency|default('AED')) == code }}>{{ label }}</option>
+              {% endfor %}
             </select>
           </div>
 
@@ -64,7 +62,7 @@
                      class="custom-control-input"
                      id="auto_update"
                      name="auto_update_rates"
-                     {% if settings.auto_update_rates|default(false) %}checked{% endif %} aria-label="auto update rates">
+                     {% if settings.auto_update_rates|default(false) %}checked{% endif %}>
               <label class="custom-control-label" for="auto_update">
                 {{ t('Auto_Update_Exchange_Rates') }}
               </label>
