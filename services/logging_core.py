@@ -2298,16 +2298,18 @@ class LoggingCore:
             users = users.filter(User.tenant_id == tenant_id)
         active_users = users.all()
 
-        if tenant_id is None:
-            recent_sales = []
-        else:
-            recent_sales = Sale.query.filter(
-                Sale.created_at >= datetime.now(UTC) - timedelta(hours=24),
-                Sale.tenant_id == tenant_id,
-            )
-            if branch_id is not None:
-                recent_sales = recent_sales.filter(Sale.branch_id == branch_id)
-            recent_sales = recent_sales.order_by(Sale.created_at.desc()).limit(20).all()
+        # Sales window is platform-wide when no tenant is given (the owner
+        # activity monitor): the count must come from its own COUNT query —
+        # deriving it from the capped list understated it, and the old
+        # tenant_id=None branch returned no sales at all, pinning the
+        # owner's "Today Sales" tile at a permanent zero.
+        sales_query = Sale.query.filter(Sale.created_at >= datetime.now(UTC) - timedelta(hours=24))
+        if tenant_id is not None:
+            sales_query = sales_query.filter(Sale.tenant_id == tenant_id)
+        if branch_id is not None:
+            sales_query = sales_query.filter(Sale.branch_id == branch_id)
+        today_sales_count = sales_query.count()
+        recent_sales = sales_query.order_by(Sale.created_at.desc()).limit(20).all()
 
         return {
             "recent_audits": recent_audits,
@@ -2315,7 +2317,7 @@ class LoggingCore:
             "recent_sales": recent_sales,
             "stats": {
                 "active_now": len(active_users),
-                "today_sales": len(recent_sales),
+                "today_sales": today_sales_count,
                 "recent_actions": len(recent_audits),
             },
         }

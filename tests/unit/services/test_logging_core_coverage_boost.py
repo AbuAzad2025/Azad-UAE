@@ -689,13 +689,18 @@ class TestRemainingLoggingBranches:
         users.all.return_value = [MagicMock()]
         sales = MagicMock()
         sales.filter.return_value = sales
+        sales.count.return_value = 2
         sales.order_by.return_value.limit.return_value.all.return_value = [MagicMock(), MagicMock()]
         with (
             patch.object(AuditLog, "query", audits),
             patch.object(User, "query", users),
             patch.object(Sale, "query", sales),
         ):
-            assert lc.LoggingCore.get_activity_context(None)["recent_sales"] == []
+            # Platform-wide (tenant_id=None) still reports real sales: the
+            # owner tile must not be pinned at zero by an empty list branch.
+            platform_ctx = lc.LoggingCore.get_activity_context(None)
+            assert len(platform_ctx["recent_sales"]) == 2
+            assert platform_ctx["stats"]["today_sales"] == 2
             ctx = lc.LoggingCore.get_activity_context(1, branch_id=3)
             assert ctx["stats"]["today_sales"] == 2 and ctx["stats"]["active_now"] == 1
             assert sales.filter.call_count >= 2

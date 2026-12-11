@@ -104,9 +104,27 @@
             <tbody>
               {% for audit in recent_audits|default([]) %}
               <tr>
-                <td><span class="badge badge-primary">{{ audit.action|default('') }}</span></td>
-                <td>{{ audit.user.username if audit.user else 'System' }}</td>
-                <td>{{ audit.created_at.strftime('%H:%M') if audit.created_at else '-' }}</td>
+                <td>
+                  {% if audit.action == 'create' %}
+                  <span class="badge badge-success"><i class="fas fa-plus-circle mr-1" aria-hidden="true"></i>{{ t('Create') }}</span>
+                  {% elif audit.action == 'update' %}
+                  <span class="badge badge-warning"><i class="fas fa-edit mr-1" aria-hidden="true"></i>{{ t('Edit') }}</span>
+                  {% elif audit.action == 'delete' %}
+                  <span class="badge badge-danger"><i class="fas fa-trash-alt mr-1" aria-hidden="true"></i>{{ t('Delete') }}</span>
+                  {% elif audit.action == 'archive' %}
+                  <span class="badge badge-secondary"><i class="fas fa-archive mr-1" aria-hidden="true"></i>{{ t('Archive') }}</span>
+                  {% elif audit.action == 'restore' %}
+                  <span class="badge badge-info"><i class="fas fa-undo mr-1" aria-hidden="true"></i>{{ t('Restore') }}</span>
+                  {% elif audit.action == 'login' %}
+                  <span class="badge badge-primary"><i class="fas fa-sign-in-alt mr-1" aria-hidden="true"></i>{{ t('Sign In') }}</span>
+                  {% elif audit.action == 'logout' %}
+                  <span class="badge badge-dark"><i class="fas fa-sign-out-alt mr-1" aria-hidden="true"></i>{{ t('Logout') }}</span>
+                  {% else %}
+                  <span class="badge badge-light"><i class="fas fa-question mr-1" aria-hidden="true"></i>{{ audit.action|default('')|replace('_', ' ') }}</span>
+                  {% endif %}
+                </td>
+                <td>{{ audit.user.username if audit.user else t('System') }}</td>
+                <td>{{ audit.created_at.strftime('%Y-%m-%d %H:%M') if audit.created_at else '-' }}</td>
               </tr>
               {% else %}
               <tr><td colspan="3" class="text-center text-muted">{{ t('No_Audit_Logs') }}</td></tr>
