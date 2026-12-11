@@ -315,7 +315,7 @@ function updatePartyList() {
   }
 }
 
-const TENANT_BASE_CURRENCY = {{ tenant_default_currency|tojson }} || {{ tenant_currency_symbol|tojson }} || 'AED';
+const TENANT_BASE_CURRENCY = {{ tenant_default_currency|tojson }} || {{ tenant_currency_symbol|tojson }} || 'ILS';
 
 async function loadVoucherRate() {
   const currency = $('#currency').val() || TENANT_BASE_CURRENCY;

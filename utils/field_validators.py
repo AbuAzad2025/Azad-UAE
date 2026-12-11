@@ -49,7 +49,7 @@ def validate_currency_code(value: str | None, *, field_label: str = "currency") 
         raise FieldValidationError(f"{field_label}: العملة مطلوبة.")
     code = str(value).strip().upper()
     if not _CURRENCY_RE.match(code):
-        raise FieldValidationError(f"{field_label}: يجب أن تكون رمز ISO من 3 أحرف (مثل AED).")
+        raise FieldValidationError(f"{field_label}: يجب أن تكون رمز ISO من 3 أحرف (مثل ILS).")
     return code
 
 

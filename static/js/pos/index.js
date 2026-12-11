@@ -254,7 +254,7 @@ qs("#addCustomerBtn")?.addEventListener("click", () => {
 	const type = qs("#posCustomerType");
 	if (type) type.value = "regular";
 	const currency = qs("#posCustomerCurrency");
-	if (currency) currency.value = "AED";
+	if (currency) currency.value = "ILS";
 	const err = qs("#posCustomerError");
 	if (err) {
 		err.textContent = "";
@@ -277,7 +277,7 @@ qs("#posCustomerConfirm")?.addEventListener("click", async () => {
 				name,
 				name_ar: val("posCustomerNameAr"),
 				customer_type: val("posCustomerType") || "regular",
-				preferred_currency: val("posCustomerCurrency") || "AED",
+				preferred_currency: val("posCustomerCurrency") || "ILS",
 				phone: val("posCustomerPhone"),
 				email: val("posCustomerEmail"),
 				tax_number: val("posCustomerTax"),

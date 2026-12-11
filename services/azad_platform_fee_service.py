@@ -13,6 +13,7 @@ from models import AzadPlatformFee
 from models.payment_vault import PaymentTransaction, PaymentVault
 from services.gl_posting import post_or_fail
 from services.gl_service import GLService
+from utils.currency_utils import resolve_tenant_base_currency
 from utils.db_safety import atomic_transaction
 from utils.gl_reference_types import GLRef
 from utils.tax_settings import _resolve_main_branch
@@ -335,7 +336,9 @@ class AzadPlatformFeeService:
                     ),
                     "concept_code": "BANK" if payment_method == "bank" else "CASH",
                     "credit": total,
-                    "description": gettext(f"دفع رسوم منصة أزاد — {total} AED"),
+                    "description": gettext(
+                        f"دفع رسوم منصة أزاد — {total} {resolve_tenant_base_currency(tenant_id=tid)}"
+                    ),
                 },
             ]
             settlement_day = getattr(settlement_date, "date", lambda: settlement_date)()
@@ -442,23 +445,35 @@ class AzadPlatformFeeService:
         # confirmation, not when the fee merely accrues. Both legs carry a key
         # derived from the fee id, so a retried confirmation cannot double-post.
         AzadPlatformFeeService._post_confirmation_entries(fees)
-        # Every vault report sums amount_usd as USD. Writing the AED total
-        # there inflated reported platform revenue by the AED/USD factor.
+        # Every vault report sums amount_usd as USD. Each fee was accrued in
+        # its tenant's base currency (stored in the legacy fee_amount_aed
+        # field), so convert fee by fee from that base instead of assuming AED.
         from services.exchange_rate_service import ExchangeRateService
         from utils.currency_utils import convert_and_quantize_aed
 
-        rate_info = ExchangeRateService.resolve_exchange_rate_for_transaction("AED", "USD")
-        usd_rate = Decimal(str((rate_info or {}).get("rate") or 0))
-        if usd_rate <= 0:
-            raise ValueError("Cannot record payout: no valid AED→USD exchange rate is available.")
-        amount_usd = convert_and_quantize_aed(total_aed, "AED", usd_rate, base_currency="USD")
+        amount_usd = Decimal("0")
+        for fee in fees:
+            fee_amount = Decimal(str(fee.fee_amount_aed or 0))
+            if fee_amount <= 0:
+                continue
+            source_currency = resolve_tenant_base_currency(tenant_id=fee.tenant_id)
+            if source_currency == "USD":
+                usd_rate = Decimal("1")
+            else:
+                rate_info = ExchangeRateService.resolve_exchange_rate_for_transaction(source_currency, "USD")
+                usd_rate = Decimal(str((rate_info or {}).get("rate") or 0))
+            if usd_rate <= 0:
+                raise ValueError(
+                    f"Cannot record payout: no valid {source_currency}→USD exchange rate is available."
+                )
+            amount_usd += convert_and_quantize_aed(fee_amount, source_currency, usd_rate, base_currency="USD")
         txn_id = f"PLATFORM-SETTLE-{generate_number('SETT', PaymentTransaction, 'transaction_id')}"
         txn = PaymentTransaction(
             tenant_id=None,
             transaction_id=txn_id,
             amount_usd=amount_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-            amount_crypto=total_aed.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-            crypto_currency="AED",
+            amount_crypto=amount_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            crypto_currency="USD",
             payment_status="completed",
             payment_method="bank",
             customer_name="Azad Platform Settlements",
@@ -493,4 +508,5 @@ class AzadPlatformFeeService:
             "transaction_id": txn_id,
             "count": len(fees),
             "total_aed": total_aed.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP),
+            "total_usd": amount_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
         }

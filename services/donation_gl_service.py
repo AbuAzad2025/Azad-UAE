@@ -263,7 +263,7 @@ class DonationGLService:
             )
             donation.gl_posted = True
             db.session.flush()
-            current_app.logger.info(f"Donation GL posted: #{donation.id} AED {amount_aed}")
+            current_app.logger.info(f"Donation GL posted: #{donation.id} {base_currency} {amount_aed}")
             return True
         except Exception as exc:
             current_app.logger.error(f"Donation GL failed #{donation.id}: {exc}")

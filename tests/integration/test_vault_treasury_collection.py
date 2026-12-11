@@ -240,10 +240,11 @@ class TestFeeCollectionReal:
             receipt = mine[0]
             assert receipt.tenant_id is None
             assert receipt.payment_status == "completed"
-            # fee_amount_aed is AED; the vault's amount_usd column must hold a
-            # real USD conversion, while the AED figure is preserved separately.
-            assert receipt.crypto_currency == "AED"
-            assert receipt.amount_crypto == Decimal("10.00")
+            # Fees accrue in the tenant base currency (ILS here, stored in the
+            # legacy fee_amount_aed field); the vault receipt records the USD
+            # conversion, which is what vault reports sum.
+            assert receipt.crypto_currency == "USD"
+            assert receipt.amount_crypto == receipt.amount_usd
             assert receipt.amount_usd is not None and Decimal("0") < receipt.amount_usd < Decimal("10.00")
 
 

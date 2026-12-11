@@ -328,7 +328,7 @@ class DocumentGenerator:
             for sale in sales:
                 balance += sale.total_amount
                 statement_content += f"""  # noqa: E501
-            ║ {sale.created_at.strftime("%Y-%m-%d")} | فاتورة #{sale.id} | {sale.total_amount:8.2f} {sale.currency} | الرصيد: {balance:8.2f} AED ║"""
+            ║ {sale.created_at.strftime("%Y-%m-%d")} | فاتورة #{sale.id} | {sale.total_amount:8.2f} {sale.currency} | الرصيد: {balance:8.2f} {_base} ║"""
 
                 # المدفوعات
                 for payment in sale.payments:

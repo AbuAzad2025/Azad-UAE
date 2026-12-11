@@ -44,7 +44,7 @@
 
         <h3>{{ "{:,.0f}".format(month_sales_amount|default(0)) }}</h3>
 
-        <p>{{ t('Month_Sales') }} ({{ tenant.get_base_currency if tenant else 'AED' }})</p>
+        <p>{{ t('Month_Sales') }} ({{ tenant.get_base_currency if tenant else 'ILS' }})</p>
 
       </div>
 
@@ -112,7 +112,7 @@
 
         <h3>{{ "{:,.0f}".format(month_cogs|default(0)) }}</h3>
 
-        <p>{{ t('COGS') }} ({{ tenant.get_base_currency if tenant else 'AED' }})</p>
+        <p>{{ t('COGS') }} ({{ tenant.get_base_currency if tenant else 'ILS' }})</p>
 
       </div>
 
@@ -128,7 +128,7 @@
 
         <h3>{{ "{:,.0f}".format(month_commissions|default(0)) }}</h3>
 
-        <p>{{ t('Monthly_Commissions') }} ({{ tenant.get_base_currency if tenant else 'AED' }})</p>
+        <p>{{ t('Monthly_Commissions') }} ({{ tenant.get_base_currency if tenant else 'ILS' }})</p>
 
       </div>
 
@@ -144,7 +144,7 @@
 
         <h3>{{ "{:,.0f}".format(month_net_profit|default(0)) }}</h3>
 
-        <p>{{ t('Net_Profit') }} ({{ tenant.get_base_currency if tenant else 'AED' }})</p>
+        <p>{{ t('Net_Profit') }} ({{ tenant.get_base_currency if tenant else 'ILS' }})</p>
 
       </div>
 

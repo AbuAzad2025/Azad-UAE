@@ -328,12 +328,12 @@ def _pos_register_context():
         w for w in get_accessible_warehouses(current_user) if w.is_active and w.warehouse_type != w.TYPE_ONLINE
     ]
     tenant = Tenant.get_current(user=current_user)
-    tenant_default_currency = resolve_default_currency(tenant) if tenant else "AED"
+    tenant_default_currency = resolve_default_currency(tenant) if tenant else "ILS"
     # Symbol for display (e.g. AED -> د.إ), code is kept in tenant_default_currency
     try:
-        symbol = get_currency_symbol(tenant_default_currency) or tenant_default_currency or "AED"
+        symbol = get_currency_symbol(tenant_default_currency) or tenant_default_currency or "ILS"
     except Exception:
-        symbol = tenant_default_currency or "AED"
+        symbol = tenant_default_currency or "ILS"
     branch_id = get_active_branch_id()
     # Header identity used by the register template. All read-only data.
     from utils.branching import get_active_branch
@@ -1123,10 +1123,13 @@ def api_terminal_connection_token():
 def api_terminal_payment_intent():
     """Create a card_present PaymentIntent for reader collection."""
     from services import pos_terminal_service
+    from utils.currency_utils import resolve_tenant_base_currency
 
     payload = request.get_json(silent=True) or {}
     amount = payload.get("amount")
-    currency = (payload.get("currency") or "AED").strip() or "AED"
+    currency = (
+        payload.get("currency") or resolve_tenant_base_currency(tenant_id=get_active_tenant_id(current_user))
+    ).strip() or "ILS"
     try:
         intent = pos_terminal_service.create_terminal_payment_intent(
             amount,

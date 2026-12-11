@@ -25,7 +25,11 @@ from services.logging_core import LoggingCore
 from services.supplier_service import SupplierService
 from utils.api_response import success_response
 from utils.branching import should_show_all_branch_columns
-from utils.currency_utils import get_system_default_currency, resolve_default_currency
+from utils.currency_utils import (
+    get_system_default_currency,
+    resolve_default_currency,
+    resolve_tenant_base_currency,
+)
 from utils.db_safety import atomic_transaction
 from utils.decorators import admin_required, branch_scope_id, permission_required
 from utils.error_messages import ErrorMessages, safe_error
@@ -456,6 +460,7 @@ def statement(**kwargs):
         date_from, date_to = date_to, date_from
 
     tid = get_active_tenant_id(current_user)
+    _statement_base_currency = resolve_tenant_base_currency(tenant_id=tid)
     purchases_q = supplier.purchases.filter_by(status="confirmed", tenant_id=tid)
     # Include both outgoing payments (credit) and incoming refunds (debit) so
     # the statement balance matches the supplier's ledger balance.
@@ -512,7 +517,7 @@ def statement(**kwargs):
                 "debit": float(p.base_amount or 0),
                 "credit": 0,
                 "balance": 0,
-                "currency": p.currency or "AED",
+                "currency": p.currency or _statement_base_currency,
                 "exchange_rate": float(p.exchange_rate or 1),
                 "description": gettext("فاتورة شراء"),
                 "amount": float(p.total_amount or 0),
@@ -529,7 +534,7 @@ def statement(**kwargs):
                 "debit": base_amount,
                 "credit": 0,
                 "balance": 0,
-                "currency": mo.currency or "AED",
+                "currency": mo.currency or _statement_base_currency,
                 "exchange_rate": float(mo.exchange_rate or 1),
                 "description": gettext("فاتورة شراء قطع صيانة"),
                 "amount": float(mo.total_amount or 0),
@@ -554,7 +559,7 @@ def statement(**kwargs):
                 "debit": (pm_amount if affects_balance else 0) if is_refund else 0,
                 "credit": 0 if is_refund else (pm_amount if affects_balance else 0),
                 "balance": 0,
-                "currency": pm.currency or "AED",
+                "currency": pm.currency or _statement_base_currency,
                 "exchange_rate": float(pm.exchange_rate or 1),
                 "description": (
                     gettext(f"استرداد من المورد - {pm.payment_method}")
@@ -585,7 +590,7 @@ def statement(**kwargs):
                 "debit": 0,
                 "credit": float(pr.amount_aed or 0),
                 "balance": 0,
-                "currency": pr.currency or "AED",
+                "currency": pr.currency or _statement_base_currency,
                 "exchange_rate": float(pr.exchange_rate or 1),
                 "description": gettext("مرتجع مشتريات"),
                 "amount": float(pr.total_amount or 0),
@@ -616,7 +621,7 @@ def statement(**kwargs):
                 "debit": 0,
                 "credit": 0,
                 "balance": opening_balance,
-                "currency": "AED",
+                "currency": _statement_base_currency,
                 "exchange_rate": 1,
                 "description": gettext("الرصيد الافتتاحي"),
             },

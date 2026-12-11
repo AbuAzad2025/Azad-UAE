@@ -1710,7 +1710,7 @@ class PaymentService:
 
     @staticmethod
     def get_confirmed_purchase_paid_total(purchase_id, tenant_id):
-        """Sum of confirmed AED payments booked against a purchase (0 when none)."""
+        """Sum of confirmed base-currency payments booked against a purchase (0 when none)."""
         from sqlalchemy import func
 
         from models import Payment

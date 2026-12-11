@@ -388,6 +388,7 @@ class SystemIntegrator:
         try:
             from extensions import db
             from models import Payment, Sale
+            from utils.currency_utils import resolve_tenant_base_currency
 
             tid = _active_tid()
             base_sale_q = db.session.query(db.func.sum(Sale.total_amount))
@@ -416,7 +417,7 @@ class SystemIntegrator:
                     "today_sales": float(today_sales),
                     "today_payments": float(today_payments),
                     "monthly_sales": float(monthly_sales),
-                    "currency": "AED",
+                    "currency": resolve_tenant_base_currency(tenant_id=tid),
                 },
             }
 

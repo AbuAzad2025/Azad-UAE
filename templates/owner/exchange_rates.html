@@ -42,7 +42,7 @@
                 <label for="f_to_currency">{{ t('To_Currency') }}</label>
                 <select name="to_currency" class="form-control" required aria-label="{{ t('To_Currency') }}" id="f_to_currency">
                   {% for c in currencies|default([]) %}
-                  <option value="{{ c }}" {{ 'selected' if c == 'AED' }}>{{ c }}</option>
+                  <option value="{{ c }}" {{ 'selected' if c == 'ILS' }}>{{ c }}</option>
                   {% endfor %}
                 </select>
               </div>

@@ -21,7 +21,7 @@ class LocalizationStrategy(ABC):
     country_code: str = "XX"
     country_name: str = "Unknown"
     default_vat_rate: Decimal = Decimal("0")
-    currency: str = "AED"
+    currency: str = "ILS"
     supports_wps: bool = False
     supports_qr: bool = False
     zatca_phase: int = 0

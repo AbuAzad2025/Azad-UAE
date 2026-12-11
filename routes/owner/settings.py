@@ -951,7 +951,7 @@ def preview_invoice(template):
         name = gettext("عميل تجريبي")
         phone = "0501234567"
         email = "customer@example.com"
-        address = gettext("دبي - الإمارات العربية المتحدة")
+        address = gettext("فلسطين")
 
     class SampleSeller:
         full_name = gettext("البائع التجريبي")
@@ -963,7 +963,7 @@ def preview_invoice(template):
     class SampleBranch:
         name = gettext("الفرع الرئيسي")
         code = "BR01"
-        address = gettext("دبي - شارع الشيخ زايد")
+        address = gettext("فلسطين - الشارع الرئيسي")
 
     class SampleProduct:
         name = gettext("منتج تجريبي")
@@ -984,7 +984,7 @@ def preview_invoice(template):
             self.payment_method = "cheque"
             self.cheque_number = "123456"
             self.cheque_date = datetime.now().date()
-            self.bank_name = gettext("بنك الإمارات دبي الوطني")
+            self.bank_name = gettext("بنك فلسطين")
             self.reference_number = "REF-001"
 
     class SampleSale:
@@ -1072,7 +1072,7 @@ def preview_receipt(template):
         name = gettext("عميل تجريبي")
         phone = "0501234567"
         email = "customer@example.com"
-        address = gettext("دبي - الإمارات")
+        address = gettext("فلسطين")
 
     class SampleUser:
         full_name = gettext("المحصل التجريبي")
@@ -1084,7 +1084,7 @@ def preview_receipt(template):
     class SampleBranch:
         name = gettext("الفرع الرئيسي")
         code = "BR01"
-        address = gettext("دبي - شارع الشيخ زايد")
+        address = gettext("فلسطين - الشارع الرئيسي")
 
     class SampleSale:
         sale_number = "S-2025-0001"
@@ -1107,7 +1107,7 @@ def preview_receipt(template):
         payment_method = "cheque"
         cheque_number = "789456"
         cheque_date = datetime.now().date()
-        bank_name = gettext("بنك الإمارات دبي الوطني")
+        bank_name = gettext("بنك فلسطين")
         reference_number = "REF-2025-001"
         notes = gettext("تسديد ذمم فواتير سابقة - دفعة من مبيعات شهر أكتوبر 2025")
         allocations = [

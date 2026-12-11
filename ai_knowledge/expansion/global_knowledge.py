@@ -30,7 +30,7 @@ class GlobalKnowledgeConnector:
             ],
             "market_data": [
                 "https://api.coinbase.com/v2/exchange-rates",
-                "https://api.exchangerate-api.com/v4/latest/AED",
+                "https://api.exchangerate-api.com/v4/latest/ILS",
                 "https://api.fixer.io/latest",
             ],
         }
@@ -153,14 +153,14 @@ class GlobalKnowledgeConnector:
         """جلب أسعار العملات العالمية"""
         try:
             # استخدام API حقيقي لأسعار العملات
-            response = requests.get("https://api.exchangerate-api.com/v4/latest/AED", timeout=10)
+            response = requests.get("https://api.exchangerate-api.com/v4/latest/ILS", timeout=10)
 
             if response.status_code == 200:
                 data = response.json()
                 return {
                     "success": True,
                     "data": {
-                        "base_currency": "AED",
+                        "base_currency": "ILS",
                         "rates": data.get("rates", {}),
                         "last_updated": data.get("date", datetime.now().strftime("%Y-%m-%d")),
                     },
@@ -172,7 +172,7 @@ class GlobalKnowledgeConnector:
                 return {
                     "success": True,
                     "data": {
-                        "base_currency": "AED",
+                        "base_currency": "ILS",
                         "rates": {
                             "USD": 0.27,
                             "EUR": 0.25,

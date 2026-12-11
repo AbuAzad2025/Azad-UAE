@@ -21,7 +21,7 @@ from utils.tenant_branding import branding_path_warnings, resolve_tenant_brandin
 
 # Platform-level monthly price per subscription plan (telemetry only, not
 # tenant business data). Used to derive indicative MRR for the owner plane.
-_PLAN_MONTHLY_PRICE_AED = {
+_PLAN_MONTHLY_PRICE_USD = {
     # Slugs that actually exist in DEFAULT_PACKAGES. Owner-created packages
     # override these at runtime; the map is only a fallback for a tenant whose
     # plan slug has no active Package row.
@@ -35,7 +35,7 @@ _PLAN_MONTHLY_PRICE_AED = {
 def _plan_monthly_price(plan: str | None) -> Decimal:
     if not plan:
         return Decimal("0")
-    return Decimal(str(_PLAN_MONTHLY_PRICE_AED.get(plan.lower(), 0)))
+    return Decimal(str(_PLAN_MONTHLY_PRICE_USD.get(plan.lower(), 0)))
 
 
 def _tenant_logo_display_url(tenant: Tenant, branding: dict) -> str:

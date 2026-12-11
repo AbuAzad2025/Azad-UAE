@@ -74,7 +74,7 @@ KNOWLEDGE_SOURCES = {
     "currency": {
         "exchangerate_api": {
             "name": "ExchangeRate-API",
-            "url": "https://api.exchangerate-api.com/v4/latest/AED",
+            "url": "https://api.exchangerate-api.com/v4/latest/ILS",
             "type": "api",
             "topics": ["currency", "exchange_rate", "realtime"],
         },
@@ -189,9 +189,9 @@ KNOWLEDGE_SOURCES = {
 # مصادر API قابلة للاستدعاء
 API_SOURCES = {
     "exchange_rates": {
-        "primary": "https://api.exchangerate-api.com/v4/latest/AED",
-        "fallback1": "https://api.currencyapi.com/v3/latest?apikey=YOUR_KEY&base_currency=AED",
-        "fallback2": "https://data.fixer.io/api/latest?access_key=YOUR_KEY&base=AED",
+        "primary": "https://api.exchangerate-api.com/v4/latest/ILS",
+        "fallback1": "https://api.currencyapi.com/v3/latest?apikey=YOUR_KEY&base_currency=ILS",
+        "fallback2": "https://data.fixer.io/api/latest?access_key=YOUR_KEY&base=ILS",
     },
     "vehicle_data": {
         "vpic": "https://vpic.nhtsa.dot.gov/api/vehicles/",  # مجاني

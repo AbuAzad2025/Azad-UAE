@@ -519,9 +519,9 @@ def convert_currency(amount, from_currency, to_currency=None):
             from models import Tenant
 
             tenant = Tenant.get_current()
-            to_currency = tenant.default_currency if tenant else "AED"
+            to_currency = tenant.default_currency if tenant else "ILS"
         except Exception:
-            to_currency = "AED"
+            to_currency = "ILS"
 
     if from_currency == to_currency:
         return amount

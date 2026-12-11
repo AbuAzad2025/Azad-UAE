@@ -34,7 +34,11 @@ from services.exchange_rate_service import ExchangeRateService
 from services.logging_core import LoggingCore
 from utils.api_response import success_response
 from utils.branching import should_show_all_branch_columns
-from utils.currency_utils import get_system_default_currency, resolve_default_currency
+from utils.currency_utils import (
+    get_system_default_currency,
+    resolve_default_currency,
+    resolve_tenant_base_currency,
+)
 from utils.db_safety import atomic_transaction
 from utils.decorators import admin_required, branch_scope_id, permission_required
 from utils.error_messages import BusinessRuleError, ErrorCategory, ErrorMessages, refuse
@@ -420,7 +424,7 @@ def view(**kwargs):
     if is_foreign_currency:
         suggested_rate = ExchangeRateService.get_latest_rate(
             cheque.currency,
-            tenant_default_currency or "AED",
+            tenant_default_currency or resolve_tenant_base_currency(tenant_id=getattr(cheque, "tenant_id", None)),
             tenant_id=getattr(cheque, "tenant_id", None),
         )
 

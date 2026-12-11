@@ -32,7 +32,7 @@ function priceForCurrency(basePrice, currency, baseCurrency, rate) {
 	return toNum(basePrice);
 }
 
-function createCashierLogic(baseCurrency = "AED") {
+function createCashierLogic(baseCurrency = "ILS") {
 	const state = { customer: null, cart: [] };
 
 	return {

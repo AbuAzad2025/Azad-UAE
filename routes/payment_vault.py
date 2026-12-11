@@ -2094,13 +2094,13 @@ def confirm_platform_fees():
         PaymentLog.log_action(
             vault_id=vault.id,
             action="platform_fees_collected",
-            description=gettext(f"تأكيد استلام {result['count']} عمولة ({result['total_aed']} AED)"),
+            description=gettext(f"تأكيد استلام {result['count']} عمولة ({result['total_usd']} USD)"),
             level="info",
             ip_address=request.remote_addr,
             user_agent=request.headers.get("User-Agent"),
         )
         flash(
-            gettext(f"✅ تم تأكيد استلام {result['count']} عمولة ({result['total_aed']} AED)"),
+            gettext(f"✅ تم تأكيد استلام {result['count']} عمولة ({result['total_usd']} USD)"),
             "success",
         )
         if wants_json:

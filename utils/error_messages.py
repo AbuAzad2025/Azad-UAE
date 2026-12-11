@@ -343,7 +343,7 @@ class ErrorMessages:
 
     @staticmethod
     def invalid_currency():
-        return "العملة غير صحيحة.\nاختر من: AED, USD, EUR, SAR, KWD"
+        return "العملة غير صحيحة.\nاختر من: ILS, USD, EUR, SAR, KWD"
 
     @staticmethod
     def backup_wrong_password():

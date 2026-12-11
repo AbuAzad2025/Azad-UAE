@@ -60,7 +60,7 @@ def _affects(amount, confirmed, method, rejection) -> Decimal:
 
 def _tenant_base_currencies(conn) -> dict[int, str]:
     rows = conn.execute(text("SELECT id, base_currency, default_currency FROM tenants"))
-    return {r.id: (r.base_currency or r.default_currency or "AED").upper() for r in rows}
+    return {r.id: (r.base_currency or r.default_currency or "ILS").upper() for r in rows}
 
 
 def _customer_expected(conn, tenant_base: dict[int, str]) -> dict[int, Decimal]:
@@ -132,9 +132,9 @@ def _customer_expected(conn, tenant_base: dict[int, str]) -> dict[int, Decimal]:
             continue
         base = convert_and_quantize_aed(
             _d(r.amount),
-            o.currency or "AED",
+            o.currency or "ILS",
             o.exchange_rate or Decimal("1"),
-            base_currency=o.base_currency or tenant_base.get(o.tenant_id, "AED"),
+            base_currency=o.base_currency or tenant_base.get(o.tenant_id, "ILS"),
             tenant_id=o.tenant_id,
         )
         expected[o.customer_id] += -base if r.is_refund else base
@@ -181,7 +181,7 @@ def _supplier_expected(conn, tenant_base: dict[int, str]) -> tuple[dict[int, Dec
     ).all():
         if r.supplier_id in purchases:
             purchases[r.supplier_id] += _base(
-                r.total_amount, r.currency, r.exchange_rate, tenant_base.get(r.tenant_id, "AED")
+                r.total_amount, r.currency, r.exchange_rate, tenant_base.get(r.tenant_id, "ILS")
             )
     return {k: _q(v) for k, v in purchases.items()}, {k: _q(v) for k, v in paid.items()}
 

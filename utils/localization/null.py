@@ -11,7 +11,7 @@ class NullStrategy(LocalizationStrategy):
     country_code = "XX"
     country_name = "Unknown / Not Supported"
     default_vat_rate = Decimal("0")
-    currency = "AED"
+    currency = "ILS"
 
     def calculate_tax(self, amount: Decimal, tax_rate: Decimal | None = None) -> dict:
         return {

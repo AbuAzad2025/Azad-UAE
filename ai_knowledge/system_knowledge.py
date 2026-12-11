@@ -780,7 +780,7 @@ FEATURES: dict[str, dict[str, Any]] = {
     },
     "Multi-Currency": {
         "name_ar": "عملات متعددة",
-        "description": "Transactions in any currency. Auto-conversion to AED. Exchange rate management.",
+        "description": "Transactions in any currency. Auto-conversion to the tenant base currency. Exchange rate management.",
         "permission": "view_reports",
     },
     "Partner Profit Share": {
