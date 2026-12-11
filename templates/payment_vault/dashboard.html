@@ -80,6 +80,22 @@
         box-shadow: 0 5px 15px rgba(0,0,0,0.1);
     }
 
+    /* Dark UI mode: the light-mode text colors (headings near-white, muted
+       #cbd5e1) are unreadable on the hard-coded white card backgrounds.
+       Match the dark card tokens from readability.css. */
+    html[data-ui-mode="dark"] .quick-action {
+        background: #111827;
+        border-color: #64748b;
+    }
+
+    html[data-ui-mode="dark"] .quick-action:hover {
+        border-color: #667eea;
+    }
+
+    html[data-ui-mode="dark"] .chart-card {
+        background: #111827;
+    }
+
     /* D6: externalized inline styles */
     .inline-form { font-size: 2rem; display: inline; }
     .gradient-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
