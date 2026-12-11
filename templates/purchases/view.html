@@ -114,11 +114,11 @@
 
               <td><bdi dir="ltr">{{ line.quantity }}</bdi></td>
 
-              <td><bdi dir="ltr">{{ format_currency(line.unit_cost) }}</bdi></td>
+              <td><bdi dir="ltr">{{ format_currency(line.unit_cost, purchase.currency) }}</bdi></td>
 
               <td><bdi dir="ltr">{{ line.discount_percent }}%</bdi></td>
 
-              <td><bdi dir="ltr">{{ format_currency(line.line_total) }}</bdi></td>
+              <td><bdi dir="ltr">{{ format_currency(line.line_total, purchase.currency) }}</bdi></td>
 
             </tr>
 
@@ -152,25 +152,25 @@
 
           <dt class="col-6">{{ t('Total_Before_Discount') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency((purchase.subtotal or 0) + (purchase.discount_amount or 0)) }}</bdi></dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency((purchase.subtotal or 0) + (purchase.discount_amount or 0), purchase.currency) }}</bdi></dd>
 
           
 
           <dt class="col-6">{{ t('Discount') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }} text-danger"><bdi dir="ltr">{{ format_currency(purchase.discount_amount or 0) }}</bdi></dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }} text-danger"><bdi dir="ltr">{{ format_currency(purchase.discount_amount or 0, purchase.currency) }}</bdi></dd>
 
           
 
           <dt class="col-6">{{ t('Total_After_Discount') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency(purchase.subtotal) }}</bdi></dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency(purchase.subtotal, purchase.currency) }}</bdi></dd>
 
           
 
           <dt class="col-6">{{ t('Tax') }}:</dt>
 
-          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency(purchase.tax_amount) }}</bdi></dd>
+          <dd class="col-6 text-{{ 'right' if is_rtl else 'left' }}"><bdi dir="ltr">{{ format_currency(purchase.tax_amount, purchase.currency) }}</bdi></dd>
 
         </dl>
 
