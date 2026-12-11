@@ -1302,6 +1302,9 @@ class LoggingCore:
                 "error_audit_logs.json",
             )
 
+        if fmt != "txt":
+            raise ValueError(f"Unsupported export format: {fmt}")
+
         buf = StringIO()
         buf.write("=" * 80 + "\nError Audit Logs Export\n")
         buf.write(f"Generated: {datetime.now(UTC).isoformat()}\n")

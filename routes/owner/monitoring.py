@@ -416,6 +416,7 @@ def error_audit_logs():
             "user_id": log.user_id,
             "user_name": user_map.get(log.user_id, "") if log.user_id else "",
             "tenant_id": log.tenant_id,
+            "is_resolved": bool(log.is_resolved),
             "message": log.message,
             "exception_type": log.exception_type or "",
             "stack_trace": log.stack_trace or "",

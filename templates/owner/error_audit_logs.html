@@ -76,7 +76,7 @@
               <select name="level" id="level" class="form-control form-control-sm">
                 <option value="">{{ t('All') }}</option>
                 {% for lvl in levels %}
-                <option value="{{ lvl }}" {% if lvl == selected_level %}selected{% endif %}>{{ lvl }}</option>
+                <option value="{{ lvl }}" {% if lvl == selected_level %}selected{% endif %}>{{ {'CRITICAL': t('Critical'), 'ERROR': t('Error'), 'WARNING': t('Warning'), 'INFO': t('Info')}.get(lvl, lvl) }}</option>
                 {% endfor %}
               </select>
             </div>
@@ -159,14 +159,15 @@
             <tr class="{% if log.level == 'CRITICAL' %}table-danger{% elif log.level == 'ERROR' %}table-warning{% endif %}">
               <td>{{ log.id }}</td>
               <td>
+                {% set level_label = {'CRITICAL': t('Critical'), 'ERROR': t('Error'), 'WARNING': t('Warning'), 'INFO': t('Info')}.get(log.level, log.level) %}
                 {% if log.level == 'CRITICAL' %}
-                <span class="badge badge-danger">{{ log.level }}</span>
+                <span class="badge badge-danger">{{ level_label }}</span>
                 {% elif log.level == 'ERROR' %}
-                <span class="badge badge-warning">{{ log.level }}</span>
+                <span class="badge badge-warning">{{ level_label }}</span>
                 {% elif log.level == 'WARNING' %}
-                <span class="badge badge-secondary">{{ log.level }}</span>
+                <span class="badge badge-secondary">{{ level_label }}</span>
                 {% else %}
-                <span class="badge badge-info">{{ log.level }}</span>
+                <span class="badge badge-info">{{ level_label }}</span>
                 {% endif %}
               </td>
               <td><span class="badge badge-light border">{{ log.category }}</span></td>
@@ -267,6 +268,15 @@
         {# Populated by JavaScript #}
       </div>
       <div class="modal-footer">
+        <form method="post" id="errorResolveForm" class="flex-grow-1 mr-2" style="display:none" data-resolve-url-template="{{ url_for('owner.resolve_error_log', log_id=0) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+          <div class="input-group input-group-sm">
+            <input type="text" name="note" id="errorResolveNote" class="form-control" maxlength="500" placeholder="{{ t('Resolution_Note') }}" aria-label="{{ t('Resolution_Note') }}">
+            <span class="input-group-append">
+              <button type="submit" class="btn btn-success"><i class="fas fa-check mr-1" aria-hidden="true"></i>{{ t('Mark_As_Resolved') }}</button>
+            </span>
+          </div>
+        </form>
         <button type="button" class="btn btn-secondary" data-dismiss="modal">{{ t('Close') }}</button>
       </div>
     </div>
@@ -336,7 +346,10 @@ const i18n = {{ {
   'occurrence_count': t('Occurrence_Count'),
   'show_full_trace': t('Show_Full_Trace'),
   'hide_full_trace': t('Hide_Full_Trace'),
-  'could_not_render_error_details': t('Could_Not_Render_Error_Details')
+  'could_not_render_error_details': t('Could_Not_Render_Error_Details'),
+  'fingerprint': t('Fingerprint'),
+  'request_id': t('Request_ID'),
+  'ip_address': t('IP_Address')
 }|tojson }};
 
 (function() {
@@ -365,15 +378,15 @@ const i18n = {{ {
       '<dt class="col-sm-3">' + i18n.category + '</dt><dd class="col-sm-9">' + esc(data.category) + '</dd>' +
       '<dt class="col-sm-3">' + i18n.level + '</dt><dd class="col-sm-9">' + esc(data.level) + '</dd>' +
       '<dt class="col-sm-3">' + i18n.source + '</dt><dd class="col-sm-9">' + esc(data.source) + '</dd>' +
-      '<dt class="col-sm-3">Fingerprint</dt><dd class="col-sm-9"><code>' + esc((data.fingerprint || '').slice(0,16)) + '...</code></dd>' +
+      '<dt class="col-sm-3">' + i18n.fingerprint + '</dt><dd class="col-sm-9"><code>' + esc((data.fingerprint || '').slice(0,16)) + '...</code></dd>' +
       '<dt class="col-sm-3">' + i18n.occurrence_count + '</dt><dd class="col-sm-9">' + (data.occurrence_count || 1) + '</dd>' +
-      '<dt class="col-sm-3">' + i18n.first_seen + '</dt><dd class="col-sm-9">' + esc(data.first_seen_at || '-') + '</dd>' +
-      '<dt class="col-sm-3">' + i18n.last_seen + '</dt><dd class="col-sm-9">' + esc(data.last_seen_at || '-') + '</dd>' +
-      '<dt class="col-sm-3">Request ID</dt><dd class="col-sm-9"><code>' + esc(data.request_id || '-') + '</code></dd>' +
+      '<dt class="col-sm-3">' + i18n.first_seen + '</dt><dd class="col-sm-9">' + esc((data.first_seen_at || '').replace('T', ' ').slice(0, 16) || '-') + '</dd>' +
+      '<dt class="col-sm-3">' + i18n.last_seen + '</dt><dd class="col-sm-9">' + esc((data.last_seen_at || '').replace('T', ' ').slice(0, 16) || '-') + '</dd>' +
+      '<dt class="col-sm-3">' + i18n.request_id + '</dt><dd class="col-sm-9"><code>' + esc(data.request_id || '-') + '</code></dd>' +
       '<dt class="col-sm-3">' + i18n.environment + '</dt><dd class="col-sm-9">' + esc((data.environment || '-') + ' ' + (data.app_version || '')) + '</dd>' +
       '<dt class="col-sm-3">' + i18n.url + '</dt><dd class="col-sm-9">' + esc(data.url || '-') + '</dd>' +
       '<dt class="col-sm-3">' + i18n.method + '</dt><dd class="col-sm-9">' + esc(data.method || '-') + '</dd>' +
-      '<dt class="col-sm-3">IP</dt><dd class="col-sm-9">' + esc(data.ip_address || '-') + '</dd>' +
+      '<dt class="col-sm-3">' + i18n.ip_address + '</dt><dd class="col-sm-9">' + esc(data.ip_address || '-') + '</dd>' +
       '<dt class="col-sm-3">' + i18n.tenant + '</dt><dd class="col-sm-9">' + (data.tenant_id || '-') + '</dd>' +
       '<dt class="col-sm-3">{{ t('User') }}</dt><dd class="col-sm-9">' + esc(data.user_name || data.user_id || '-') + '</dd>' +
       '</dl><hr><h6>' + i18n.message + '</h6>' +
@@ -436,6 +449,16 @@ const i18n = {{ {
       if (!data) return;
       document.getElementById('errorDetailTitle').textContent = i18n.error_details + ' #' + data.id;
       document.getElementById('errorDetailBody').innerHTML = buildDetailHtml(data);
+      const resolveForm = document.getElementById('errorResolveForm');
+      if (resolveForm) {
+        if (data.is_resolved) {
+          resolveForm.style.display = 'none';
+        } else {
+          resolveForm.style.display = '';
+          resolveForm.setAttribute('action', resolveForm.getAttribute('data-resolve-url-template').replace('/0/', '/' + data.id + '/'));
+          document.getElementById('errorResolveNote').value = '';
+        }
+      }
     } catch (err) {
       document.getElementById('errorDetailTitle').textContent = i18n.error_details;
       document.getElementById('errorDetailBody').innerHTML =
