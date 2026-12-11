@@ -162,6 +162,7 @@ def security_alerts():
         alerts=pagination.items,
         pagination=pagination,
         stats=stats,
+        selected_severity=severity_filter or "",
     )
 
 
