@@ -98,6 +98,8 @@ def login_history():
         pagination=pagination,
         users=users,
         stats=stats,
+        selected_user_id=user_filter,
+        selected_success=success_filter or "",
     )
 
 

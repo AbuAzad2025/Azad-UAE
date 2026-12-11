@@ -4,18 +4,126 @@
 <div class="container-fluid">
   <div class="mb-3">
     <a href="{{ url_for('owner.security_alerts') }}" class="btn btn-danger">
-      <i class="fas fa-link" aria-hidden="true"></i> {{ t('Alerts') }}
+      <i class="fas fa-exclamation-triangle" aria-hidden="true"></i> {{ t('Alerts') }}
     </a>
     <a href="{{ url_for('owner.activity_monitor') }}" class="btn btn-info">
-      <i class="fas fa-link" aria-hidden="true"></i> {{ t('Activity') }}
+      <i class="fas fa-chart-line" aria-hidden="true"></i> {{ t('Activity') }}
     </a>
   </div>
 
-<div class="row">
-<div class="col-md-4"><div class="info-box bg-success"><span class="info-box-icon"><i class="fas fa-check" aria-hidden="true"></i></span><div class="info-box-content"><span class="info-box-text">{{ t('Successful_Logins') }}</span><span class="info-box-number">{{ stats.total_logins|default(0) }}</span></div></div></div>
-<div class="col-md-4"><div class="info-box bg-danger"><span class="info-box-icon"><i class="fas fa-times" aria-hidden="true"></i></span><div class="info-box-content"><span class="info-box-text">{{ t('Failed_Attempts') }}</span><span class="info-box-number">{{ stats.failed_logins|default(0) }}</span></div></div></div>
-<div class="col-md-4"><div class="info-box bg-info"><span class="info-box-icon"><i class="fas fa-calendar-day" aria-hidden="true"></i></span><div class="info-box-content"><span class="info-box-text">{{ t('Today') }}</span><span class="info-box-number">{{ stats.today_logins|default(0) }}</span></div></div></div>
-</div>
-<div class="card"><div class="card-header"><h3>{{ t('Login_Log') }}</h3></div><div class="card-body"><div class="table-responsive"><table class="table table-bordered table-sm"><thead><tr><th>{{ t('User') }}</th><th>{{ t('Time') }}</th><th>IP</th><th>{{ t('Browser') }}</th><th>{{ t('Status') }}</th></tr></thead><tbody>{% for login in logins|default([]) %}<tr class="{{ 'table-danger' if not login.success|default(false) else '' }}"><td>{{ login.username or '-' }}</td><td>{{ login.login_time.strftime('%Y-%m-%d %H:%M') if login.login_time else '-' }}</td><td>{{ login.ip_address or '—' }}</td><td>{{ login.browser or '—' }}</td><td>{% if login.success|default(false) %}<span class="badge badge-success">{{ t('Success') }}</span>{% else %}<span class="badge badge-danger">{{ t('Failed') }}</span>{% endif %}</td></tr>{% else %}<tr><td colspan="5" class="text-center text-muted">{{ t('No_Login_Records') }}</td></tr>{% endfor %}</tbody></table></div></div></div>
+  <div class="row">
+    <div class="col-md-4">
+      <div class="info-box bg-success">
+        <span class="info-box-icon"><i class="fas fa-check" aria-hidden="true"></i></span>
+        <div class="info-box-content">
+          <span class="info-box-text">{{ t('Successful_Logins') }}</span>
+          <span class="info-box-number">{{ stats.total_logins|default(0) }}</span>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="info-box bg-danger">
+        <span class="info-box-icon"><i class="fas fa-times" aria-hidden="true"></i></span>
+        <div class="info-box-content">
+          <span class="info-box-text">{{ t('Failed_Attempts') }}</span>
+          <span class="info-box-number">{{ stats.failed_logins|default(0) }}</span>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="info-box bg-info">
+        <span class="info-box-icon"><i class="fas fa-calendar-day" aria-hidden="true"></i></span>
+        <div class="info-box-content">
+          <span class="info-box-text">{{ t('Today') }}</span>
+          <span class="info-box-number">{{ stats.today_logins|default(0) }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card card-outline card-secondary">
+    <div class="card-body">
+      <form class="needs-validation" method="get" action="{{ url_for('owner.login_history') }}">
+        <div class="form-row align-items-end">
+          <div class="form-group col-md-4 mb-2">
+            <label for="user_id" class="mb-1">{{ t('User') }}</label>
+            <select name="user_id" id="user_id" class="form-control form-control-sm">
+              <option value="">{{ t('All') }}</option>
+              {% for user in users|default([]) %}
+              <option value="{{ user.id }}" {% if user.id == selected_user_id|default(none) %}selected{% endif %}>{{ user.username }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group col-md-3 mb-2">
+            <label for="success" class="mb-1">{{ t('Status') }}</label>
+            <select name="success" id="success" class="form-control form-control-sm">
+              <option value="" {% if not selected_success|default('') %}selected{% endif %}>{{ t('All') }}</option>
+              <option value="true" {% if selected_success|default('') == 'true' %}selected{% endif %}>{{ t('Success') }}</option>
+              <option value="false" {% if selected_success|default('') == 'false' %}selected{% endif %}>{{ t('Failed') }}</option>
+            </select>
+          </div>
+          <div class="form-group col-md-5 mb-2 d-flex align-items-end">
+            <button type="submit" class="btn btn-primary btn-sm mr-2">
+              <i class="fas fa-filter" aria-hidden="true"></i> {{ t('Filter') }}
+            </button>
+            <a href="{{ url_for('owner.login_history') }}" class="btn btn-outline-secondary btn-sm">
+              <i class="fas fa-times" aria-hidden="true"></i> {{ t('Cancel') }}
+            </a>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h3>{{ t('Login_Log') }}</h3></div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table table-bordered table-sm">
+          <thead>
+            <tr><th>{{ t('User') }}</th><th>{{ t('Time') }}</th><th>IP</th><th>{{ t('Browser') }}</th><th>{{ t('Status') }}</th></tr>
+          </thead>
+          <tbody>
+            {% for login in logins|default([]) %}
+            <tr class="{{ 'table-danger' if not login.success|default(false) else '' }}">
+              <td>{{ login.username or '-' }}</td>
+              <td>{{ login.login_time.strftime('%Y-%m-%d %H:%M') if login.login_time else '-' }}</td>
+              <td>{{ login.ip_address or '—' }}</td>
+              <td>{{ login.browser or '—' }}</td>
+              <td>
+                {% if login.success|default(false) %}
+                <span class="badge badge-success">{{ t('Success') }}</span>
+                {% else %}
+                <span class="badge badge-danger">{{ t('Failed') }}</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="5" class="text-center text-muted">{{ t('No_Login_Records') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% if pagination and pagination.pages > 1 %}
+    <div class="card-footer">
+      <nav>
+        <ul class="pagination pagination-sm justify-content-center mb-0">{%- if pagination.has_prev %}
+          <li class="page-item">
+            <a class="page-link" href="{{ url_for('owner.login_history', page=pagination.prev_num, user_id=selected_user_id|default(''), success=selected_success|default('')) }}">{{ t('Previous') }}</a>
+          </li>{%- endif -%}{%- for page_num in pagination.iter_pages() -%}{%- if page_num -%}{%- if page_num != pagination.page %}
+            <li class="page-item">
+              <a class="page-link" href="{{ url_for('owner.login_history', page=page_num, user_id=selected_user_id|default(''), success=selected_success|default('')) }}">{{ page_num }}</a>
+            </li>{%- else %}
+            <li class="page-item active"><span class="page-link">{{ page_num }}</span></li>{%- endif -%}{%- else %}
+            <li class="page-item disabled"><span class="page-link">...</span></li>{%- endif -%}{%- endfor -%}{%- if pagination.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="{{ url_for('owner.login_history', page=pagination.next_num, user_id=selected_user_id|default(''), success=selected_success|default('')) }}">{{ t('Next') }}</a>
+          </li>{%- endif %}
+        </ul>
+      </nav>
+    </div>
+    {% endif %}
+  </div>
 </div>
 {% endblock %}
