@@ -96,21 +96,21 @@
           </div>
           
           <div class="form-group">
-            <label>{{ t('التحقق') }} من {{ t('التوازن') }}:</label>
+            <label>{{ t('Verify_From_Balance') }}:</label>
             <div class="form-check">
               <input type="checkbox" class="form-check-input" name="balance_check" id="balance_check" checked aria-label="balance check">
               <label class="form-check-label" for="balance_check">
-                {{ t('التحقق') }} من {{ t('توازن') }} {{ t('القيود') }} {{ t('تلقائياً') }}
+                {{ t('Verify_Entries_Balance_Automatically') }}
               </label>
             </div>
           </div>
           
           <div class="form-group">
-            <label>{{ t('التحقق') }} من {{ t('Accounts') }} {{ t('Main_2') }}:</label>
+            <label>{{ t('Verify_From_Accounts_Main') }}:</label>
             <div class="form-check">
               <input type="checkbox" class="form-check-input" name="header_check" id="header_check" checked aria-label="header check">
               <label class="form-check-label" for="header_check">
-                {{ t('منع') }} {{ t('القيود') }} {{ t('المباشرة') }} على {{ t('Accounts') }} {{ t('Main_2') }}
+                {{ t('Prevent_Direct_Entries_On_Accounts_Main') }}
               </label>
             </div>
           </div>
@@ -167,7 +167,7 @@
             <div class="form-check">
               <input type="checkbox" class="form-check-input" name="include_header" id="header_page" checked aria-label="header page">
               <label class="form-check-label" for="header_page">
-                {{ t('Add') }} {{ t('رأس') }} {{ t('الصفحة') }} في {{ t('Reports') }}
+                {{ t('Add_Page_Header_In_Reports') }}
               </label>
             </div>
           </div>
@@ -272,7 +272,7 @@
           <div class="col-md-6">
             <div class="text-center">
               <h5>{{ t('Backups') }} {{ t('Reserve') }} {{ t('Manual_2') }}</h5>
-              <p class="text-muted">{{ t('Create') }} {{ t('نسخة') }} {{ t('Reserve_2') }} {{ t('فورية') }} من {{ t('قاعدة') }} {{ t('Data') }}</p>
+              <p class="text-muted">{{ t('Create_Immediate_Data_Backup_Copy') }}</p>
               <button type="button" class="btn btn-primary btn-lg" data-action="create-backup">
                 <i class="fas fa-download mr-2" aria-hidden="true"></i>{{ t('Create') }} {{ t('نسخة') }} {{ t('Reserve_2') }}
               </button>
@@ -361,7 +361,7 @@ document.addEventListener('click', (e) => {
 });
 
 function createBackup() {
-  if (confirm("هل {{ t('تريد') }} {{ t('Create') }} {{ t('نسخة') }} {{ t('Reserve_2') }} {{ t('الآن') }}")) {
+  if (confirm({{ t('Confirm_Create_Backup_Now') | tojson }})) {
     // {{ t('Submit') }} {{ t('طلب') }} {{ t('Create') }} {{ t('نسخة') }} {{ t('Reserve_2') }}
     fetch('{{ url_for("owner.backup_now") }}', {
       method: 'POST',
@@ -373,12 +373,12 @@ function createBackup() {
     .then(response => response.json())
     .then(data => {
       if (data.success) {
-        notify("تم {{ t('Create') }} {{ t('Backup Settings') }} {{ t('Backup') }} {{ t('بنجاح') }}!");
+        notify({{ t('Backup_Created_Successfully') | tojson }});
       } else {
-        notify("{{ t('فشل') }} في {{ t('Create') }} {{ t('Backup Settings') }} {{ t('Backup') }}: " + data.message);
+        notify({{ t('Backup_Create_Failed') | tojson }} + ": " + data.message);
       }
     })
-    .catch(() => {      notify("{{ t('حدث') }} {{ t('Error') }} في {{ t('Create') }} {{ t('Backup Settings') }} {{ t('Backup') }}");
+    .catch(() => {      notify({{ t('Backup_Create_Error') | tojson }});
     });
   }
 }
