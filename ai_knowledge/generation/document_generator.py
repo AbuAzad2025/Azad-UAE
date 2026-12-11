@@ -33,8 +33,8 @@ class DocumentGenerator:
             ║ العميل: {sale.customer.name if sale.customer else "غير محدد"}                      ║
             ║ الهاتف: {sale.customer.phone if sale.customer else "غير محدد"}                      ║
             ║                                                            ║
-            ║ المبلغ المستلم: {sale.paid_amount:,.2f} AED                     ║
-            ║ المبلغ المتبقي: {sale.balance_due:,.2f} AED                    ║
+            ║ المبلغ المستلم: {sale.paid_amount:,.2f} {sale.currency}                     ║
+            ║ المبلغ المتبقي: {sale.balance_due:,.2f} {sale.currency}                    ║
             ║                                                            ║
             ║ طريقة الدفع: {sale.payments[0].payment_method if sale.payments else "غير محدد"}           ║
             ║                                                            ║
@@ -84,7 +84,7 @@ class DocumentGenerator:
                 total_items += line.quantity
                 invoice_content += f"""
             ║ المنتج: {line.product.name[:30]:30}                    ║
-            ║ الكمية: {line.quantity:5} السعر: {line.unit_price:8.2f} المجموع: {line.line_total:8.2f} AED ║
+            ║ الكمية: {line.quantity:5} السعر: {line.unit_price:8.2f} المجموع: {line.line_total:8.2f} {sale.currency} ║
             ║──────────────────────────────────────────────────────────────║"""
 
             # المجاميع
@@ -92,14 +92,14 @@ class DocumentGenerator:
             ║                                                            ║
             ║ عدد الأصناف: {len(sale.sale_lines):3} عدد القطع: {total_items:5}              ║
             ║                                                            ║
-            ║ المجموع الفرعي: {sale.subtotal:,.2f} AED                      ║
-            ║ الخصم: {sale.discount_amount:,.2f} AED                        ║
-            ║ الشحن: {sale.shipping_cost:,.2f} AED                        ║
-            ║ الضريبة: {sale.tax_amount:,.2f} AED                        ║
+            ║ المجموع الفرعي: {sale.subtotal:,.2f} {sale.currency}                      ║
+            ║ الخصم: {sale.discount_amount:,.2f} {sale.currency}                        ║
+            ║ الشحن: {sale.shipping_cost:,.2f} {sale.currency}                        ║
+            ║ الضريبة: {sale.tax_amount:,.2f} {sale.currency}                        ║
             ║                                                            ║
-            ║ المجموع الكلي: {sale.total_amount:,.2f} AED                   ║
-            ║ المدفوع: {sale.paid_amount:,.2f} AED                        ║
-            ║ المتبقي: {sale.balance_due:,.2f} AED                        ║
+            ║ المجموع الكلي: {sale.total_amount:,.2f} {sale.currency}                   ║
+            ║ المدفوع: {sale.paid_amount:,.2f} {sale.currency}                        ║
+            ║ المتبقي: {sale.balance_due:,.2f} {sale.currency}                        ║
             ║                                                            ║
             ║ شكراً لاختياركم خدماتنا! 🌟                                ║
             ╚══════════════════════════════════════════════════════════════╝
@@ -129,6 +129,9 @@ class DocumentGenerator:
                 return None, "لا توجد مبيعات في الفترة المحددة"
 
             # حساب الإحصائيات
+            from utils.currency_utils import resolve_tenant_base_currency
+
+            _base = resolve_tenant_base_currency()
             total_sales = len(sales)
             total_amount = sum(float(sale.total_amount) for sale in sales)
             total_paid = sum(float(sale.paid_amount) for sale in sales)
@@ -146,9 +149,9 @@ class DocumentGenerator:
             ║                        الإحصائيات العامة                       ║
             ╠══════════════════════════════════════════════════════════════╣
             ║ عدد الفواتير: {total_sales:5}                                ║
-            ║ إجمالي المبيعات: {total_amount:,.2f} AED                      ║
-            ║ إجمالي المدفوعات: {total_paid:,.2f} AED                      ║
-            ║ إجمالي الذمم: {total_receivables:,.2f} AED                    ║
+            ║ إجمالي المبيعات: {total_amount:,.2f} {_base}                      ║
+            ║ إجمالي المدفوعات: {total_paid:,.2f} {_base}                      ║
+            ║ إجمالي الذمم: {total_receivables:,.2f} {_base}                    ║
             ║                                                            ║
             ╠══════════════════════════════════════════════════════════════╣
             ║                        تفاصيل المبيعات                        ║
@@ -158,7 +161,7 @@ class DocumentGenerator:
             # تفاصيل الفواتير
             for sale in sales[-10:]:  # آخر 10 فواتير
                 report_content += f"""  # noqa: E501
-            ║ #{sale.id:06d} | {sale.customer.name[:20]:20} | {sale.total_amount:8.2f} AED | {sale.created_at.strftime("%Y-%m-%d")} ║"""
+            ║ #{sale.id:06d} | {sale.customer.name[:20]:20} | {sale.total_amount:8.2f} {sale.currency} | {sale.created_at.strftime("%Y-%m-%d")} ║"""
 
             report_content += """
             ║                                                            ║
@@ -302,6 +305,10 @@ class DocumentGenerator:
 
             sales = query.all()
 
+            from utils.currency_utils import resolve_tenant_base_currency
+
+            _base = resolve_tenant_base_currency(tenant_id=customer.tenant_id)
+
             # كشف الحساب
             statement_content = f"""  # noqa: E501
             ╔══════════════════════════════════════════════════════════════╗
@@ -321,17 +328,17 @@ class DocumentGenerator:
             for sale in sales:
                 balance += sale.total_amount
                 statement_content += f"""  # noqa: E501
-            ║ {sale.created_at.strftime("%Y-%m-%d")} | فاتورة #{sale.id} | {sale.total_amount:8.2f} AED | الرصيد: {balance:8.2f} AED ║"""
+            ║ {sale.created_at.strftime("%Y-%m-%d")} | فاتورة #{sale.id} | {sale.total_amount:8.2f} {sale.currency} | الرصيد: {balance:8.2f} AED ║"""
 
                 # المدفوعات
                 for payment in sale.payments:
                     balance -= payment.amount
                     statement_content += f"""  # noqa: E501
-            ║ {payment.created_at.strftime("%Y-%m-%d")} | دفعة #{payment.id} | -{payment.amount:8.2f} AED | الرصيد: {balance:8.2f} AED ║"""
+            ║ {payment.created_at.strftime("%Y-%m-%d")} | دفعة #{payment.id} | -{payment.amount:8.2f} {payment.currency} | الرصيد: {balance:8.2f} {_base} ║"""
 
             statement_content += f"""
             ║                                                            ║
-            ║ الرصيد النهائي: {balance:,.2f} AED                          ║
+            ║ الرصيد النهائي: {balance:,.2f} {_base}                          ║
             ║                                                            ║
             ║ تم توليد الكشف بواسطة أزاد 🤖                              ║
             ╚══════════════════════════════════════════════════════════════╝

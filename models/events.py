@@ -99,9 +99,10 @@ def register_receipt_listeners():
     def _h(mapper, connection, target):
         try:
             logger.info(
-                "Receipt %s created - amount: %s AED for customer %s",
+                "Receipt %s created - amount: %s %s for customer %s",
                 target.receipt_number,
                 target.amount_aed,
+                getattr(target, "base_currency", None) or getattr(target, "currency", None) or "ILS",
                 target.customer_id,
             )
         except Exception:
@@ -142,7 +143,7 @@ def register_payment_listeners():
         try:
             if hasattr(target, "supplier_id") and target.supplier_id:
                 pn = getattr(target, "payment_number", target.id)
-                logger.info(f"Payment {pn} created - amount: {target.amount_aed} AED to supplier {target.supplier_id}")
+                logger.info(f"Payment {pn} created - amount: {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'} to supplier {target.supplier_id}")
         except Exception:
             logger.warning(
                 "Failed to log payment %s",
@@ -225,7 +226,7 @@ def register_expense_listeners():
     def _h(mapper, connection, target):
         try:
             if target.is_active:
-                logger.info(f"Expense recorded: {target.amount_aed} AED - Category: {target.category_id}")
+                logger.info(f"Expense recorded: {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'} - Category: {target.category_id}")
         except Exception:
             logger.error("Failed to log expense", exc_info=True)
 
@@ -328,22 +329,22 @@ def register_audit_listeners():
 
     @event.listens_for(Sale, "after_delete")
     def _h1(mapper, connection, target):
-        logger.warning(f"DELETED: Sale {target.sale_number} - Amount: {target.amount_aed} AED")
+        logger.warning(f"DELETED: Sale {target.sale_number} - Amount: {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'}")
         _write_audit_delete_row(connection, target, "sales", getattr(target, "sale_number", None))
 
     @event.listens_for(Purchase, "after_delete")
     def _h2(mapper, connection, target):
-        logger.warning(f"DELETED: Purchase {target.purchase_number} - Amount: {target.amount_aed} AED")
+        logger.warning(f"DELETED: Purchase {target.purchase_number} - Amount: {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'}")
         _write_audit_delete_row(connection, target, "purchases", getattr(target, "purchase_number", None))
 
     @event.listens_for(Receipt, "after_delete")
     def _h3(mapper, connection, target):
-        logger.warning(f"DELETED: Receipt {target.receipt_number} - Amount: {target.amount_aed} AED")
+        logger.warning(f"DELETED: Receipt {target.receipt_number} - Amount: {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'}")
         _write_audit_delete_row(connection, target, "receipts", getattr(target, "receipt_number", None))
 
     @event.listens_for(Payment, "after_delete")
     def _h4(mapper, connection, target):
-        logger.warning(f"DELETED: Payment - Amount: {target.amount_aed} AED")
+        logger.warning(f"DELETED: Payment - Amount: {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'}")
         _write_audit_delete_row(connection, target, "payments", None)
 
 
@@ -402,7 +403,7 @@ def register_advanced_sale_listener():
                 .where(Customer.id == target.customer_id)
                 .values(balance=new_balance, updated_at=datetime.now(UTC))
             )
-            logger.info("Auto-updated customer %s balance to %s AED", target.customer_id, new_balance)
+            logger.info("Auto-updated customer %s balance to %s %s", target.customer_id, new_balance, getattr(target, "base_currency", None) or getattr(target, "currency", None) or "ILS")
         except Exception:
             logger.error(
                 "Failed to auto-update customer %s balance",

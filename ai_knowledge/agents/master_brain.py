@@ -22,7 +22,10 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from utils.currency_utils import resolve_tenant_base_currency
+
 logger = logging.getLogger(__name__)
+
 
 
 class MasterBrain:
@@ -534,7 +537,7 @@ class MasterBrain:
         # إجابة من النماذج العصبية
         if neural:
             if "predicted_price" in neural:
-                answer_parts.append(f"🧠 السعر المقترح (بالشبكات العصبية): {neural['predicted_price']:.2f} AED")
+                answer_parts.append(f"🧠 السعر المقترح (بالشبكات العصبية): {neural['predicted_price']:.2f} {resolve_tenant_base_currency()}")
                 answer_parts.append(f"الهامش: {neural.get('margin_percent', 0):.1f}%")
                 answer_parts.append(f"الثقة: {neural.get('confidence', 0):.0%}")
                 sources.append("الشبكة العصبية للتسعير")
@@ -543,7 +546,7 @@ class MasterBrain:
             elif "forecast" in neural:
                 answer_parts.append("📈 توقع المبيعات (بالشبكات العصبية):")
                 for day in neural.get("forecast", [])[:3]:
-                    answer_parts.append(f"- {day.get('day_name', '')}: {day.get('amount', 0):,.0f} AED")
+                    answer_parts.append(f"- {day.get('day_name', '')}: {day.get('amount', 0):,.0f} {resolve_tenant_base_currency()}")
                 sources.append("الشبكة العصبية للتوقعات")
                 confidence = 0.94
 

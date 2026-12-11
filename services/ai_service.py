@@ -35,6 +35,7 @@ from ai_knowledge.specialized import (
     get_system_guide as lookup_system_guide,
 )
 from ai_knowledge.specialized_knowledge import AdvancedLaws
+from utils.currency_utils import resolve_tenant_base_currency
 from utils.tenanting import get_active_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -2322,7 +2323,7 @@ class AIService:
                     {
                         "type": "info",
                         "title": gettext("متابعة المدفوعات"),
-                        "message": gettext(f"{overdue_count} عميل لديهم ذمم أكثر من 1000 درهم"),
+                        "message": gettext(f"{overdue_count} عميل لديهم ذمم أكثر من 1000 {resolve_tenant_base_currency(tenant_id=tid)}"),
                         "action": gettext("تواصل مع العملاء"),
                         "priority": "medium",
                     }

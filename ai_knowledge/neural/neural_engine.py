@@ -38,7 +38,10 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 from sqlalchemy import func
 
+from utils.currency_utils import resolve_tenant_base_currency
+
 logger = logging.getLogger(__name__)
+
 
 # Model cache contract (Master Directive — Phase 1: latency reduction)
 # Trained sklearn artifacts are cached on disk with a JSON sidecar
@@ -1588,7 +1591,7 @@ class AzadNeuralEngine:
             # الأسباب
             reasons = []
             if amount > 50000:
-                reasons.append(f"مبلغ كبير: {amount:,.0f} AED")
+                reasons.append(f"مبلغ كبير: {amount:,.0f} {resolve_tenant_base_currency()}")
             if discount_percent > 30:
                 reasons.append(f"خصم كبير: {discount_percent:.1f}%")
             if hour < 6 or hour > 22:

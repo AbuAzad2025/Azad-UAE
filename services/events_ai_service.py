@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 logger = logging.getLogger(__name__)
+from utils.currency_utils import resolve_tenant_base_currency
 
 
 def _learn_sale_patterns(mapper, connection, target):
@@ -35,7 +36,7 @@ def _learn_sale_patterns(mapper, connection, target):
             user_feedback=5,
             context={"type": "sale_pattern", "data": learning_data},
         )
-        logger.info(f"AI Learned: Sale {target.sale_number} | {day_of_week} {hour}:00 | {target.amount_aed} AED")
+        logger.info(f"AI Learned: Sale {target.sale_number} | {day_of_week} {hour}:00 | {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'}")
     except Exception as e:
         logger.error(f"AI learning failed: {e}")
 
@@ -54,7 +55,7 @@ def _customer_analysis(mapper, connection, target):
         alerts = []
         if target.balance and target.balance > Decimal("10000"):
             alerts.append("high_balance")
-            logger.info(f"AI Priority: Customer {target.id} - High balance: {target.balance} AED")
+            logger.info(f"AI Priority: Customer {target.id} - High balance: {target.balance} {resolve_tenant_base_currency(tenant_id=target.tenant_id)}")
         if target.balance > target.credit_limit > 0:
             alerts.append("credit_limit_exceeded")
             logger.warning(f"AI Alert: Customer {target.id} exceeded credit limit!")
@@ -123,7 +124,7 @@ def _comprehensive_sale_analysis(mapper, connection, target):
         insights = []
         if target.amount_aed and target.amount_aed > Decimal("50000"):
             anomalies.append("large_amount")
-            logger.warning(f"AI Anomaly: Large sale! {target.sale_number} - {target.amount_aed} AED")
+            logger.warning(f"AI Anomaly: Large sale! {target.sale_number} - {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'}")
         if target.discount_amount and target.subtotal:
             discount_percent = (target.discount_amount / target.subtotal) * 100
             if discount_percent > Decimal("50"):
@@ -269,7 +270,7 @@ def _learn_expense_patterns(mapper, connection, target):
             user_feedback=5,
             context={"type": "professional_learning", "subtype": "expense_management"},
         )
-        logger.info(f"AI Professional: Learned expense pattern - {target.amount_aed} AED")
+        logger.info(f"AI Professional: Learned expense pattern - {target.amount_aed} {getattr(target, 'base_currency', None) or getattr(target, 'currency', None) or 'ILS'}")
     except Exception as e:
         logger.error(f"AI expense learning failed: {e}")
 
@@ -372,7 +373,7 @@ def _predict_future_sales(mapper, connection, target):
             avg_daily = total_recent / 30
             predicted_month = avg_daily * 30
             logger.info(
-                f"AI Prediction: Monthly sales forecast: {predicted_month:.2f} AED (based on {len(recent_sales)} sales)"
+                f"AI Prediction: Monthly sales forecast: {predicted_month:.2f} {resolve_tenant_base_currency()} (based on {len(recent_sales)} sales)"
             )
     except Exception as e:
         logger.error(f"AI prediction failed: {e}")
@@ -557,7 +558,7 @@ def _intelligent_customer_monitoring(mapper, connection, target):
         if debt_analysis["success"]:
             debt_info = debt_analysis["debt_analysis"]
             if debt_info["total_debt"] > 10000:
-                logger.warning(f"High debt alert: Customer {target.id} owes {debt_info['total_debt']:,.0f} AED")
+                logger.warning(f"High debt alert: Customer {target.id} owes {debt_info['total_debt']:,.0f} {resolve_tenant_base_currency(tenant_id=target.tenant_id)}")
             if debt_info["overdue_count"] > 3:
                 logger.warning(f"Payment issue: Customer {target.id} has {debt_info['overdue_count']} overdue invoices")
     except Exception as e:

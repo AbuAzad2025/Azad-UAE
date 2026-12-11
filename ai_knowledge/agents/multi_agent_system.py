@@ -15,7 +15,10 @@
 import logging
 from datetime import datetime
 
+from utils.currency_utils import resolve_tenant_base_currency
+
 logger = logging.getLogger(__name__)
+
 
 
 class BaseAgent:
@@ -89,7 +92,7 @@ class SalesAgent(BaseAgent):
                 return {
                     "result": result,
                     "confidence": result.get("confidence", 0.9),
-                    "explanation": f"السعر المقترح بناءً على التحليل العصبي: {result.get('predicted_price', 0)} AED",
+                    "explanation": f"السعر المقترح بناءً على التحليل العصبي: {result.get('predicted_price', 0)} {resolve_tenant_base_currency()}",
                     "agent": self.name,
                 }
 
@@ -137,9 +140,9 @@ class AccountingAgent(BaseAgent):
 
                 explanation = f"""
 تحليل محاسبي:
-- المدين: {debit:,.2f} AED
-- الدائن: {credit:,.2f} AED
-- الفرق: {abs(debit - credit):,.2f} AED
+- المدين: {debit:,.2f} {resolve_tenant_base_currency()}
+- الدائن: {credit:,.2f} {resolve_tenant_base_currency()}
+- الفرق: {abs(debit - credit):,.2f} {resolve_tenant_base_currency()}
 - الحالة: {"✅ متوازن" if is_balanced else "❌ غير متوازن"}
 
 المبدأ المحاسبي: القيد المزدوج (Double Entry)

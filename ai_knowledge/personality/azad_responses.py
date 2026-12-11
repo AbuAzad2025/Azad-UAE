@@ -41,6 +41,13 @@ from ai_knowledge.specialized.user_guide import get_help_for_task
 logger = logging.getLogger(__name__)
 
 
+def _base_currency() -> str:
+    from utils.currency_utils import resolve_tenant_base_currency
+
+    return resolve_tenant_base_currency()
+
+
+
 class AzadResponses:
     """ردود أزاد الذكية"""
 
@@ -488,10 +495,10 @@ class AzadResponses:
 
                 return f"""🔮 **توقع مبيعات الشهر القادم:**
 
-📊 **التنبؤ:** {prediction["prediction"]:,.0f} AED
+📊 **التنبؤ:** {prediction["prediction"]:,.0f} {_base_currency()}
 
 📈 **الاتجاه:** {prediction["trend"]}
-• التغير المتوقع: {prediction["trend_value"]:,.0f} AED
+• التغير المتوقع: {prediction["trend_value"]:,.0f} {_base_currency()}
 
 🎯 **مستوى الثقة:** {prediction["confidence"]}
 
@@ -536,15 +543,15 @@ class AzadResponses:
             if margins.get("success"):
                 overall = margins["overall"]
                 top_products = "\n".join(
-                    f"• {p['name']}: {p['profit']:,.0f} AED ({p['margin']:.1f}%)"
+                    f"• {p['name']}: {p['profit']:,.0f} {_base_currency()} ({p['margin']:.1f}%)"
                     for p in margins.get("top_profitable", [])[:3]
                 )
                 return f"""💰 **تحليل هوامش الربح:**
 
 📊 **آخر 30 يوم:**
-• الإيرادات: {overall["revenue"]:,.0f} AED
-• التكلفة: {overall["cost"]:,.0f} AED
-• الربح: {overall["profit"]:,.0f} AED
+• الإيرادات: {overall["revenue"]:,.0f} {_base_currency()}
+• التكلفة: {overall["cost"]:,.0f} {_base_currency()}
+• الربح: {overall["profit"]:,.0f} {_base_currency()}
 • هامش الربح: {overall["margin"]:.1f}%
 
 🏆 **أفضل المنتجات ربحية:**
@@ -785,10 +792,10 @@ class AzadResponses:
 • الإيميل: {customer["email"] or "غير محدد"}
 
 💸 **الرصيد والديون:**
-• إجمالي الرصيد: **{customer["balance_aed"]:,.2f} AED**
+• إجمالي الرصيد: **{customer["balance_aed"]:,.2f} {_base_currency()}**
 • عدد الفواتير غير المدفوعة: {debt_info["unpaid_sales_count"]}
-• متوسط مبلغ الدين: {debt_info["avg_debt_amount"]:,.2f} AED
-• أكبر دين: {debt_info["max_debt_amount"]:,.2f} AED
+• متوسط مبلغ الدين: {debt_info["avg_debt_amount"]:,.2f} {_base_currency()}
+• أكبر دين: {debt_info["max_debt_amount"]:,.2f} {_base_currency()}
 • الفواتير المتأخرة: {debt_info["overdue_count"]}
 
 📈 **إحصائيات المبيعات:**
@@ -806,7 +813,7 @@ class AzadResponses:
 • الإيميل: {customer["email"] or "غير محدد"}
 
 💸 **الرصيد:**
-• إجمالي الرصيد: **{customer["balance_aed"]:,.2f} AED**
+• إجمالي الرصيد: **{customer["balance_aed"]:,.2f} {_base_currency()}**
 
 📈 **إحصائيات المبيعات:**
 • إجمالي المبيعات: {customer["total_sales"]}
@@ -849,12 +856,12 @@ class AzadResponses:
 
 💼 **إحصائيات الأعمال:**
 • إجمالي المبيعات: {summary.get("total_sales", 0)}
-• إجمالي المبلغ: {summary.get("total_amount", 0):,.2f} AED
-• المبلغ المدفوع: {summary.get("paid_amount", 0):,.2f} AED
-• المتبقي: {summary.get("balance_due", 0):,.2f} AED
+• إجمالي المبلغ: {summary.get("total_amount", 0):,.2f} {_base_currency()}
+• المبلغ المدفوع: {summary.get("paid_amount", 0):,.2f} {_base_currency()}
+• المتبقي: {summary.get("balance_due", 0):,.2f} {_base_currency()}
 
 📅 **آخر 5 مبيعات:**
-{chr(10).join([f"• فاتورة #{sale.get('id', '')} - {sale.get('date', '')} - {sale.get('amount', 0):,.2f} AED ({sale.get('status', '')})" for sale in summary.get("recent_sales", [])])}
+{chr(10).join([f"• فاتورة #{sale.get('id', '')} - {sale.get('date', '')} - {sale.get('amount', 0):,.2f} {_base_currency()} ({sale.get('status', '')})" for sale in summary.get("recent_sales", [])])}
 
 💡 **التوصية:** {"يحتاج متابعة للدفع" if summary.get("balance_due", 0) > 1000 else "عميل جيد"}"""
         else:
@@ -870,7 +877,7 @@ class AzadResponses:
 • إجمالي المبيعات: {customer["total_sales"]}
 • آخر مبيعة: {customer["last_sale_date"] or "لا توجد"}
 
-💸 **الرصيد الحالي: {customer["balance_aed"]:,.2f} AED**"""
+💸 **الرصيد الحالي: {customer["balance_aed"]:,.2f} {_base_currency()}**"""
 
         return response
 
@@ -921,7 +928,7 @@ class AzadResponses:
 • المعرف: {product["id"]}
 • SKU: {product["sku"]}
 • الفئة: {product["category"]}
-• السعر: {product["unit_price"]:,.2f} AED
+• السعر: {product["unit_price"]:,.2f} {_base_currency()}
 
 📊 **حالة المخزون:**
 {status_icon} **الحالة:** {status_text}
@@ -966,17 +973,17 @@ class AzadResponses:
 • نفد المخزون: {sys_data["products"]["out_of_stock"]}
 
 💰 **الأمور المالية:**
-• إجمالي المبيعات: {fin_data["total_sales"]:,.2f} AED
-• إجمالي المدفوعات: {fin_data["total_payments"]:,.2f} AED
-• الذمم المدينة: {fin_data["total_receivables"]:,.2f} AED
-• مبيعات اليوم: {fin_data["today_sales"]:,.2f} AED
-• مدفوعات اليوم: {fin_data["today_payments"]:,.2f} AED
+• إجمالي المبيعات: {fin_data["total_sales"]:,.2f} {_base_currency()}
+• إجمالي المدفوعات: {fin_data["total_payments"]:,.2f} {_base_currency()}
+• الذمم المدينة: {fin_data["total_receivables"]:,.2f} {_base_currency()}
+• مبيعات اليوم: {fin_data["today_sales"]:,.2f} {_base_currency()}
+• مدفوعات اليوم: {fin_data["today_payments"]:,.2f} {_base_currency()}
 
 📈 **آخر المبيعات:**
-{chr(10).join([f"• فاتورة #{sale['id']} - {sale['customer']} - {sale['amount']:,.2f} AED ({sale['date']})" for sale in sys_data["sales"]["recent"]])}
+{chr(10).join([f"• فاتورة #{sale['id']} - {sale['customer']} - {sale['amount']:,.2f} {_base_currency()} ({sale['date']})" for sale in sys_data["sales"]["recent"]])}
 
 👤 **أحدث العملاء:**
-{chr(10).join([f"• {customer['name']} ({customer['type']}) - رصيد: {customer['balance']:,.2f} AED" for customer in sys_data["customers"]["recent"]])}
+{chr(10).join([f"• {customer['name']} ({customer['type']}) - رصيد: {customer['balance']:,.2f} {_base_currency()}" for customer in sys_data["customers"]["recent"]])}
 
 💡 **التوصيات:**
 • {"يحتاج متابعة المدفوعات" if fin_data["total_receivables"] > fin_data["total_sales"] * 0.3 else "الأمور المالية جيدة"}
@@ -1027,13 +1034,13 @@ class AzadResponses:
         response = f"""🔍 **نتائج البحث عن: "{search_term}"**
 
 👥 **العملاء ({len(results["customers"])}):**
-{chr(10).join([f"• {customer['name']} ({customer['type']}) - رصيد: {customer['balance']:,.2f} AED" for customer in results["customers"][:5]])}
+{chr(10).join([f"• {customer['name']} ({customer['type']}) - رصيد: {customer['balance']:,.2f} {_base_currency()}" for customer in results["customers"][:5]])}
 
 📦 **المنتجات ({len(results["products"])}):**
-{chr(10).join([f"• {product['name']} (SKU: {product['sku']}) - مخزون: {product['stock']} - سعر: {product['price']:,.2f} AED" for product in results["products"][:5]])}
+{chr(10).join([f"• {product['name']} (SKU: {product['sku']}) - مخزون: {product['stock']} - سعر: {product['price']:,.2f} {_base_currency()}" for product in results["products"][:5]])}
 
 🛒 **المبيعات ({len(results["sales"])}):**
-{chr(10).join([f"• فاتورة #{sale['id']} - {sale['customer']} - {sale['amount']:,.2f} AED ({sale['date']})" for sale in results["sales"][:5]])}
+{chr(10).join([f"• فاتورة #{sale['id']} - {sale['customer']} - {sale['amount']:,.2f} {_base_currency()} ({sale['date']})" for sale in results["sales"][:5]])}
 
 📊 **إجمالي النتائج: {len(results["customers"]) + len(results["products"]) + len(results["sales"])}**"""
 
@@ -1518,13 +1525,13 @@ class AzadResponses:
 
 📅 **آخر 7 أيام:**
 • عدد الفواتير: {len(sales_7d)}
-• الإجمالي: {float(total_7d):,.0f} AED
-• المتوسط اليومي: {float(avg_7d):,.0f} AED
+• الإجمالي: {float(total_7d):,.0f} {_base_currency()}
+• المتوسط اليومي: {float(avg_7d):,.0f} {_base_currency()}
 
 📅 **آخر 30 يوم:**
 • عدد الفواتير: {len(sales_30d)}
-• الإجمالي: {float(total_30d):,.0f} AED
-• المتوسط اليومي: {float(avg_30d):,.0f} AED
+• الإجمالي: {float(total_30d):,.0f} {_base_currency()}
+• المتوسط اليومي: {float(avg_30d):,.0f} {_base_currency()}
 
 **الاتجاه:** {trend}
 
