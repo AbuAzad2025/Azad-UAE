@@ -209,8 +209,9 @@ $(document).ready(() => {
 				$exchangeRate.parent().find("small").remove();
 				$exchangeRate.after(spinnerHtml("جاري جلب سعر الصرف..."));
 			},
-			success: (suggestion) => {
+			success: (response) => {
 				setBusy("exchange_rate", false);
+				const suggestion = response && response.data ? response.data : response;
 				const $exchangeRate = $("#exchange_rate");
 				$exchangeRate.val(fmt(suggestion && suggestion.suggested_rate, 6));
 

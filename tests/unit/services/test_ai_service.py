@@ -423,9 +423,19 @@ class TestExchangeRate:
         assert result["source"] == "نظام داخلي - متوسط آخر 7 أيام"
 
     def test_default_rate(self):
-        with patch("services.ai_service.get_active_tenant_id", return_value=1):
+        # No recent sales and no resolvable rate: the suggestion stays empty
+        # (the form then asks for manual input) instead of the legacy
+        # AED-peg defaults that were wrong for non-AED tenants.
+        with (
+            patch("services.ai_service.get_active_tenant_id", return_value=1),
+            patch(
+                "services.exchange_rate_service.ExchangeRateService.resolve_exchange_rate_for_transaction",
+                return_value={"rate": None, "rate_mode": "needs_input"},
+            ),
+        ):
             result = AIService.get_exchange_rate_suggestion("GBP", target_date=datetime.now())
         assert result["source"] == "سعر افتراضي"
+        assert result["suggested_rate"] is None
 
 
 # Sales analytics

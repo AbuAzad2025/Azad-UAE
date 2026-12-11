@@ -679,11 +679,19 @@ class AIService:
                 "count": len(recent_sales),
             }
 
-        default_rates = {"USD": 3.67, "EUR": 4.02, "AED": 1.0}
+        # No recent sales: suggest the currently resolved rate against the
+        # tenant base instead of the legacy AED-peg table (USD=3.67 was the
+        # AED peg — wrong money for every non-AED tenant).
+        from services.exchange_rate_service import ExchangeRateService
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        base = resolve_tenant_base_currency(tenant_id=tid)
+        info = ExchangeRateService.resolve_exchange_rate_for_transaction(currency, base, tenant_id=tid)
+        resolved = info.get("rate") if info else None
 
         return {
             "currency": currency,
-            "suggested_rate": default_rates.get(currency, 1.0),
+            "suggested_rate": float(resolved) if resolved else None,
             "latest_rate": None,
             "source": gettext("سعر افتراضي"),
             "count": 0,
