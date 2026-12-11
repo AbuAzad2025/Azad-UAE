@@ -115,11 +115,11 @@
             
             <div class="col-md-3">
                 <div class="stat-card ic-6">
-                    <div class="stat-number" id="live-revenue">{{ currency or 'AED' }} {{ "%.2f"|format(stats.total_revenue) }}</div>
+                    <div class="stat-number" id="live-revenue">{{ currency or 'USD' }} {{ "%.2f"|format(stats.total_revenue) }}</div>
                     <div class="stat-label">
                         <i class="fas fa-dollar-sign" aria-hidden="true"></i> {{ _('Total Revenue') }}
                     </div>
-                    <small class="d-block mt-2 ic-4">{{ _('Today') }}: {{ currency or 'AED' }} <span id="today-revenue">{{ "%.2f"|format(stats.today_revenue or 0) }}</span></small>
+                    <small class="d-block mt-2 ic-4">{{ _('Today') }}: {{ currency or 'USD' }} <span id="today-revenue">{{ "%.2f"|format(stats.today_revenue or 0) }}</span></small>
                 </div>
             </div>
             
@@ -197,7 +197,7 @@
                                 <p class="mb-0"><i class="fas fa-shopping-cart" aria-hidden="true"></i> {{ _('Avg Purchases') }}: <strong>{{ "%.1f"|format(customer_behavior.avg_purchases_per_customer) }}</strong></p>
                             </div>
                             <div class="col-md-6">
-                                <p class="mb-0"><i class="fas fa-dollar-sign" aria-hidden="true"></i> {{ _('Avg Spending') }}: <strong>{{ currency or 'AED' }} {{ "%.2f"|format(customer_behavior.avg_spent_per_customer) }}</strong></p>
+                                <p class="mb-0"><i class="fas fa-dollar-sign" aria-hidden="true"></i> {{ _('Avg Spending') }}: <strong>{{ currency or 'USD' }} {{ "%.2f"|format(customer_behavior.avg_spent_per_customer) }}</strong></p>
                             </div>
                         </div>
                     </div>
@@ -216,11 +216,11 @@
                     <div class="card-body">
                         <div class="row text-center">
                             <div class="col-md-3">
-                                <h4 class="text-warning mb-0">AED {{ "%.3f"|format(vault_money.fees_accrued_total or 0) }}</h4>
+                                <h4 class="text-warning mb-0">{{ tenant_default_currency or 'ILS' }} {{ "%.3f"|format(vault_money.fees_accrued_total or 0) }}</h4>
                                 <small class="text-muted">{{ _('Store Commissions — Accounting Only') }} ({{ vault_money.fees_accrued_count or 0 }})</small>
                             </div>
                             <div class="col-md-3">
-                                <h4 class="text-success mb-0">AED {{ "%.3f"|format(vault_money.fees_collected_total or 0) }}</h4>
+                                <h4 class="text-success mb-0">{{ tenant_default_currency or 'ILS' }} {{ "%.3f"|format(vault_money.fees_collected_total or 0) }}</h4>
                                 <small class="text-muted">{{ _('Store Commissions — Owner Confirmed') }} ({{ vault_money.fees_collected_count or 0 }})</small>
                             </div>
                             <div class="col-md-3">
@@ -339,7 +339,7 @@
                                             {% else %}{{ purchase.package }}
                                             {% endif %}
                                         </td>
-                                        <td><strong>{{ currency or 'AED' }} {{ purchase.amount_usd }}</strong></td>
+                                        <td><strong>{{ currency or 'USD' }} {{ purchase.amount_usd }}</strong></td>
                                         <td>
                                             {% if purchase.status == 'completed' %}
                                                 <span class="badge badge-success"><i class="fas fa-check" aria-hidden="true"></i> {{ _('Completed') }}</span>
@@ -384,7 +384,7 @@
                                     <tr>
                                         <td>{{ donation.created_at.strftime('%Y-%m-%d') }}</td>
                                         <td>{{ donation.donor_name or _('Anonymous') }}</td>
-                                        <td><strong>{{ currency or 'AED' }} {{ donation.amount_usd }}</strong></td>
+                                        <td><strong>{{ currency or 'USD' }} {{ donation.amount_usd }}</strong></td>
                                         <td>{{ donation.crypto_type|upper }}</td>
                                         <td>
                                             {% if donation.status == 'completed' %}

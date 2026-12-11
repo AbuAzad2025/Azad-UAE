@@ -70,7 +70,7 @@
       <div class="ps-form-group">
         <label for="currency_code">{{ t('currency') }}</label>
         <select id="currency_code" name="currency_code" class="ps-qty-input" aria-label="{{ t('currency') }}">
-          {% for ccy in ['USD', 'AED', 'ILS', 'SAR'] %}
+          {% for ccy, _label in active_currencies() %}
           <option value="{{ ccy }}" {% if ccy == store_currency %}selected{% endif %}>{{ ccy }}</option>
           {% endfor %}
         </select>

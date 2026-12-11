@@ -87,12 +87,12 @@
           <div class="form-group">
             <label for="preferred_currency">
               <i class="fas fa-dollar-sign text-success" aria-hidden="true"></i> {{ t('Currency') }} {{ t('الافتراضية') }}
-              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('Currency') }} {{ t('المفضلة') }} ({{ t('افتراضي') }}: {{ tenant_default_currency or 'AED' }})" aria-hidden="true"></i>
+              <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('Currency') }} {{ t('المفضلة') }} ({{ t('افتراضي') }}: {{ tenant_default_currency or 'ILS' }})" aria-hidden="true"></i>
             </label>
             <select name="preferred_currency" id="preferred_currency" class="form-control">
-              <option value="AED" {% if customer.preferred_currency == 'AED' %}selected{% endif %}>{{ t('Dirham') }}</option>
-              <option value="USD" {% if customer.preferred_currency == 'USD' %}selected{% endif %}>{{ t('Dollar') }}</option>
-              <option value="EUR" {% if customer.preferred_currency == 'EUR' %}selected{% endif %}>{{ t('Euro') }}</option>
+              {% for code, label in active_currencies() %}
+              <option value="{{ code }}" {% if (customer.preferred_currency or tenant_default_currency or 'ILS') == code %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
             </select>
           </div>
         </div>

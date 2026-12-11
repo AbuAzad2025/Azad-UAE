@@ -96,7 +96,7 @@
      currency     — str, e.g. "AED"
      tafqeet_text — str or None
 ─────────────────────────────────────────────────────────────────────────────── #}
-{% macro render_financial_summary(subtotal, discount=0, tax=0, shipping=0, total=0, currency='AED', tafqeet_text=None) %}
+{% macro render_financial_summary(subtotal, discount=0, tax=0, shipping=0, total=0, currency='ILS', tafqeet_text=None) %}
 <div class="print-financial-summary">
   <div class="summary-row">
     <span class="label">{{ t('Subtotal') }}:</span>
@@ -159,7 +159,7 @@
      closing_balance — float
      currency        — str
 ─────────────────────────────────────────────────────────────────────────────── #}
-{% macro render_statement_kpis(opening_balance=0, total_debit=0, total_credit=0, closing_balance=0, currency='AED') %}
+{% macro render_statement_kpis(opening_balance=0, total_debit=0, total_credit=0, closing_balance=0, currency='ILS') %}
 <div class="print-kpi-grid">
   <div class="print-kpi-card">
     <div class="kpi-label">{{ t('Opening_Balance') }}</div>
@@ -188,7 +188,7 @@
      currency        — str
      final_balance   — float
 ─────────────────────────────────────────────────────────────────────────────── #}
-{% macro render_ledger_table(transactions, currency='AED', final_balance=0) %}
+{% macro render_ledger_table(transactions, currency='ILS', final_balance=0) %}
 <div class="table-responsive">
 <table class="print-table">
   <thead>
@@ -240,7 +240,7 @@
      amount_words — str or None
      label        — str, e.g. "المبلغ المستلم"
 ─────────────────────────────────────────────────────────────────────────────── #}
-{% macro render_voucher_amount_box(amount, currency='AED', amount_words=None, label=None) %}
+{% macro render_voucher_amount_box(amount, currency='ILS', amount_words=None, label=None) %}
 <div class="print-voucher-amount">
   <div class="amount-label">{{ label | default(t('Amount'), true) }}</div>
   <div class="amount-value amount">{{ format_currency(amount, currency) }}</div>

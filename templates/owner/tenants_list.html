@@ -143,7 +143,7 @@
                 <small class="text-muted">{{ tenant.name_en or '' }}</small>
               </td>
               <td><code>{{ tenant.slug|default('') }}</code></td>
-              <td>{{ tenant.default_currency or 'AED' }}</td>
+              <td>{{ tenant.default_currency or 'ILS' }}</td>
               <td>
                 {% set plan = tenant.subscription_plan or 'basic' %}
                 {% set plan_label = plan.title() if plan in ['basic','pro','enterprise','unlimited','trial'] else plan %}

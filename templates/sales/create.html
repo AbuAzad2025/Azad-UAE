@@ -117,7 +117,7 @@
                   <i class="fas fa-money-bill-wave text-success mr-1" aria-hidden="true"></i>{{ t('currency') }} {{ t('payment') }}
                   <i class="fas fa-info-circle text-muted" data-toggle="tooltip" title="{{ t('currency_tooltip') }}" aria-hidden="true"></i>
                 </label>
-                {% set dc = company_default_currency or system_default_currency or 'AED' %}
+                {% set dc = company_default_currency or system_default_currency or 'ILS' %}
                 {% from 'macros/currency_options.html' import currency_select %}
                 {{ currency_select(name='currency', id='currency', default_code=dc) }}
                 <small class="form-text text-info">
@@ -169,7 +169,7 @@
                      data-calc-totals
                      placeholder="0.00">
               <div class="input-group-append">
-                <span class="input-group-text" id="discount_currency">{{ tenant_default_currency or 'AED' }}</span>
+                <span class="input-group-text" id="discount_currency">{{ tenant_default_currency or 'ILS' }}</span>
               </div>
             </div>
             <small class="form-text text-muted">{{ t('discount_on_subtotal') }}</small>
@@ -185,7 +185,7 @@
                      data-calc-totals
                      placeholder="0.00">
               <div class="input-group-append">
-                <span class="input-group-text" id="shipping_currency">{{ tenant_default_currency or 'AED' }}</span>
+                <span class="input-group-text" id="shipping_currency">{{ tenant_default_currency or 'ILS' }}</span>
               </div>
             </div>
             <small class="form-text text-muted">{{ t('added_before_tax') }}</small>
@@ -214,21 +214,21 @@
           <div class="total-box text-center">
             <div class="alert alert-info mb-3 ic-1">
               <i class="fas fa-info-circle" aria-hidden="true"></i>
-              <strong>{{ t('note') }}:</strong> {{ t('all_prices_in_currency') }} ({{ tenant_default_currency or 'AED' }})
+              <strong>{{ t('note') }}:</strong> {{ t('all_prices_in_currency') }} ({{ tenant_default_currency or 'ILS' }})
             </div>
             <h6 class="mb-2">{{ t('subtotal') }}</h6>
             <h3 id="subtotal" class="mb-3" aria-live="polite">0.00</h3>
             <div id="totalsBreakdown" class="small text-muted mb-3" aria-live="polite">
-              <div>{{ t('discount') }}: <span id="preview_discount">0.00</span> <span>{{ tenant_default_currency or 'AED' }}</span></div>
-              <div>{{ t('promotion_discount') }}: <span id="preview_promotion">0.00</span> <span>{{ tenant_default_currency or 'AED' }}</span></div>
-              <div>{{ t('shipping_cost') }}: <span id="preview_shipping">0.00</span> <span id="shipping_currency_inline">{{ tenant_default_currency or 'AED' }}</span></div>
-              <div>{{ t('tax') }}: <span id="preview_tax">0.00</span> <span>{{ tenant_default_currency or 'AED' }}</span></div>
+              <div>{{ t('discount') }}: <span id="preview_discount">0.00</span> <span>{{ tenant_default_currency or 'ILS' }}</span></div>
+              <div>{{ t('promotion_discount') }}: <span id="preview_promotion">0.00</span> <span>{{ tenant_default_currency or 'ILS' }}</span></div>
+              <div>{{ t('shipping_cost') }}: <span id="preview_shipping">0.00</span> <span id="shipping_currency_inline">{{ tenant_default_currency or 'ILS' }}</span></div>
+              <div>{{ t('tax') }}: <span id="preview_tax">0.00</span> <span>{{ tenant_default_currency or 'ILS' }}</span></div>
             </div>
             <hr class="ic-2">
             <h5 class="mb-2">{{ t('final_total') }}</h5>
             <h2 id="total" class="mb-0 ic-3" aria-live="polite">0.00</h2>
             <small class="ic-4">
-              <i class="fas fa-coins" aria-hidden="true"></i> <span id="total_currency_label">{{ tenant_currency_name_ar or 'درهم إماراتي' }} ({{ tenant_default_currency or 'AED' }})</span>
+              <i class="fas fa-coins" aria-hidden="true"></i> <span id="total_currency_label">{{ tenant_currency_name_ar or 'شيكل إسرائيلي' }} ({{ tenant_default_currency or 'ILS' }})</span>
             </small>
           </div>
 
@@ -263,7 +263,7 @@
                      value="0" step="0.01" min="0"
                      title="{{ t('paid_amount_input_title') }}">
               <div class="input-group-append">
-                <span class="input-group-text" id="payment_currency_display">{{ tenant_default_currency or 'AED' }}</span>
+                <span class="input-group-text" id="payment_currency_display">{{ tenant_default_currency or 'ILS' }}</span>
               </div>
             </div>
             <small class="form-text text-success">

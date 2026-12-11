@@ -278,20 +278,20 @@ TRANSLATIONS = {
     "Support Project": {"ar": "ادعم المشروع", "en": "Support Project"},
     "View All Plans and Pricing": {"ar": "عرض جميع الباقات والأسعار", "en": "View All Plans and Pricing"},
     "Best inventory and sales management system in UAE 2025": {
-        "ar": "أفضل نظام إدارة مخزون ومبيعات في الإمارات 2025",
-        "en": "Best inventory and sales management system in UAE 2025",
+        "ar": "أفضل نظام إدارة مخزون ومبيعات في فلسطين 2025",
+        "en": "Best inventory and sales management system in Palestine 2025",
     },
     "Complete accounting software | E-invoices | Inventory | Advanced AI": {
         "ar": "برنامج محاسبي متكامل | فواتير إلكترونية | مخزون | ذكاء اصطناعي متقدم",
         "en": "Complete accounting software | E-invoices | Inventory | Advanced AI",
     },
     "Professional solutions for auto parts and retail in UAE": {
-        "ar": "حلول احترافية لقطع غيار السيارات والبيع بالتجزئة في الإمارات",
-        "en": "Professional solutions for auto parts and retail in UAE",
+        "ar": "حلول احترافية لقطع غيار السيارات والبيع بالتجزئة في فلسطين",
+        "en": "Professional solutions for auto parts and retail in Palestine",
     },
     "Why choose Azad system for warehouses in UAE?": {
-        "ar": "لماذا تختار نظام أزاد لإدارة المستودعات في الإمارات؟",
-        "en": "Why choose Azad system for warehouses in UAE?",
+        "ar": "لماذا تختار نظام أزاد لإدارة المستودعات في فلسطين؟",
+        "en": "Why choose Azad system for warehouses in Palestine?",
     },
     "AI": {"ar": "الذكاء", "en": "AI"},
     "AI_2": {"ar": "ذكاء", "en": "AI"},
@@ -3655,12 +3655,12 @@ TRANSLATIONS = {
         "en": "Azad Accounting System — Integrated ERP: accounting, inventory, POS, e-invoicing",
     },
     "Default_Meta_Keywords": {
-        "ar": "ERP، محاسبة، مخزون، نقاط بيع، فواتير، الإمارات",
-        "en": "ERP, accounting, inventory, POS, invoicing, UAE",
+        "ar": "ERP، محاسبة، مخزون، نقاط بيع، فواتير، فلسطين",
+        "en": "ERP, accounting, inventory, POS, invoicing, Palestine",
     },
     "Default_Author": {"ar": "شركة أزاد للأنظمة الذكية", "en": "AZAD Intelligent Systems"},
     "Default_Copyright": {"ar": "شركة أزاد للأنظمة الذكية", "en": "AZAD Intelligent Systems"},
-    "Default_Region": {"ar": "الإمارات", "en": "UAE"},
+    "Default_Region": {"ar": "فلسطين", "en": "Palestine"},
     "Default_Developer_Name": {"ar": "شركة أزاد للأنظمة الذكية", "en": "AZAD Intelligent Systems"},
     # ── Sidebar section labels ──
     "Sales_Section": {"ar": "المبيعات والعملاء", "en": "Sales & Customers"},
@@ -6371,9 +6371,9 @@ TRANSLATIONS = {
     "Dubai - Main Branch": {"ar": "دبي - الفرع الرئيسي", "en": "Dubai - Main Branch"},
     "Duplicate Protection": {"ar": "حماية من التكرار", "en": "Duplicate Protection"},
     "Duration_Type": {"ar": "نوع المدة", "en": "Duration Type"},
-    "ERP الإمارات، إدارة مستودعات دبي، برنامج محاسبة، مخزون، نقاط بيع، فواتير إلكترونية، ذكاء اصطناعي، رواتب": {
-        "ar": "ERP الإمارات، إدارة مستودعات دبي، برنامج محاسبة، مخزون، نقاط بيع، فواتير إلكترونية، ذكاء اصطناعي، رواتب",
-        "en": "UAE ERP, Dubai warehouse management, accounting software, inventory, POS, e-invoices, AI, payroll",
+    "ERP فلسطين، إدارة مستودعات، برنامج محاسبة، مخزون، نقاط بيع، فواتير إلكترونية، ذكاء اصطناعي، رواتب": {
+        "ar": "ERP فلسطين، إدارة مستودعات، برنامج محاسبة، مخزون، نقاط بيع، فواتير إلكترونية، ذكاء اصطناعي، رواتب",
+        "en": "Palestine ERP, warehouse management, accounting software, inventory, POS, e-invoices, AI, payroll",
     },
     "Edit Expected Customer": {"ar": "تعديل العميل المتوقع", "en": "Edit Expected Customer"},
     "Edit Package": {"ar": "تعديل الباقة", "en": "Edit Package"},
@@ -7700,9 +7700,9 @@ TRANSLATIONS = {
         "ar": "شركة أزاد للأنظمة الذكية - دليل المستخدم",
         "en": "Azad Smart Systems Company - User Guide",
     },
-    "شركة أزاد للأنظمة الذكية - نظام ERP متكامل: محاسبة قيد مزدوج، مخازن متعددة، AI، نقاط بيع، متجر إلكتروني، رواتب. للشركات في الإمارات دبي وأبوظبي والشارقة.": {
-        "ar": "شركة أزاد للأنظمة الذكية - نظام ERP متكامل: محاسبة قيد مزدوج، مخازن متعددة، AI، نقاط بيع، متجر إلكتروني، رواتب. للشركات في الإمارات دبي وأبوظبي والشارقة.",
-        "en": "Azad Smart Systems Company - Integrated ERP: double-entry accounting, multi-warehouse, AI, POS, online store, payroll. For businesses in UAE: Dubai, Abu Dhabi, Sharjah.",
+    "شركة أزاد للأنظمة الذكية - نظام ERP متكامل: محاسبة قيد مزدوج، مخازن متعددة، AI، نقاط بيع، متجر إلكتروني، رواتب. للشركات في فلسطين والمنطقة العربية.": {
+        "ar": "شركة أزاد للأنظمة الذكية - نظام ERP متكامل: محاسبة قيد مزدوج، مخازن متعددة، AI، نقاط بيع، متجر إلكتروني، رواتب. للشركات في فلسطين والمنطقة العربية.",
+        "en": "Azad Smart Systems Company - Integrated ERP: double-entry accounting, multi-warehouse, AI, POS, online store, payroll. For businesses in Palestine and the Arab region.",
     },
     "شركة ازاد للأنظمة الذكية": {"ar": "شركة ازاد للأنظمة الذكية", "en": "Azad Smart Systems Company"},
     "شركة ازاد للأنظمة الذكية — دخول آمن": {
@@ -7880,7 +7880,7 @@ TRANSLATIONS = {
     "مثال: EBILAEAD": {"ar": "مثال: EBILAEAD", "en": "e.g., EBILAEAD"},
     "مثال: In-store": {"ar": "مثال: In-store", "en": "e.g., In-store"},
     "مثال: in_store": {"ar": "مثال: in_store", "en": "e.g., in_store"},
-    "مثال: بنك الإمارات دبي الوطني": {"ar": "مثال: بنك الإمارات دبي الوطني", "en": "e.g., Emirates NBD"},
+    "مثال: بنك فلسطين": {"ar": "مثال: بنك فلسطين", "en": "e.g., Bank of Palestine"},
     "مثال: في المتجر": {"ar": "مثال: في المتجر", "en": "e.g., In-store"},
     "مجموع الدفعات:": {"ar": "مجموع الدفعات:", "en": "Total Payments:"},
     "مجهول": {"ar": "مجهول", "en": "Unknown"},
@@ -8275,8 +8275,8 @@ TRANSLATIONS = {
     "All rights reserved.": {"ar": "جميع الحقوق محفوظة.", "en": "All rights reserved."},
     "/month": {"ar": "/شهرياً", "en": "/month"},
     "Azad Smart Systems - Best ERP Software in UAE 2026": {
-        "ar": "شركة أزاد للأنظمة الذكية - أفضل برنامج ERP للشركات في الإمارات 2026",
-        "en": "Azad Smart Systems - Best ERP Software in UAE 2026",
+        "ar": "شركة أزاد للأنظمة الذكية - أفضل برنامج ERP للشركات في فلسطين 2026",
+        "en": "Azad Smart Systems - Best ERP Software in Palestine 2026",
     },
     "Azad Smart Systems - Full ERP with AI": {
         "ar": "شركة أزاد للأنظمة الذكية - ERP متكامل مع AI",
@@ -8286,9 +8286,9 @@ TRANSLATIONS = {
         "ar": "محاسبة، مخزون، مبيعات، AI، نقاط بيع، متجر إلكتروني",
         "en": "Accounting, inventory, sales, AI, POS, e-commerce",
     },
-    "en_US": {"ar": "ar_AE", "en": "En us"},
+    "en_US": {"ar": "ar_PS", "en": "En us"},
     "Azad Smart Systems": {"ar": "شركة أزاد للأنظمة الذكية", "en": "Azad Smart Systems"},
-    "Azad - ERP with AI in UAE": {"ar": "أزاد - ERP مع AI في الإمارات", "en": "Azad - ERP with AI in UAE"},
+    "Azad - ERP with AI in UAE": {"ar": "أزاد - ERP مع AI في فلسطين", "en": "Azad - ERP with AI in Palestine"},
     "Full ERP: accounting, inventory, AI, e-commerce": {
         "ar": "نظام ERP متكامل: محاسبة، مخزون، AI، متجر إلكتروني",
         "en": "Full ERP: accounting, inventory, AI, e-commerce",
@@ -8313,7 +8313,7 @@ TRANSLATIONS = {
     "No credit card": {"ar": "بدون بطاقة ائتمان", "en": "No credit card"},
     "100% Cloud": {"ar": "سحابي بالكامل", "en": "100% Cloud"},
     "Full Arabic support": {"ar": "دعم عربي كامل", "en": "Full Arabic support"},
-    "Built in UAE": {"ar": "مطوّر في الإمارات", "en": "Built in UAE"},
+    "Built in UAE": {"ar": "مطوّر في فلسطين", "en": "Built in Palestine"},
     "Auto Parts": {"ar": "قطع غيار", "en": "Auto Parts"},
     "Supermarket": {"ar": "سوبرماركت", "en": "Supermarket"},
     "Workshop": {"ar": "ورش", "en": "Workshop"},
@@ -8358,8 +8358,8 @@ TRANSLATIONS = {
     "3 price tiers": {"ar": "3 مستويات أسعار", "en": "3 price tiers"},
     "POS & E-Invoicing": {"ar": "الكاشير والفواتير الإلكترونية", "en": "POS & E-Invoicing"},
     "Fast POS with UAE-compliant e-invoicing.": {
-        "ar": "نقاط بيع سريعة مع فواتير إلكترونية متوافقة مع قوانين الإمارات.",
-        "en": "Fast POS with UAE-compliant e-invoicing.",
+        "ar": "نقاط بيع سريعة مع فواتير إلكترونية متوافقة مع قوانين فلسطين.",
+        "en": "Fast POS with Palestine-compliant e-invoicing.",
     },
     "Touch POS interface": {"ar": "واجهة كاشير لمسية", "en": "Touch POS interface"},
     "Document verification QR on print": {
@@ -8464,9 +8464,9 @@ TRANSLATIONS = {
         "ar": "كم رصيد مستودع قطع غيار تويوتا؟",
         "en": "What is the stock of Toyota spare parts?",
     },
-    "Main warehouse — Toyota parts: 1,247 items worth AED 89,500. 38 items below reorder threshold. Print report?": {
-        "ar": "المستودع الرئيسي — قطع تويوتا: 1,247 قطعة بقيمة 89,500 درهم. 38 قطعة تحت حد إعادة الطلب. هل تريد طباعة تقرير؟",
-        "en": "Main warehouse — Toyota parts: 1,247 items worth AED 89,500. 38 items below reorder threshold. Print report?",
+    "Main warehouse — Toyota parts: 1,247 items worth ILS 89,500. 38 items below reorder threshold. Print report?": {
+        "ar": "المستودع الرئيسي — قطع تويوتا: 1,247 قطعة بقيمة 89,500 شيكل. 38 قطعة تحت حد إعادة الطلب. هل تريد طباعة تقرير؟",
+        "en": "Main warehouse — Toyota parts: 1,247 items worth ILS 89,500. 38 items below reorder threshold. Print report?",
     },
     "Why Azad": {"ar": "لماذا أزاد", "en": "Why Azad"},
     "Numbers That Speak": {"ar": "أرقام تتحدث عن نفسها", "en": "Numbers That Speak"},
@@ -8491,9 +8491,9 @@ TRANSLATIONS = {
     },
     "Quick Answers": {"ar": "إجابات سريعة", "en": "Quick Answers"},
     "What is Azadexa?": {"ar": "ما هي منصة أزاديكسا؟", "en": "What is Azadexa?"},
-    "Azadexa is a multi-tenant ERP platform built in the UAE. It includes 25+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM.": {
-        "ar": "أزاديكسا (Azadexa) هي منصة ERP متعددة المستأجرين مطورة في الإمارات. تضم 25+ وحدة متكاملة: محاسبة قيد مزدوج، مبيعات، مشتريات، مخزون، HR، رواتب، نقاط بيع، متجر إلكتروني، CRM.",
-        "en": "Azadexa is a multi-tenant ERP platform built in the UAE. It includes 25+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM.",
+    "Azadexa is a multi-tenant ERP platform built in Palestine. It includes 25+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM.": {
+        "ar": "أزاديكسا (Azadexa) هي منصة ERP متعددة المستأجرين مطورة في فلسطين. تضم 25+ وحدة متكاملة: محاسبة قيد مزدوج، مبيعات، مشتريات، مخزون، HR، رواتب، نقاط بيع، متجر إلكتروني، CRM.",
+        "en": "Azadexa is a multi-tenant ERP platform built in Palestine. It includes 25+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM.",
     },
     "What makes it different from basic accounting software?": {
         "ar": "ما الفرق بين أزاديكسا وبرامج المحاسبة العادية؟",
@@ -8586,14 +8586,14 @@ TRANSLATIONS = {
     },
     "Talk to Sales": {"ar": "تحدث مع المبيعات", "en": "Talk to Sales"},
     "Call Us": {"ar": "اتصل بنا", "en": "Call Us"},
-    "Choose your Azad plan: Starter, Pro, Enterprise. Complete cloud ERP for UAE businesses.": {
-        "ar": "اختر باقتك من باقات أزاد: Starter، Pro، Enterprise. منصة ERP سحابية كاملة لمؤسسات الإمارات.",
-        "en": "Choose your Azad plan: Starter, Pro, Enterprise. Complete cloud ERP for UAE businesses.",
+    "Choose your Azad plan: Starter, Pro, Enterprise. Complete cloud ERP for Palestinian businesses.": {
+        "ar": "اختر باقتك من باقات أزاد: Starter، Pro، Enterprise. منصة ERP سحابية كاملة لمؤسسات فلسطين.",
+        "en": "Choose your Azad plan: Starter, Pro, Enterprise. Complete cloud ERP for Palestinian businesses.",
     },
     "Azad": {"ar": "أزاد", "en": "Azad"},
     "User Guide": {"ar": "دليل المستخدم", "en": "User Guide"},
     "/year": {"ar": "/سنوياً", "en": "/year"},
-    "meta_language": {"ar": "ar_AE", "en": "en_US"},
+    "meta_language": {"ar": "ar_PS", "en": "en_US"},
     "lang_switch_btn": {"ar": "EN", "en": "AR"},
     "lang_switch_label": {"ar": "English", "en": "العربية"},
     "lang_switch_code": {"ar": "en", "en": "ar"},

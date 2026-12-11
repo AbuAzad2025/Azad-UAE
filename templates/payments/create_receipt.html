@@ -132,7 +132,7 @@
 
 {% set selected_customer_id = submitted.get('customer_id') if submitted and submitted.get('customer_id') else (preselected_customer.id if preselected_customer else '') %}
 
-{% set selected_currency = submitted.get('currency') if submitted and submitted.get('currency') else ((purchase.currency if purchase else sale.currency) if sale else (tenant_default_currency or 'AED')) %}
+{% set selected_currency = submitted.get('currency') if submitted and submitted.get('currency') else ((purchase.currency if purchase else sale.currency) if sale else (tenant_default_currency or 'ILS')) %}
 
 {% set selected_payment_method = submitted.get('payment_method') if submitted and submitted.get('payment_method') else 'cash' %}
 

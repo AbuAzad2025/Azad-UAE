@@ -22,7 +22,7 @@
   {% endif %}
 {% endif %}
 
-{% set _currency = expense.currency or tenant_default_currency or 'AED' %}
+{% set _currency = expense.currency or tenant_default_currency or 'ILS' %}
 {% set _base_currency = tenant_default_currency or tenant_base_currency or _currency %}
 {% set _base_amount = expense.base_amount or expense.amount_aed or expense.amount %}
 {% set _status_raw = expense.status or 'confirmed' %}

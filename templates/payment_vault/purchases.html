@@ -93,7 +93,7 @@
                     <div class="stat-label">{{ _('Total_2') }} {{ _('Purchases') }}</div>
                 </div>
                 <div class="stat-box">
-                    <div class="stat-number">{{ format_currency(stats.revenue, currency or 'AED') }}</div>
+                    <div class="stat-number">{{ format_currency(stats.revenue, currency or 'USD') }}</div>
                     <div class="stat-label">{{ _('Amount') }} {{ _('Total_3') }}</div>
                 </div>
                 <div class="stat-box">
@@ -149,7 +149,7 @@
                                         <br><small><i class="fas fa-building" aria-hidden="true"></i> {{ purchase.company_name }}</small>
                                         {% endif %}
                                     </td>
-                                    <td><strong>{{ format_currency(purchase.amount_paid, currency or 'AED') }}</strong></td>
+                                    <td><strong>{{ format_currency(purchase.amount_paid, currency or 'USD') }}</strong></td>
                                     <td>
                                         {% if purchase.payment_method == 'crypto' %}
                                             <i class="fab fa-bitcoin" aria-hidden="true"></i> {{ _('عملات') }} {{ _('رقمية') }}

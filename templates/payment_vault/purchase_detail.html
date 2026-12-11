@@ -101,7 +101,7 @@
 
                                             <th>{{ _('Price') }}:</th>
 
-                                            <td><strong class="price-text">{{ format_currency(purchase.amount_paid, currency or 'AED') }}</strong></td>
+                                            <td><strong class="price-text">{{ format_currency(purchase.amount_paid, purchase.currency) }}</strong></td>
 
                                         </tr>
 

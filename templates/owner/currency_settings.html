@@ -51,7 +51,7 @@
             <label for="input_default_currency">{{ t('Default_Currency') }}</label>
             <select name="default_currency" id="input_default_currency" class="form-control">
               {% for code, label in active_currencies() %}
-              <option value="{{ code }}" {{ 'selected' if (settings.default_currency|default('AED')) == code }}>{{ label }}</option>
+              <option value="{{ code }}" {{ 'selected' if (settings.default_currency|default('ILS')) == code }}>{{ label }}</option>
               {% endfor %}
             </select>
           </div>
@@ -83,7 +83,7 @@
             <thead class="thead-light">
               <tr>
                 <th>{{ t('Currency') }}</th>
-                <th>{{ t('Rate_Against') }} {{ tenant_currency_symbol|default('AED') }}</th>
+                <th>{{ t('Rate_Against') }} {{ tenant_currency_symbol|default('ILS') }}</th>
               </tr>
             </thead>
             <tbody>

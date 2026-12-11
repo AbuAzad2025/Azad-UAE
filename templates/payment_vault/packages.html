@@ -202,7 +202,7 @@
                     
                     <div class="package-header">
                         <div class="package-name">{{ package.icon }} {{ package.name_ar if ((current_language or 'ar')[:2] != 'en' and package.name_ar) else package.name_en }}</div>
-                        <div class="package-price">{{ package.currency or currency or 'AED' }} {{ "{:,.2f}".format(package.price or 0) }}</div>
+                        <div class="package-price">{{ package.currency or currency or 'USD' }} {{ "{:,.2f}".format(package.price or 0) }}</div>
                     </div>
                     
                     <ul class="package-features">{%- for feature in package.features %}

@@ -72,13 +72,13 @@
   total_debit=ns.total_debit,
   total_credit=ns.total_credit,
   closing_balance=final_balance | default(0, true),
-  currency=tenant_default_currency or 'AED'
+  currency=tenant_default_currency or 'ILS'
 ) }}
 
 {# ── Ledger Table ── #}
 {{ render_ledger_table(
   transactions=transactions,
-  currency=tenant_default_currency or 'AED',
+  currency=tenant_default_currency or 'ILS',
   final_balance=final_balance | default(0, true)
 ) }}
 

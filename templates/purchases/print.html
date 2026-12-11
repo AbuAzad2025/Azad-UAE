@@ -20,7 +20,7 @@
   {% endif %}
 {% endif %}
 
-{% set _currency = purchase.currency or tenant_default_currency or 'AED' %}
+{% set _currency = purchase.currency or tenant_default_currency or 'ILS' %}
 {% set _status_raw = purchase.status or 'confirmed' %}
 {% set _status_label = {'confirmed': t('Confirmed'), 'draft': t('Draft'), 'cancelled': t('Cancelled')}.get(_status_raw, _status_raw) %}
 {% set _shipping = purchase.total_landed_cost or 0 %}

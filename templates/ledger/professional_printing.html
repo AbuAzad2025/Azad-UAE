@@ -70,7 +70,7 @@
       </div>
       <div class="info-row">
         <span class="info-label">{{ t('Currency') }}:</span>
-        <span class="info-value ltr-value"><bdi dir="ltr">{{ print_branding.default_currency if print_branding is defined else (tenant_default_currency or 'AED') }}</bdi></span>
+        <span class="info-value ltr-value"><bdi dir="ltr">{{ print_branding.default_currency if print_branding is defined else (tenant_default_currency or 'ILS') }}</bdi></span>
       </div>
       <div class="info-row">
         <span class="info-label">{{ t('رقم') }} {{ t('Report') }}:</span>
@@ -137,7 +137,7 @@
       <h5><i class="fas fa-info-circle mr-2" aria-hidden="true"></i>{{ t('Notes') }} {{ t('Task') }}:</h5>
       <ul class="mb-0">
         <li>{{ t('Report_Prepared_According') }}</li>
-        <li>{{ t('All_Amounts_In') }} {{ tenant_currency_name_ar or tenant_currency_name or "AED" }}</li>
+        <li>{{ t('All_Amounts_In') }} {{ tenant_currency_name_ar or tenant_currency_name or "ILS" }}</li>
         <li>{{ t('Certified_Report') }}</li>
         <li>{{ t('History') }} {{ t('Printing') }}: <bdi dir="ltr">{{ datetime.now().strftime('%Y-%m-%d %H:%M') if datetime else '-' }}</bdi></li>
       </ul>
@@ -167,7 +167,7 @@
       </div>
       
       <div class="ic-3">
-        <p>© 2025 {{ t('Company_2') }} {{ t('الإمارات') }} {{ t('للمرائب') }} - {{ t('جميع') }} {{ t('الحقوق') }} {{ t('محفوظة') }}</p>
+        <p>© 2025 {{ t('Company_2') }} - {{ t('جميع') }} {{ t('الحقوق') }} {{ t('محفوظة') }}</p>
         <p>{{ t('Generated_By') }}</p>
       </div>
     </div>
