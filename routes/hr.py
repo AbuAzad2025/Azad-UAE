@@ -10,7 +10,7 @@ from services.logging_core import LoggingCore
 from utils.branching import branch_scope_id_for
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import safe_error
+from utils.error_messages import ErrorCategory, refuse, safe_error
 from utils.tenanting import get_active_tenant_id, tenant_get_or_404, tenant_query
 
 hr_bp = Blueprint("hr", __name__, url_prefix="/hr")
@@ -127,7 +127,7 @@ def request_leave():
             flash(gettext("تم تقديم طلب الإجازة"), "success")
             return redirect(url_for("hr.leaves_list"))
         except Exception as e:
-            flash(gettext(f"حدث خطأ: {safe_error(e, context=__name__)}"), "danger")
+            refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     leave_types = tenant_query(LeaveType).filter_by(is_active=True).all() if get_active_tenant_id(current_user) else []
     return render_template("hr/leave_form.html", leave_types=leave_types, form_data=request.form)
 
@@ -143,7 +143,7 @@ def approve_leave(leave_id):
         LoggingCore.log_audit("approve", "leave_requests", leave.id, {"state": "approved", "actor_id": current_user.id})
         flash(gettext("تم الموافقة على طلب الإجازة"), "success")
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     return redirect(url_for("hr.leaves_list"))
 
 
@@ -161,7 +161,7 @@ def refuse_leave(leave_id):
         )
         flash(gettext("تم رفض طلب الإجازة"), "success")
     except ValueError as e:
-        flash(safe_error(e, context=__name__), "danger")
+        refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     return redirect(url_for("hr.leaves_list"))
 
 
