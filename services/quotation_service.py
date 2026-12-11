@@ -44,6 +44,34 @@ class QuotationService:
             # reports it; do not silently invent an id.
             return value
 
+    @staticmethod
+    def _product_id(value):
+        """A line must name a real product; an empty id is a refusal, not a crash."""
+        try:
+            product_id = int(str(value).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError(gettext("اختر منتجاً لكل بند في عرض السعر.")) from exc
+        if product_id <= 0:
+            raise ValueError(gettext("اختر منتجاً لكل بند في عرض السعر."))
+        return product_id
+
+    @staticmethod
+    def _decimal(value, default="0", *, field="قيمة"):
+        """Parse a form number into a finite Decimal or refuse with a message.
+
+        ``Decimal('')`` raises ``decimal.ConversionSyntax`` - an
+        ``ArithmeticError``, not a ``ValueError`` - so an empty numeric field
+        used to escape the route's business-error handling as a 500.
+        """
+        raw = default if value in (None, "") else value
+        try:
+            number = Decimal(str(raw).strip())
+        except (ArithmeticError, ValueError, TypeError) as exc:
+            raise ValueError(gettext("القيمة الرقمية غير صالحة: %(field)s", field=field)) from exc
+        if not number.is_finite():
+            raise ValueError(gettext("القيمة الرقمية غير صالحة: %(field)s", field=field))
+        return number
+
     @classmethod
     def create_quotation(cls, data, user):
         tid = cls._tid(user)
@@ -63,7 +91,7 @@ class QuotationService:
             notes=data.get("notes"),
             terms=data.get("terms"),
             currency=data.get("currency", "AED"),
-            exchange_rate=Decimal(str(data.get("exchange_rate", 1))),
+            exchange_rate=cls._decimal(data.get("exchange_rate"), "1", field="exchange_rate"),
             base_currency=data.get("base_currency", "AED"),
             prices_include_vat=bool(data.get("prices_include_vat")),
             created_by=user.id,
@@ -72,22 +100,22 @@ class QuotationService:
         db.session.flush()
 
         for line_data in data.get("lines", []):
-            qty = Decimal(str(line_data.get("quantity", 1)))
-            price = Decimal(str(line_data.get("unit_price", 0)))
-            disc = Decimal(str(line_data.get("discount_percent", 0)))
-            tax = Decimal(str(line_data.get("tax_rate", 0)))
+            qty = cls._decimal(line_data.get("quantity"), "1", field="quantity")
+            price = cls._decimal(line_data.get("unit_price"), "0", field="unit_price")
+            disc = cls._decimal(line_data.get("discount_percent"), "0", field="discount_percent")
+            tax = cls._decimal(line_data.get("tax_rate"), "0", field="tax_rate")
             _net, _tax_amt, line_total = cls._line_amounts(qty, price, disc, tax, bool(data.get("prices_include_vat")))
             line = QuotationLine(
                 tenant_id=tid,
                 quotation_id=q.id,
-                product_id=int(line_data["product_id"]),
+                product_id=cls._product_id(line_data.get("product_id")),
                 description=line_data.get("description", ""),
                 quantity=qty,
                 unit_price=price,
                 discount_percent=disc,
                 tax_rate=tax,
                 line_total=line_total,
-                amount_aed=line_total * Decimal(str(data.get("exchange_rate", 1) or 1)),
+                amount_aed=line_total * cls._decimal(data.get("exchange_rate"), "1", field="exchange_rate"),
                 sort_order=line_data.get("sort_order", 0),
             )
             db.session.add(line)
@@ -118,7 +146,7 @@ class QuotationService:
                     val = data.get(field)
                     setattr(quotation, field, int(val) if val else None)
                 elif field in ("exchange_rate",):
-                    setattr(quotation, field, Decimal(str(data.get(field, 1))))
+                    setattr(quotation, field, cls._decimal(data.get(field), "1", field=field))
                 elif field == "prices_include_vat":
                     setattr(quotation, field, bool(data.get(field)))
                 else:
@@ -130,24 +158,24 @@ class QuotationService:
             db.session.flush()
 
             for line_data in data.get("lines", []):
-                qty = Decimal(str(line_data.get("quantity", 1)))
-                price = Decimal(str(line_data.get("unit_price", 0)))
-                disc = Decimal(str(line_data.get("discount_percent", 0)))
-                tax = Decimal(str(line_data.get("tax_rate", 0)))
+                qty = cls._decimal(line_data.get("quantity"), "1", field="quantity")
+                price = cls._decimal(line_data.get("unit_price"), "0", field="unit_price")
+                disc = cls._decimal(line_data.get("discount_percent"), "0", field="discount_percent")
+                tax = cls._decimal(line_data.get("tax_rate"), "0", field="tax_rate")
                 _net, _tax_amt, line_total = cls._line_amounts(
                     qty, price, disc, tax, bool(quotation.prices_include_vat)
                 )
                 line = QuotationLine(
                     tenant_id=quotation.tenant_id,
                     quotation_id=quotation.id,
-                    product_id=int(line_data["product_id"]),
+                    product_id=cls._product_id(line_data.get("product_id")),
                     description=line_data.get("description", ""),
                     quantity=qty,
                     unit_price=price,
                     discount_percent=disc,
                     tax_rate=tax,
                     line_total=line_total,
-                    amount_aed=line_total * Decimal(str(quotation.exchange_rate or 1)),
+                    amount_aed=line_total * cls._decimal(quotation.exchange_rate, "1", field="exchange_rate"),
                     sort_order=line_data.get("sort_order", 0),
                 )
                 quotation.lines.append(line)

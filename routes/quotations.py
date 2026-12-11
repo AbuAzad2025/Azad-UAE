@@ -13,7 +13,7 @@ from utils.branching import branch_scope_id
 from utils.currency_utils import get_system_default_currency, resolve_default_currency
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import ErrorCategory, refuse, safe_error
+from utils.error_messages import ErrorCategory, refuse
 from utils.tenanting import get_active_tenant_id
 
 quotations_bp = Blueprint("quotations", __name__, url_prefix="/quotations")
@@ -64,8 +64,12 @@ def create():
                 q = QuotationService.create_quotation(data, current_user)
             flash(gettext("تم إنشاء عرض السعر"), "success")
             return redirect(url_for("quotations.detail", quotation_id=q.id))
-        except (ValueError, KeyError) as e:
-            flash(safe_error(e, context=__name__), "danger")
+        except KeyError as e:
+            refuse(e, context=__name__)
+        except ValueError as e:
+            # Empty or malformed numbers, a missing product, a bad date: all
+            # deliberate refusals with a readable message, not crash reports.
+            refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     tid = get_active_tenant_id(current_user)
     tenant = db.session.get(Tenant, tid) if tid else None
     try:
@@ -103,8 +107,10 @@ def edit(quotation_id):
                 QuotationService.update_quotation(q, data)
             flash(gettext("تم تحديث عرض السعر"), "success")
             return redirect(url_for("quotations.detail", quotation_id=q.id))
-        except (ValueError, KeyError) as e:
-            flash(safe_error(e, context=__name__), "danger")
+        except KeyError as e:
+            refuse(e, context=__name__)
+        except ValueError as e:
+            refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     tid = get_active_tenant_id(current_user)
     tenant = db.session.get(Tenant, tid) if tid else None
     try:
