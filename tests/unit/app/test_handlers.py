@@ -209,7 +209,9 @@ class TestHttpErrorHandlers:
         assert resp.status_code == 404
         log_err.assert_not_called()
 
-    def test_handle_404_logs_normal_paths(self, app_with_handlers):
+    def test_handle_404_does_not_persist(self, app_with_handlers):
+        # Routine missing-page hits are file-log noise only; persisting a DB
+        # row per hit floods the error audit log with probe traffic.
         with (
             patch("app.handlers.LoggingCore.log_error") as log_err,
             patch("app.handlers.render_template", return_value="missing"),
@@ -217,7 +219,7 @@ class TestHttpErrorHandlers:
             with app_with_handlers.test_request_context("/missing-page"):
                 resp = _invoke(app_with_handlers, NotFound())
         assert resp.status_code == 404
-        log_err.assert_called_once()
+        log_err.assert_not_called()
 
     def test_handle_403(self, app_with_handlers):
         with (
