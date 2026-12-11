@@ -40,7 +40,12 @@ class HealthCheckService:
             if not vault:
                 return {"status": "warning", "message": "Payment vault not initialized"}
 
-            if vault.nowpayments_api_key and vault.bitcoin_address:
+            _wallets = [
+                getattr(vault, "bitcoin_address", None),
+                getattr(vault, "ethereum_address", None),
+                getattr(vault, "usdt_address", None),
+            ]
+            if vault.nowpayments_api_key and any(w and str(w).strip() for w in _wallets):
                 return {"status": "healthy", "message": "NOWPayments configured"}
             else:
                 return {

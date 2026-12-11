@@ -21,6 +21,13 @@
       <h1 class="az-title">{{ t('Donation_Received') }}</h1>
       <p class="az-intro">#{{ donation.id }} · ${{ '%.2f'|format(donation.amount_usd) }}</p>
       <p class="az-intro">{{ t('Donation_Confirmation_Message') }}</p>
+      {% if donation.payment_method == 'crypto' and (vault.bitcoin_address or vault.ethereum_address or vault.usdt_address) %}
+      <p class="az-intro">
+        {% if vault.bitcoin_address %}Bitcoin (BTC): <span dir="ltr">{{ vault.bitcoin_address }}</span><br>{% endif %}
+        {% if vault.ethereum_address %}Ethereum (ETH): <span dir="ltr">{{ vault.ethereum_address }}</span><br>{% endif %}
+        {% if vault.usdt_address %}USDT: <span dir="ltr">{{ vault.usdt_address }}</span>{% endif %}
+      </p>
+      {% endif %}
       <a href="{{ url_for('public.landing') }}" class="az-btn ic-2">{{ t('Home') }}</a>
     </div>
   </div>

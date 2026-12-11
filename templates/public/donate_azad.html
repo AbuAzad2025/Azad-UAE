@@ -64,6 +64,16 @@
             {{ t('Bank_Transfer_Hint') }}
             <br><strong>{{ vault.bank_name or '' }}</strong>
             {% if vault.bank_iban %}<br>IBAN: {{ vault.bank_iban }}{% endif %}
+            {% if vault.bank_country or vault.bank_currency %}<br>{{ vault.bank_country or '' }}{% if vault.bank_country and vault.bank_currency %} · {% endif %}{{ vault.bank_currency or '' }}{% endif %}
+          </div>
+          {% endif %}
+
+          {% if vault.bitcoin_address or vault.ethereum_address or vault.usdt_address %}
+          <div class="az-bank-hint" id="crypto-hint">
+            Crypto:
+            {% if vault.bitcoin_address %}<br>Bitcoin (BTC): <span dir="ltr">{{ vault.bitcoin_address }}</span>{% endif %}
+            {% if vault.ethereum_address %}<br>Ethereum (ETH): <span dir="ltr">{{ vault.ethereum_address }}</span>{% endif %}
+            {% if vault.usdt_address %}<br>USDT: <span dir="ltr">{{ vault.usdt_address }}</span>{% endif %}
           </div>
           {% endif %}
 

@@ -206,7 +206,7 @@
                                         <label for="bank_branch"><i class="fas fa-map-marker-alt mr-2" aria-hidden="true"></i>{{ _('Branch') }}</label>
                                         <input type="text" class="form-control" name="bank_branch" id="bank_branch"
                                                value="{{ vault.bank_branch or '' }}" 
-                                               placeholder="{{ _('Dubai - Main Branch') }}">
+                                               placeholder="{{ _('Main Branch') }}">
                                     </div>
                                 </div>
                                 <div class="col-md-4">
@@ -214,7 +214,15 @@
                                         <label for="bank_country"><i class="fas fa-flag mr-2" aria-hidden="true"></i>{{ _('Country') }}</label>
                                         <input type="text" class="form-control" name="bank_country" id="bank_country"
                                                value="{{ vault.bank_country or '' }}" 
-                                               placeholder="{{ _('UAE') }}">
+                                               placeholder="{{ _('Palestine') }}">
+                                    </div>
+                                </div>
+                                <div class="col-md-4">
+                                    <div class="form-group">
+                                        <label for="bank_currency"><i class="fas fa-coins mr-2" aria-hidden="true"></i>{{ _('Currency') }}</label>
+                                        <input type="text" class="form-control" name="bank_currency" id="bank_currency"
+                                               value="{{ vault.bank_currency or '' }}"
+                                               placeholder="ILS">
                                     </div>
                                 </div>
                             </div>

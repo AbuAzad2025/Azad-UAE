@@ -35,10 +35,14 @@ def _safe_vault_for_public(vault):
         "min_donation_amount",
         "max_donation_amount",
         "bitcoin_address",
+        "ethereum_address",
+        "usdt_address",
         "bank_iban",
         "bank_account_number",
         "paypal_business_email",
         "bank_name",
+        "bank_country",
+        "bank_currency",
         "donations_enabled",
         "donation_page_enabled",
     ]
@@ -223,6 +227,33 @@ def donate_azad_submit():
             raise ValueError(gettext("المبلغ أقل من الحد الأدنى.") if not is_en else "Amount below minimum.")
         if amount > Decimal(str(vault.max_donation_amount or 10000)):
             raise ValueError(gettext("المبلغ يتجاوز الحد الأقصى.") if not is_en else "Amount exceeds maximum.")
+        # Daily cap (owner vault setting): today's platform donations plus this
+        # one must stay within the configured limit. Zero/absent means no cap.
+        try:
+            _daily_raw = getattr(vault, "daily_limit", None)
+            daily_limit = Decimal(str(_daily_raw)) if _daily_raw is not None else Decimal("0")
+        except Exception:
+            daily_limit = Decimal("0")
+        if daily_limit > 0:
+            from sqlalchemy import func
+
+            total_today = (
+                db.session.query(func.coalesce(func.sum(Donation.amount_usd), 0))
+                .filter(
+                    Donation.tenant_id.is_(None),
+                    Donation.status.in_(["pending", "confirmed", "completed"]),
+                    func.date(Donation.created_at) == datetime.now(UTC).date(),
+                )
+                .scalar()
+            )
+            try:
+                total_today = Decimal(str(total_today or 0))
+            except Exception:
+                total_today = Decimal("0")
+            if total_today + amount > daily_limit:
+                raise ValueError(
+                    gettext("تم تجاوز الحد اليومي للتبرعات لليوم.") if not is_en else "Daily donation limit reached."
+                )
 
         method = (request.form.get("payment_method") or "bank_transfer").strip()
         donation = Donation(
