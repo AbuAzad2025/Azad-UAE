@@ -218,7 +218,7 @@ class TestReceiptPosting:
     def test_without_order_uses_base_currency(self, gl):
         receipt = _receipt(order=None)
         assert MaintenanceGLService.post_receipt(receipt, 5) is gl.entry
-        assert gl.post.call_args.kwargs["currency"] == "AED"
+        assert gl.post.call_args.kwargs["currency"] == "ILS"
         assert gl.post.call_args.kwargs["exchange_rate"] == Decimal("1")
 
     def test_foreign_currency_order_is_propagated(self, gl):
@@ -247,7 +247,7 @@ class TestDepositPosting:
         receipt = _receipt(order=None, payment_mode="cash")
         MaintenanceGLService.post_deposit(receipt, 5)
         assert gl.post.call_args.kwargs["branch_id"] == 7
-        assert gl.post.call_args.kwargs["currency"] == "AED"
+        assert gl.post.call_args.kwargs["currency"] == "ILS"
 
 
 class TestDepositCancellation:
@@ -267,7 +267,7 @@ class TestDepositCancellation:
     def test_without_order_uses_base_currency(self, gl):
         receipt = _receipt(order=None, payment_mode="cash", amount=Decimal("20"))
         MaintenanceGLService.post_deposit_cancellation(receipt, 5)
-        assert gl.post.call_args.kwargs["currency"] == "AED"
+        assert gl.post.call_args.kwargs["currency"] == "ILS"
         assert gl.post.call_args.kwargs["exchange_rate"] == Decimal("1")
 
 
@@ -295,7 +295,7 @@ class TestCashDifference:
     def test_base_currency_fallback(self, gl):
         order = _order(base_currency=None)
         MaintenanceGLService.post_cash_difference(order, Decimal("1"), 5)
-        assert gl.post.call_args.kwargs["currency"] == "AED"
+        assert gl.post.call_args.kwargs["currency"] == "ILS"
 
 
 class TestPurchaseReceipt:
@@ -357,7 +357,7 @@ class TestDepositApplicationAndPartsCost:
 
     def test_parts_cost_base_currency_fallback(self, gl):
         MaintenanceGLService.post_parts_cost(_order(base_currency=None), Decimal("10"), 5)
-        assert gl.post.call_args.kwargs["currency"] == "AED"
+        assert gl.post.call_args.kwargs["currency"] == "ILS"
 
 
 class TestRefundAndReturn:
@@ -377,7 +377,7 @@ class TestRefundAndReturn:
 
     def test_refund_without_order(self, gl):
         MaintenanceGLService.post_refund(_receipt(order=None, amount=Decimal("10")), 5)
-        assert gl.post.call_args.kwargs["currency"] == "AED"
+        assert gl.post.call_args.kwargs["currency"] == "ILS"
         assert gl.post.call_args.kwargs["exchange_rate"] == Decimal("1")
 
     def test_return_none_already_posted_and_zero(self, gl):
@@ -413,5 +413,5 @@ class TestRefundAndReturn:
     def test_return_without_order_uses_base_currency(self, gl):
         MaintenanceGLService.post_return(_ret(order=None), 5)
         revenue_kwargs, cost_kwargs = [call.kwargs for call in gl.post.call_args_list]
-        assert revenue_kwargs["currency"] == "AED"
-        assert cost_kwargs["currency"] == "AED"
+        assert revenue_kwargs["currency"] == "ILS"
+        assert cost_kwargs["currency"] == "ILS"
