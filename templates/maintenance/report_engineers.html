@@ -65,7 +65,7 @@
       <div class="card mnt-total-box h-100">
         <div class="card-body">
           <div class="text-muted small">{{ t('Total Duration') }}</div>
-          <div class="h4 mb-0">{{ report.total_minutes }} {{ t('min') }}</div>
+          <div class="h4 mb-0">{{ report.total_minutes }} {{ t('Minutes_Short') }}</div>
         </div>
       </div>
     </div>
@@ -96,8 +96,8 @@
             <td class="text-end">{{ '%.3f'|format(engineer.parts_cost|float) }}</td>
             <td class="text-end fw-semibold">{{ '%.3f'|format(engineer.margin|float) }}</td>
             <td class="text-end">{{ '%.2f'|format(engineer.margin_percent|float) }}%</td>
-            <td class="text-end">{{ engineer.minutes }} {{ t('min') }}</td>
-            <td class="text-end">{{ engineer.average_minutes }} {{ t('min') }}</td>
+            <td class="text-end">{{ engineer.minutes }} {{ t('Minutes_Short') }}</td>
+            <td class="text-end">{{ engineer.average_minutes }} {{ t('Minutes_Short') }}</td>
           </tr>
           {% else %}
           <tr><td colspan="8" class="text-center py-4 text-muted">{{ t('No orders in this period') }}</td></tr>

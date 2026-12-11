@@ -20762,3 +20762,11 @@ msgstr "Distributions require accounting review before approval or payment; retu
 
 msgid "نسبة المصاريف (معلوماتية؛ المصاريف مخصومة من صافي الربح)"
 msgstr "Expense percentage (informational; expenses are included in net profit)"
+
+
+
+msgid "❌ يجب فتح الخزينة أولاً"
+msgstr "❌ You must open the vault first"
+
+msgid "تُحفظ فقط الإعدادات المدعومة في النظام؛ الخيارات المعطّلة غير مدعومة بعد ولن تُحفظ."
+msgstr "Only settings supported by the system are saved; disabled options are not supported yet and will not be saved."

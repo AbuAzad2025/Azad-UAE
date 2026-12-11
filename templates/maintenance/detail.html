@@ -255,7 +255,7 @@
               <tr>
                 <td>{{ svc.service_name_ar or svc.service_name }}</td>
                 <td>{{ svc.service_category or '-' }}</td>
-                <td class="text-end">{{ svc.duration_minutes }} {{ t('min') }}</td>
+                <td class="text-end">{{ svc.duration_minutes }} {{ t('Minutes_Short') }}</td>
                 <td class="text-end">{{ '%.3f'|format(svc.unit_price|float) }}</td>
                 <td class="text-end">
                   {% if svc.discount_mode == 'percent' %}

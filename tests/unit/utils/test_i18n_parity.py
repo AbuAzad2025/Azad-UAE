@@ -147,6 +147,19 @@ def test_no_mojibake_in_source(base: str) -> None:
 _FRAGMENT_PREFIXES = ("/month", "/year", "/mo", "/yr")
 
 
+def test_vault_unlock_flash_has_english_translation() -> None:
+    """Regression: the vault gate flashes an Arabic msgid; without an en
+    catalog entry the English UI showed the Arabic sentence verbatim."""
+    from babel.messages.pofile import read_po
+
+    msgid = "❌ يجب فتح الخزينة أولاً"
+    with (ROOT / "translations" / "en" / "LC_MESSAGES" / "messages.po").open("rb") as fh:
+        catalog = read_po(fh)
+    entry = catalog._messages.get(msgid)
+    assert entry is not None, "vault unlock flash missing from the en catalog"
+    assert entry.string == "❌ You must open the vault first"
+
+
 def test_no_merged_period_keys() -> None:
     """A lookup key must not merge an already-translated fragment with a sentence."""
     bad = sorted(k for k in TEMPLATE_KEYS if k.lower().startswith(_FRAGMENT_PREFIXES) and len(k) > 12)

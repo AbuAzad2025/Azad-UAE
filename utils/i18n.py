@@ -816,6 +816,9 @@ TRANSLATIONS = {
     'Type_Delete_Error_Logs_To_Confirm': {"ar": 'اكتب DELETE ERROR LOGS للتأكيد', "en": 'Type DELETE ERROR LOGS to confirm'},
     'Older_Than_Days_Only': {"ar": 'الأقدم من N يوماً فقط', "en": 'older than N days only'},
     'Could_Not_Render_Error_Details': {"ar": 'تعذّر عرض تفاصيل الخطأ. راجع وحدة تحكم المتصفح.', "en": 'Could not render error details. Check the browser console.'},
+    'System_Activated_On_This_Server': {"ar": 'تم تفعيل النظام على هذا السيرفر لأول مرة', "en": 'The system was activated on this server for the first time'},
+    'تُحفظ فقط الإعدادات المدعومة في النظام؛ الخيارات المعطّلة غير مدعومة بعد ولن تُحفظ.': {"ar": 'تُحفظ فقط الإعدادات المدعومة في النظام؛ الخيارات المعطّلة غير مدعومة بعد ولن تُحفظ.', "en": 'Only settings supported by the system are saved; disabled options are not supported yet and will not be saved.'},
+    "❌ يجب فتح الخزينة أولاً": {"ar": "❌ يجب فتح الخزينة أولاً", "en": "❌ You must open the vault first"},
     "New_Shipment": {"ar": "إرسالية جديدة", "en": "New shipment"},
     "New_Shipment_From_Warehouse_To_Field": {
         "ar": "إرسالية جديدة — من مستودع إلى موقع بيع ميداني",
@@ -8014,6 +8017,7 @@ TRANSLATIONS = {
     "made_in_palestine": {"ar": "صنع في فلسطين", "en": "Made in Palestine"},
     "max": {"ar": "الأقصى", "en": "Max"},
     "min": {"ar": "الأدنى", "en": "Min"},
+    "Minutes_Short": {"ar": "دقائق", "en": "min"},
     "my_orders": {"ar": "طلباتي", "en": "My Orders"},
     "name_az": {"ar": "الاسم (أ-ي)", "en": "Name (A-Z)"},
     "newest": {"ar": "الأحدث", "en": "Newest"},

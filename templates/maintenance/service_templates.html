@@ -36,7 +36,7 @@
                 <td>{{ template.name_ar or template.name }}</td>
                 <td>{{ template.service_category or '-' }}</td>
                 <td class="text-end">{{ '%.3f'|format(template.fixed_price|float) }}</td>
-                <td class="text-end">{{ template.duration_minutes }} {{ t('min') }}</td>
+                <td class="text-end">{{ template.duration_minutes }} {{ t('Minutes_Short') }}</td>
                 <td class="text-center">
                   {% if template.requires_parts %}
                   <span class="badge bg-info">{{ t('Yes') }}</span>
