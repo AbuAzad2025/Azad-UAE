@@ -1263,11 +1263,17 @@ def admin_income_statement():
     )
 
 
-@ledger_bp.route("/admin-settings")
+@ledger_bp.route("/admin-settings", methods=["GET", "POST"])
 @login_required
 @finance_admin_required
 def admin_settings():
     """إعدادات النظام المحاسبي"""
+    if request.method == "POST":
+        from utils.ledger_settings import save_ledger_settings
+
+        saved = save_ledger_settings(request.form)
+        flash(gettext("تم حفظ الإعدادات: %(n)d حقلاً.", n=saved), "success")
+        return redirect(url_for("ledger.admin_settings"))
     return render_template("admin/ledger/settings.html")
 
 

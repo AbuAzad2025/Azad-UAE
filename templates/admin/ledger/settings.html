@@ -3,6 +3,11 @@
 {% block page_title %}{{ t('Settings_2') }} {{ t('System') }} {{ t('Accounting_4') }}{% endblock %}
 
 {% block content %}
+<div class="alert alert-info" role="note">
+  <i class="fas fa-info-circle mr-1" aria-hidden="true"></i>
+  {{ _('تُحفظ فقط الإعدادات المدعومة في النظام؛ الخيارات المعطّلة غير مدعومة بعد ولن تُحفظ.') }}
+</div>
+
 <div class="row mb-3">
   <div class="col-12">
     <a href="{{ url_for('ledger.admin_dashboard') }}" class="btn btn-secondary">
@@ -25,7 +30,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <div class="form-group">
             <label for="f_currency">{{ t('Currency') }} {{ t('الأساسية') }}:</label>
-            <select class="form-control" name="currency" aria-label="{{ t('Currency') }} {{ t('الأساسية') }}" id="f_currency">
+            <select class="form-control" name="currency" aria-label="{{ t('Currency') }} {{ t('الأساسية') }}" id="f_currency" disabled>
               <option value="AED" selected>{{ t('Dirham') }} {{ t('إماراتي') }} (AED)</option>
               <option value="USD">{{ t('Dollar') }} {{ t('أمريكي') }} (USD)</option>
               <option value="EUR">{{ t('Euro') }} (EUR)</option>
@@ -35,7 +40,7 @@
           
           <div class="form-group">
             <label for="f_fiscal_year">{{ t('Year') }} {{ t('Finance') }}:</label>
-            <select class="form-control" name="fiscal_year" aria-label="{{ t('Year') }} {{ t('Finance') }}" id="f_fiscal_year">
+            <select class="form-control" name="fiscal_year" aria-label="{{ t('Year') }} {{ t('Finance') }}" id="f_fiscal_year" disabled>
               <option value="calendar">{{ t('تقويمي') }} ({{ t('يناير') }} - {{ t('ديسمبر') }})</option>
               <option value="fiscal">{{ t('مالي') }} ({{ t('أبريل') }} - {{ t('مارس') }})</option>
             </select>
@@ -43,7 +48,7 @@
           
           <div class="form-group">
             <label for="f_numbering">{{ t('System_2') }} {{ t('الترقيم') }}:</label>
-            <select class="form-control" name="numbering" aria-label="{{ t('System_2') }} {{ t('الترقيم') }}" id="f_numbering">
+            <select class="form-control" name="numbering" aria-label="{{ t('System_2') }} {{ t('الترقيم') }}" id="f_numbering" disabled>
               <option value="auto">{{ t('تلقائي') }}</option>
               <option value="manual">{{ t('Manual') }}</option>
             </select>
@@ -79,7 +84,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <div class="form-group">
             <label for="f_account_code_length">{{ t('طول') }} {{ t('Code_2') }} {{ t('Account') }}:</label>
-            <select class="form-control" name="account_code_length" aria-label="{{ t('طول') }} {{ t('Code_2') }} {{ t('Account') }}" id="f_account_code_length">
+            <select class="form-control" name="account_code_length" aria-label="{{ t('طول') }} {{ t('Code_2') }} {{ t('Account') }}" id="f_account_code_length" disabled>
               <option value="4" selected>4 {{ t('أرقام') }}</option>
               <option value="6">6 {{ t('أرقام') }}</option>
               <option value="8">8 {{ t('أرقام') }}</option>
@@ -88,7 +93,7 @@
           
           <div class="form-group">
             <label for="f_account_levels">{{ t('مستوى') }} {{ t('Accounts') }}:</label>
-            <select class="form-control" name="account_levels" aria-label="{{ t('مستوى') }} {{ t('Accounts') }}" id="f_account_levels">
+            <select class="form-control" name="account_levels" aria-label="{{ t('مستوى') }} {{ t('Accounts') }}" id="f_account_levels" disabled>
               <option value="3" selected>3 {{ t('مستويات') }}</option>
               <option value="4">4 {{ t('مستويات') }}</option>
               <option value="5">5 {{ t('مستويات') }}</option>
@@ -98,7 +103,7 @@
           <div class="form-group">
             <label>{{ t('Verify_From_Balance') }}:</label>
             <div class="form-check">
-              <input type="checkbox" class="form-check-input" name="balance_check" id="balance_check" checked aria-label="balance check">
+              <input type="checkbox" class="form-check-input" name="balance_check" id="balance_check" checked aria-label="balance check" disabled>
               <label class="form-check-label" for="balance_check">
                 {{ t('Verify_Entries_Balance_Automatically') }}
               </label>
@@ -108,7 +113,7 @@
           <div class="form-group">
             <label>{{ t('Verify_From_Accounts_Main') }}:</label>
             <div class="form-check">
-              <input type="checkbox" class="form-check-input" name="header_check" id="header_check" checked aria-label="header check">
+              <input type="checkbox" class="form-check-input" name="header_check" id="header_check" checked aria-label="header check" disabled>
               <label class="form-check-label" for="header_check">
                 {{ t('Prevent_Direct_Entries_On_Accounts_Main') }}
               </label>
@@ -147,7 +152,7 @@
           
           <div class="form-group">
             <label for="f_number_format">{{ t('تنسيق') }} {{ t('الأرقام') }}:</label>
-            <select class="form-control" name="number_format" aria-label="{{ t('تنسيق') }} {{ t('الأرقام') }}" id="f_number_format">
+            <select class="form-control" name="number_format" aria-label="{{ t('تنسيق') }} {{ t('الأرقام') }}" id="f_number_format" disabled>
               <option value="1,234.56" selected>1,234.56</option>
               <option value="1.234,56">1.234,56</option>
               <option value="1 234,56">1 234,56</option>
@@ -165,7 +170,7 @@
           <div class="form-group">
             <label>{{ t('تضمين') }} {{ t('الصفحة') }} {{ t('Main_2') }}:</label>
             <div class="form-check">
-              <input type="checkbox" class="form-check-input" name="include_header" id="header_page" checked aria-label="header page">
+              <input type="checkbox" class="form-check-input" name="include_header" id="header_page" checked aria-label="header page" disabled>
               <label class="form-check-label" for="header_page">
                 {{ t('Add_Page_Header_In_Reports') }}
               </label>
@@ -204,7 +209,7 @@
           <div class="form-group">
             <label>{{ t('تشفير') }} {{ t('Data') }}:</label>
             <div class="form-check">
-              <input type="checkbox" class="form-check-input" name="encrypt_data" id="encryption" checked aria-label="encryption">
+              <input type="checkbox" class="form-check-input" name="encrypt_data" id="encryption" checked aria-label="encryption" disabled>
               <label class="form-check-label" for="encryption">
                 {{ t('تشفير') }} {{ t('Data') }} {{ t('الحساسة') }}
               </label>
@@ -214,7 +219,7 @@
           <div class="form-group">
             <label>{{ t('Log') }} {{ t('العمليات') }}:</label>
             <div class="form-check">
-              <input type="checkbox" class="form-check-input" name="audit_log" id="audit_log" checked aria-label="audit log">
+              <input type="checkbox" class="form-check-input" name="audit_log" id="audit_log" checked aria-label="audit log" disabled>
               <label class="form-check-label" for="audit_log">
                 {{ t('تسجيل') }} {{ t('جميع') }} {{ t('العمليات') }}
               </label>
@@ -255,12 +260,12 @@
               
               <div class="form-group">
                 <label for="f_backup_time">{{ t('Time') }} {{ t('Backups') }} {{ t('Reserve') }}:</label>
-                <input type="time" class="form-control" name="backup_time" value="02:00" aria-label="{{ t('Time') }} {{ t('Backups') }} {{ t('Reserve') }}" id="f_backup_time">
+                <input type="time" class="form-control" name="backup_time" value="02:00" aria-label="{{ t('Time') }} {{ t('Backups') }} {{ t('Reserve') }}" id="f_backup_time" disabled>
               </div>
               
               <div class="form-group">
                 <label for="f_backup_retention">{{ t('Count') }} {{ t('Backups') }} {{ t('المحفوظة') }}:</label>
-                <input type="number" class="form-control" name="backup_retention" value="30" min="1" max="365" aria-label="{{ t('Count') }} {{ t('Backups') }} {{ t('المحفوظة') }}" id="f_backup_retention">
+                <input type="number" class="form-control" name="backup_retention" value="30" min="1" max="365" aria-label="{{ t('Count') }} {{ t('Backups') }} {{ t('المحفوظة') }}" id="f_backup_retention" disabled>
               </div>
               
               <button type="submit" class="btn btn-secondary">
