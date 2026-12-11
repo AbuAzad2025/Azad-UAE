@@ -348,7 +348,13 @@ def api_keys():
             flash(gettext(f"❌ خطأ في إنشاء المفتاح: {safe_error(e, context=__name__)}"), "danger")
             return redirect(url_for("owner.api_keys"))
         _invalidate_owner_changes()
-        flash(gettext(f"✅ تم إنشاء API Key ({_mask_api_key(key.key)})"), "success")
+        # Show the full key exactly once, here at creation. Every other
+        # surface masks it; without this flash the generated key could
+        # never be retrieved and the credential would be unusable.
+        flash(
+            gettext(f"✅ تم إنشاء API Key: {key.key} — انسخه الآن، لن يُعرض كاملاً مرة أخرى"),
+            "success",
+        )
         return redirect(url_for("owner.api_keys"))
 
     keys = OwnerOpsService.list_api_keys()

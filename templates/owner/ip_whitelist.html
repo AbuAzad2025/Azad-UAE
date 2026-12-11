@@ -21,7 +21,7 @@
         <div class="row">
           <div class="col-md-5">
             <div class="form-group">
-              <label for="input_ip_address">IP Address</label>
+              <label for="input_ip_address">{{ t('IP_Address') }}</label>
               <input type="text" name="ip_address" class="form-control" placeholder="192.168.1.1" required id="input_ip_address" maxlength="255">
             </div>
           </div>
@@ -45,7 +45,7 @@
       <div class="table-responsive"><table class="table table-bordered table-striped">
         <thead>
           <tr>
-            <th class="w-35">IP Address</th>
+            <th class="w-35">{{ t('IP_Address') }}</th>
             <th class="w-50">{{ t('Description') }}</th>
             <th class="w-15">{{ t('Action') }}</th>
           </tr>
@@ -57,7 +57,7 @@
               <td><code>{{ item.ip|default('') }}</code></td>
               <td>{{ item.description|default('') }}</td>
               <td>
-                <form method="post" action="{{ url_for('owner.delete_ip_whitelist', index=loop.index0) }}" class="d-inline" data-action="confirm-submit" data-confirm-message="{{ t('Confirm_Delete_This_IP') }}">
+                <form method="post" action="{{ url_for('owner.delete_ip_whitelist', index=loop.index0) }}" class="d-inline" data-confirm="{{ t('Confirm_Delete_This_IP') }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
                   <button type="submit" class="btn btn-danger">
                     <i class="fas fa-trash" aria-hidden="true"></i> {{ t('Delete') }}
@@ -80,12 +80,4 @@
 </div>
 {% endblock %}
 
-{% block extra_js %}
-<script nonce="{{ csp_nonce() }}">
-document.addEventListener('submit', (e) => {
-  const el = e.target.closest('[data-action="confirm-submit"]');
-  if (!el) return;
-  if (!confirm(el.dataset.confirmMessage)) e.preventDefault();
-});
-</script>
-{% endblock %}
+

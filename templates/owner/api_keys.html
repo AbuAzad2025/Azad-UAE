@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}API Keys{% endblock %}
+{% block title %}{{ t('API_Keys') }}{% endblock %}
 {% block content %}
 <div class="content-header">
   <div class="container-fluid">
@@ -11,7 +11,7 @@
         <div class="d-flex align-items-center">
           <ol class="breadcrumb float-sm-left mb-0">
             <li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">{{ t('Owner_Dashboard') }}</a></li>
-            <li class="breadcrumb-item active">API Keys</li>
+            <li class="breadcrumb-item active">{{ t('API_Keys') }}</li>
           </ol>
         </div>
       </div>
@@ -20,10 +20,10 @@
       <div class="col-12">
         <div class="btn-group quick-nav" role="group">
           <a href="{{ url_for('owner.api_keys') }}" class="btn btn-warning">
-            <i class="fas fa-key" aria-hidden="true"></i> API Keys
+            <i class="fas fa-key" aria-hidden="true"></i> {{ t('API_Keys') }}
           </a>
           <a href="{{ url_for('owner.ip_whitelist') }}" class="btn btn-outline-warning">
-            <i class="fas fa-network-wired" aria-hidden="true"></i> IP Whitelist
+            <i class="fas fa-network-wired" aria-hidden="true"></i> {{ t('IP_Whitelist') }}
           </a>
         </div>
       </div>
@@ -41,14 +41,14 @@
         <form class="needs-validation api-keys-form mb-4" method="POST" action="{{ url_for('owner.api_keys') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
           <div class="row align-items-end">
-            <div class="col-md-5">
+            <div class="col-md-4">
               <div class="form-group">
                 <label for="input_name">{{ t('Key_Name') }}</label>
                 <input type="text" name="name" class="form-control" placeholder="My API Key" required id="input_name" minlength="2" maxlength="100">
                 <small class="form-text text-muted">{{ t('Key_Name_Help') }}</small>
               </div>
             </div>
-            <div class="col-md-5">
+            <div class="col-md-4">
               <div class="form-group">
                 <label for="input_service">{{ t('Service') }}</label>
                 <select name="service" class="form-control" required id="input_service" aria-label="service">
@@ -56,8 +56,18 @@
                   <option value="integration">Integration</option>
                   <option value="webhook">Webhook</option>
                   <option value="mobile">Mobile App</option>
+                  <option value="payment_vault">{{ t('Payment_Vault') }}</option>
                 </select>
                 <small class="form-text text-muted">{{ t('Service_Help') }}</small>
+              </div>
+            </div>
+            <div class="col-md-2">
+              <div class="form-group">
+                <label for="input_scope">{{ t('Scope') }}</label>
+                <select name="scope" class="form-control" id="input_scope" aria-label="scope">
+                  <option value="read">{{ t('Read_Only') }}</option>
+                  <option value="write" selected>{{ t('Full_Access') }}</option>
+                </select>
               </div>
             </div>
             <div class="col-md-2">
@@ -98,8 +108,8 @@
                 <td class="text-center">
                   <form method="POST" action="{{ url_for('owner.toggle_api_key', id=key.id|default(0)) }}" class="d-inline">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                    <button type="submit" class="btn btn-outline-warning" title="{{ t('Toggle') }}">
-                      <i class="fas fa-toggle-on" aria-hidden="true"></i>
+                    <button type="submit" class="btn btn-outline-warning" title="{{ t('Toggle') }}" aria-label="{{ t('Deactivate') if key.is_active|default(false) else t('Activate') }}">
+                      <i class="fas {{ 'fa-toggle-on' if key.is_active|default(false) else 'fa-toggle-off' }}" aria-hidden="true"></i>
                     </button>
                   </form>
                 </td>

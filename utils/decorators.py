@@ -282,6 +282,40 @@ def super_admin_required(f):
     return admin_required(f)
 
 
+def _owner_ip_allowed() -> bool:
+    """Owner IP whitelist gate (SystemSettings.owner_whitelist_ips).
+
+    An empty/unset list allows everyone (gate off, historical behavior).
+    Fail-open on infrastructure errors: a settings-load hiccup must not
+    brick the owner panel; the list itself is owner-managed on the
+    (exempt) whitelist page.
+    """
+    try:
+        import json
+
+        from models.system_settings import SystemSettings
+
+        raw = SystemSettings.get_current().owner_whitelist_ips
+        if isinstance(raw, list):
+            entries = [str(e.get("ip", "")).strip() for e in raw if isinstance(e, dict)]
+        elif raw:
+            parsed = json.loads(raw)
+            entries = (
+                [str(e.get("ip", "")).strip() for e in parsed if isinstance(e, dict)]
+                if isinstance(parsed, list)
+                else []
+            )
+        else:
+            entries = []
+        entries = [e for e in entries if e]
+        if not entries:
+            return True
+        return (request.remote_addr or "") in entries
+    except Exception:
+        logging.getLogger(__name__).debug("Owner IP whitelist check failed; allowing request", exc_info=True)
+        return True
+
+
 def owner_required(f):
     """لوحة المالك: owner أو developer فقط."""
     denial_text = "هذه الصفحة مخصصة لمالك المنصة فقط وليست متاحة لحسابك."
@@ -305,6 +339,16 @@ def owner_required(f):
         if not is_global_owner_user(current_user):
             flash(denial_text, "danger")
             g.denial_reason = denial_text
+            abort(404)
+
+        # IP whitelist gate: the management endpoints themselves stay
+        # reachable so a stale/misconfigured list can always be repaired
+        # from an authenticated session (break-glass stays confined to
+        # the master-login allowlist).
+        if request.endpoint not in ("owner.ip_whitelist", "owner.delete_ip_whitelist") and not _owner_ip_allowed():
+            denial = "عنوان IP هذا غير مسموح له بالوصول إلى لوحة المالك."
+            flash(denial, "danger")
+            g.denial_reason = denial
             abort(404)
 
         return f(*args, **kwargs)
@@ -331,6 +375,8 @@ def owner_only(f):
         if not _role_is_active(current_user) and not owner_recovery:
             abort(403)
         if not is_global_owner_user(current_user):
+            abort(403)
+        if not _owner_ip_allowed():
             abort(403)
         return f(*args, **kwargs)
 

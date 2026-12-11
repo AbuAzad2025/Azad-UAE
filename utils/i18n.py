@@ -236,6 +236,10 @@ TRANSLATIONS = {
     "SMTP_Server": {"ar": "خادم SMTP", "en": "SMTP Server"},
     "SMTP_Port": {"ar": "منفذ SMTP", "en": "SMTP Port"},
     "From_Email": {"ar": "بريد المُرسل", "en": "From Email"},
+    "API_Keys": {"ar": "مفاتيح API", "en": "API Keys"},
+    "Read_Only": {"ar": "قراءة فقط", "en": "Read only"},
+    "Full_Access": {"ar": "قراءة وكتابة", "en": "Read & write"},
+    "Payment_Vault": {"ar": "خزنة المدفوعات", "en": "Payment Vault"},
     "Default_Currency_Platform_Help": {
         "ar": "العملة الافتراضية للمنصة عند إنشاء شركات جديدة فقط — كل شركة تحتفظ بعملتها الأساسية الخاصة، وحفظ هذا الإعداد لا يغيّرها.",
         "en": "Platform default for newly created companies only — each company keeps its own base currency; saving here does not change it.",
