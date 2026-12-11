@@ -32,7 +32,7 @@
     <div class="small-box bg-success shadow">
       <div class="inner">
         <h3>{{ "{:,.0f}".format(stats.mrr_aed|default(0)) }}</h3>
-        <p><i class="fas fa-money-bill-wave mr-1" aria-hidden="true"></i> MRR (AED)</p>
+        <p><i class="fas fa-money-bill-wave mr-1" aria-hidden="true"></i> MRR ({{ stats.mrr_currency|default('USD') }})</p>
       </div>
       <div class="icon"><i class="fas fa-coins" aria-hidden="true"></i></div>
       <a href="{{ url_for('owner.reports') }}" class="small-box-footer">{{ t('Reports') }}<i class="fas fa-arrow-circle-left ml-1" aria-hidden="true"></i></a>

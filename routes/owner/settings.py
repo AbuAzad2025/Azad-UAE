@@ -396,10 +396,11 @@ def reports():
         "new_tenants_month": telemetry["new_tenants_month"],
         "new_tenants_week": telemetry["new_tenants_week"],
         "mrr_aed": telemetry["mrr_aed"],
+        "mrr_currency": telemetry["mrr_currency"],
         "plan_distribution": telemetry["plan_distribution"],
         "total_users": telemetry["total_users"],
         "total_branches": telemetry["total_branches"],
-        "vault_status": vault.is_locked if vault else True,
+        "vault_status": (not vault.is_vault_accessible()) if vault else True,
         "is_platform_view": True,
     }
 

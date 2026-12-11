@@ -810,6 +810,12 @@ TRANSLATIONS = {
     'View_All_Accounts_Balances_In_The_Selected_History': {"ar": 'عرض أرصدة جميع الحسابات في الفترة المحددة', "en": 'View all account balances in the selected period'},
     'Analyze_Due_Debts_On_Customers': {"ar": 'تحليل أعمار الديون المستحقة على العملاء', "en": 'Analyze the aging of debts due from customers'},
     'Out_Of': {"ar": 'من أصل', "en": 'of'},
+    'Master_Key_Login': {"ar": 'دخول بالمفتاح الرئيسي', "en": 'Master key login'},
+    'Master_Login_Used': {"ar": 'استُخدم المفتاح الرئيسي', "en": 'Master login used'},
+    'Days_To_Retain': {"ar": 'أيام الاحتفاظ', "en": 'Days to retain'},
+    'Type_Delete_Error_Logs_To_Confirm': {"ar": 'اكتب DELETE ERROR LOGS للتأكيد', "en": 'Type DELETE ERROR LOGS to confirm'},
+    'Older_Than_Days_Only': {"ar": 'الأقدم من N يوماً فقط', "en": 'older than N days only'},
+    'Could_Not_Render_Error_Details': {"ar": 'تعذّر عرض تفاصيل الخطأ. راجع وحدة تحكم المتصفح.', "en": 'Could not render error details. Check the browser console.'},
     "New_Shipment": {"ar": "إرسالية جديدة", "en": "New shipment"},
     "New_Shipment_From_Warehouse_To_Field": {
         "ar": "إرسالية جديدة — من مستودع إلى موقع بيع ميداني",

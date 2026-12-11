@@ -83,6 +83,7 @@ def dashboard():
 
     stats = {
         "mrr_aed": telemetry["mrr_aed"],
+        "mrr_currency": telemetry["mrr_currency"],
         "active_tenant_count": telemetry["active_tenant_count"],
         "suspended_tenant_count": telemetry["suspended_tenant_count"],
         "trial_tenant_count": telemetry["trial_tenant_count"],

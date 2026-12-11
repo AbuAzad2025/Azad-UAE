@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{{ t('Reports_Statistics') }} - {{ t('Company_Name') }}{% endblock %}
+{% block title %}{{ tenant_name_ar or company_name_ar or t('Accounting_System') }} - {{ t('Reports_Statistics') }}{% endblock %}
 
 {% block page_title %}
 <div class="d-flex align-items-center">
@@ -52,7 +52,7 @@
                 <div class="d-flex justify-content-between">
                     <div>
                         <h4 class="mb-0">{{ "{:,.0f}".format(stats.mrr_aed|default(0)) }}</h4>
-                        <p class="mb-0">MRR (AED)</p>
+                        <p class="mb-0">MRR ({{ stats.mrr_currency|default('USD') }})</p>
                     </div>
                     <div class="align-self-center">
                         <i class="fas fa-coins fa-2x" aria-hidden="true"></i>

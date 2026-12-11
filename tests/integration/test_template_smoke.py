@@ -135,6 +135,67 @@ class TestOwnerPanelTemplateSmoke:
         assert all(row[2] == str(sample_owner.id) for row in data_rows)
         assert all(row[3] == "login" for row in data_rows)
 
+    def test_owner_monitoring_pages_hide_none_and_label_mrr_in_usd(
+        self, owner_client, sample_owner, db_session
+    ):
+        """Regression bundle for the owner monitoring reads.
+
+        - ``login.browser``/``alert.ip_address`` are NULL in production rows;
+          ``|default('')`` does not cover None, so pages printed ``None``.
+        - The security severity badge and the two master-login titles were
+          raw English strings in the Arabic UI, and the resolve buttons had
+          no accessible name (title only).
+        - Platform MRR sums USD package prices (see
+          ``build_platform_telemetry``) but was labelled ``MRR (AED)``.
+        - The error-log filter fields carried English ``aria-label``\\ s that
+          overrode their (already associated) Arabic labels, and the clear
+          modal's labels were hardcoded English.
+        """
+        from models import LoginHistory, SecurityAlert
+
+        db_session.add(
+            LoginHistory(
+                user_id=sample_owner.id,
+                username=sample_owner.username,
+                ip_address=None,
+                browser=None,
+                success=True,
+            )
+        )
+        db_session.add(
+            SecurityAlert(
+                alert_type="master_login",
+                severity="critical",
+                title="Master key login",
+                ip_address=None,
+                is_resolved=False,
+            )
+        )
+        db_session.commit()
+
+        login_resp = owner_client.get("/owner/login-history")
+        assert login_resp.status_code == 200
+        assert ">None<" not in login_resp.get_data(as_text=True)
+
+        alerts_resp = owner_client.get("/owner/security-alerts")
+        assert alerts_resp.status_code == 200
+        alerts_body = alerts_resp.get_data(as_text=True)
+        assert ">None<" not in alerts_body
+        assert "Master key login" not in alerts_body
+        assert ">critical<" not in alerts_body
+
+        reports_resp = owner_client.get("/owner/reports")
+        assert reports_resp.status_code == 200
+        assert "MRR (USD)" in reports_resp.get_data(as_text=True)
+
+        errors_resp = owner_client.get("/owner/error-audit-logs")
+        assert errors_resp.status_code == 200
+        errors_body = errors_resp.get_data(as_text=True)
+        assert 'aria-label="category"' not in errors_body
+        assert 'aria-label="from_date"' not in errors_body
+        assert "Days to retain" not in errors_body
+        assert 'aria-label="Close"' not in errors_body
+
 
 class TestTenantRouteTemplateSmoke:
     """Tenant-scoped routes — uses auth_client fixture (tenant user login)."""
