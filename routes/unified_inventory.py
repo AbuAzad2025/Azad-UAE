@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask_babel import gettext
 from flask_login import current_user, login_required
 
 from extensions import db
@@ -34,7 +35,7 @@ def campaigns_index():
 def campaigns_create():
     tid = get_active_tenant_id(current_user)
     if not tid:
-        flash("No active tenant.", "warning")
+        flash(gettext("لا توجد شركة نشطة."), "warning")
         return redirect(url_for("unified_inventory.campaigns_index"))
     try:
         c = Campaign(
@@ -51,9 +52,9 @@ def campaigns_create():
         with atomic_transaction("campaign_create"):
             db.session.add(c)
             LoggingCore.log_audit("create", "campaigns", c.id)
-        flash("Campaign created.", "success")
+        flash(gettext("تم إنشاء الحملة."), "success")
     except Exception as e:
-        flash(f"Error: {safe_error(e, context=__name__)}", "danger")
+        flash(gettext("تعذر إنشاء الحملة: %(error)s", error=safe_error(e, context=__name__)), "danger")
     return redirect(url_for("unified_inventory.campaigns_index"))
 
 
@@ -76,7 +77,7 @@ def warranty_index():
 def warranty_create():
     tid = get_active_tenant_id(current_user)
     if not tid:
-        flash("No active tenant.", "warning")
+        flash(gettext("لا توجد شركة نشطة."), "warning")
         return redirect(url_for("unified_inventory.warranty_index"))
     try:
         claim = WarrantyClaim(
@@ -91,9 +92,9 @@ def warranty_create():
         with atomic_transaction("warranty_claim_create"):
             db.session.add(claim)
             LoggingCore.log_audit("create", "warranty_claims", claim.id)
-        flash("Warranty claim created.", "success")
+        flash(gettext("تم إنشاء مطالبة الضمان."), "success")
     except Exception as e:
-        flash(f"Error: {safe_error(e, context=__name__)}", "danger")
+        flash(gettext("تعذر إتمام العملية: %(error)s", error=safe_error(e, context=__name__)), "danger")
     return redirect(url_for("unified_inventory.warranty_index"))
 
 
@@ -114,7 +115,7 @@ def shipments_index():
 def shipments_create():
     tid = get_active_tenant_id(current_user)
     if not tid:
-        flash("No active tenant.", "warning")
+        flash(gettext("لا توجد شركة نشطة."), "warning")
         return redirect(url_for("unified_inventory.shipments_index"))
     try:
         s = Shipment(
@@ -131,7 +132,7 @@ def shipments_create():
         with atomic_transaction("shipment_create"):
             db.session.add(s)
             LoggingCore.log_audit("create", "shipments", s.id)
-        flash("Shipment created.", "success")
+        flash(gettext("تم إنشاء الشحنة."), "success")
     except Exception as e:
-        flash(f"Error: {safe_error(e, context=__name__)}", "danger")
+        flash(gettext("تعذر إتمام العملية: %(error)s", error=safe_error(e, context=__name__)), "danger")
     return redirect(url_for("unified_inventory.shipments_index"))
