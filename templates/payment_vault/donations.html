@@ -5,12 +5,12 @@
 {% block page_title %}
 <div class="d-flex justify-content-between align-items-center">
     <div>
-        <h1 class="mb-0"><i class="fas fa-heart text-danger" aria-hidden="true"></i> {{ _('Management') }} {{ _('التبرعات') }}</h1>
-        <p class="text-muted mb-0">{{ _('جميع') }} {{ _('التبرعات') }} {{ _('والدعم') }} {{ _('المالي') }}</p>
+        <h1 class="mb-0"><i class="fas fa-heart text-danger" aria-hidden="true"></i> {{ _('Donations Management') }}</h1>
+        <p class="text-muted mb-0">{{ _('All_Donations_And_Financial_Support') }}</p>
     </div>
     <div>
         <a href="{{ url_for('payment_vault.dashboard') }}" class="btn btn-secondary">
-            <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ _('العودة') }} {{ _('للوحة') }} {{ _('Control') }}
+            <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ _('Back_To_Dashboard') }}
         </a>
     </div>
 </div>
@@ -66,12 +66,12 @@
 <div class="donation-stats">
             <div class="stat-box primary">
                 <div class="stat-number text-primary">{{ total_donations }}</div>
-                <div class="stat-label">{{ _('Total_2') }} {{ _('التبرعات') }}</div>
+                <div class="stat-label">{{ _('Total_Donations') }}</div>
             </div>
             
             <div class="stat-box success">
                 <div class="stat-number text-success">${{ total_amount|default(0) }}</div>
-                <div class="stat-label">{{ _('Amount') }} {{ _('Total_3') }}</div>
+                <div class="stat-label">{{ _('Total_Amount') }}</div>
             </div>
             
             <div class="stat-box success">
@@ -81,7 +81,7 @@
             
             <div class="stat-box warning">
                 <div class="stat-number text-warning">{{ pending_count }}</div>
-                <div class="stat-label">{{ _('قيد') }} {{ _('Waiting') }}</div>
+                <div class="stat-label">{{ _('Pending') }}</div>
             </div>
         </div>
         
@@ -90,17 +90,17 @@
             <form class="needs-validation row" method="GET" action="">
                 <div class="col-md-3">
                     <label for="f_status">{{ _('Status') }}</label>
-                    <select name="status" class="form-control" data-action="submit-form" aria-label="status" id="f_status">
+                    <select name="status" class="form-control" data-action="submit-form" id="f_status">
                         <option value="">{{ _('None') }}</option>
                         <option value="completed" {% if request.args.get('status') == 'completed' %}selected{% endif %}>{{ _('Completed_2') }}</option>
-                        <option value="pending" {% if request.args.get('status') == 'pending' %}selected{% endif %}>{{ _('قيد') }} {{ _('Waiting') }}</option>
-                        <option value="failed" {% if request.args.get('status') == 'failed' %}selected{% endif %}>{{ _('فاشلة') }}</option>
+                        <option value="pending" {% if request.args.get('status') == 'pending' %}selected{% endif %}>{{ _('Pending') }}</option>
+                        <option value="failed" {% if request.args.get('status') == 'failed' %}selected{% endif %}>{{ _('Failed_Status') }}</option>
                     </select>
                 </div>
                 
                 <div class="col-md-3">
-                    <label for="f_crypto">{{ _('Currency') }} {{ _('الرقمية') }}</label>
-                    <select name="crypto" class="form-control" data-action="submit-form" aria-label="crypto" id="f_crypto">
+                    <label for="f_crypto">{{ _('Digital_Currency') }}</label>
+                    <select name="crypto" class="form-control" data-action="submit-form" id="f_crypto">
                         <option value="">{{ _('None') }}</option>
                         <option value="btc" {% if request.args.get('crypto') == 'btc' %}selected{% endif %}>Bitcoin</option>
                         <option value="eth" {% if request.args.get('crypto') == 'eth' %}selected{% endif %}>Ethereum</option>
@@ -111,7 +111,7 @@
                 <div class="col-md-4">
                     <label for="input_search">{{ _('Search') }}</label>
                     <input type="text" name="search" class="form-control" 
-                           placeholder="{{ _('Search') }} {{ _('By name_2') }} {{ _('المتبرع') }} أو {{ _('Email_2') }}..." 
+                           placeholder="{{ _('Search_By_Donor_Name_Or_Email') }}"
                            value="{{ request.args.get('search', '') }}" id="input_search">
                 </div>
                 
@@ -128,7 +128,7 @@
         <div class="card">
             <div class="card-header bg-gradient-danger">
                 <h5 class="mb-0 text-white">
-                    <i class="fas fa-list" aria-hidden="true"></i> {{ _('List') }} {{ _('التبرعات') }}
+                    <i class="fas fa-list" aria-hidden="true"></i> {{ _('Donations_List') }}
                 </h5>
             </div>
             <div class="card-body">
@@ -164,9 +164,9 @@
                                         {% if donation.status == 'completed' %}
                                             <span class="badge badge-success"><i class="fas fa-check" aria-hidden="true"></i> {{ _('Completed_2') }}</span>
                                         {% elif donation.status == 'pending' %}
-                                            <span class="badge badge-warning"><i class="fas fa-hourglass-half" aria-hidden="true"></i> {{ _('قيد') }} {{ _('Waiting') }}</span>
+                                            <span class="badge badge-warning"><i class="fas fa-hourglass-half" aria-hidden="true"></i> {{ _('Pending') }}</span>
                                         {% elif donation.status == 'failed' %}
-                                            <span class="badge badge-danger"><i class="fas fa-times" aria-hidden="true"></i> {{ _('فاشلة') }}</span>
+                                            <span class="badge badge-danger"><i class="fas fa-times" aria-hidden="true"></i> {{ _('Failed_Status') }}</span>
                                         {% else %}
                                             <span class="badge badge-secondary">{{ donation.status }}</span>
                                         {% endif %}
@@ -175,25 +175,25 @@
                                         <small>{{ donation.gateway_name or _('N/A') }}</small>
                                     </td>
                                     <td>
-                                        <button class="btn btn-info" data-action="view-donation" data-donation-id="{{ donation.id }}" title="{{ _('View') }}">
+                                        <button class="btn btn-info" data-action="view-donation" data-donation-id="{{ donation.id }}" title="{{ _('View') }}" aria-label="{{ _('View') }}">
                                             <i class="fas fa-eye" aria-hidden="true"></i>
                                         </button>
                                         {% if donation.status == 'pending' %}
                                         <form method="POST" action="{{ url_for('payment_vault.approve_donation', donation_id=donation.id) }}" class="inline-form">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                                            <button type="submit" class="btn btn-success" data-action="confirm-submit" data-confirm-message="{{ _('قبول') }} {{ _('هذا') }} {{ _('التبرع_2') }}" title="{{ _('Confirm') }}">
+                                            <button type="submit" class="btn btn-success" data-action="confirm-submit" data-confirm-message="{{ _('Accept_This_Donation') }}" title="{{ _('Approve') }}" aria-label="{{ _('Approve') }}">
                                                 <i class="fas fa-check" aria-hidden="true"></i>
                                             </button>
                                         </form>
                                         <form method="POST" action="{{ url_for('payment_vault.reject_donation', donation_id=donation.id) }}" class="inline-form">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
-                                            <button type="submit" class="btn btn-danger" data-action="confirm-submit" data-confirm-message="{{ _('رفض') }} {{ _('هذا') }} {{ _('التبرع_2') }}" title="{{ _('Close') }}">
+                                            <button type="submit" class="btn btn-danger" data-action="confirm-submit" data-confirm-message="{{ _('Reject_This_Donation') }}" title="{{ _('Reject') }}" aria-label="{{ _('Reject') }}">
                                                 <i class="fas fa-times" aria-hidden="true"></i>
                                             </button>
                                         </form>
                                         {% endif %}
                                         {% if donation.donor_email %}
-                                        <button class="btn btn-primary" data-action="send-thank-you" data-donation-id="{{ donation.id }}" data-email="{{ donation.donor_email }}" data-name="{{ donation.donor_name or _('متبرع') }}" data-amount="{{ donation.amount_usd }}" title="{{ _('Envelope') }}">
+                                        <button class="btn btn-primary" data-action="send-thank-you" data-donation-id="{{ donation.id }}" data-email="{{ donation.donor_email }}" data-name="{{ donation.donor_name or _('متبرع') }}" data-amount="{{ donation.amount_usd }}" title="{{ _('Send_Thank_You_Email') }}" aria-label="{{ _('Send_Thank_You_Email') }}">
                                             <i class="fas fa-envelope" aria-hidden="true"></i>
                                         </button>
                                         {% endif %}
@@ -204,7 +204,7 @@
                                 <tr>
                                     <td colspan="8" class="text-center text-muted">
                                         <i class="fas fa-inbox fa-3x mb-3 ic-2" aria-hidden="true"></i>
-                                        {{ _('لا') }} {{ _('توجد') }} {{ _('تبرعات') }}
+                                        {{ _('No_Donations_Yet') }}
                                     </td>
                                 </tr>
                             {% endif %}

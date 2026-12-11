@@ -31,25 +31,25 @@
                 <div class="col-md-3">
                     <div class="form-group">
                         <label for="input_name_ar">{{ _('Name in Arabic') }}</label>
-                        <input type="text" class="form-control" name="name_ar" required id="input_name_ar" aria-label="name ar" minlength="2" maxlength="100">
+                        <input type="text" class="form-control" name="name_ar" required id="input_name_ar" minlength="2" maxlength="100">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="form-group">
                         <label for="input_name_en">{{ _('Name in English') }}</label>
-                        <input type="text" class="form-control" name="name_en" required id="input_name_en" aria-label="name en" minlength="2" maxlength="100">
+                        <input type="text" class="form-control" name="name_en" required id="input_name_en" minlength="2" maxlength="100">
                     </div>
                 </div>
                 <div class="col-md-2">
                     <div class="form-group">
                         <label for="input_price">{{ _('Price') }}</label>
-                        <input type="number" class="form-control" name="price" min="0" step="0.01" required id="input_price" aria-label="price">
+                        <input type="number" class="form-control" name="price" min="0" step="0.01" required id="input_price">
                     </div>
                 </div>
                 <div class="col-md-2">
                     <div class="form-group">
                         <label for="input_icon">{{ _('Icon') }}</label>
-                        <input type="text" class="form-control" name="icon" value="📦" id="input_icon" aria-label="icon">
+                        <input type="text" class="form-control" name="icon" value="📦" id="input_icon">
                     </div>
                 </div>
                 <div class="col-md-2">
@@ -63,27 +63,27 @@
                 <div class="col-md-3">
                     <div class="form-group">
                         <label for="input_support_duration_months">{{ _('Support Duration (months)') }}</label>
-                        <input type="number" class="form-control" name="support_duration_months" value="3" min="0" id="input_support_duration_months" aria-label="support duration months">
+                        <input type="number" class="form-control" name="support_duration_months" value="3" min="0" id="input_support_duration_months">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="form-group">
                         <label for="input_sort_order">{{ _('Sort Order') }}</label>
-                        <input type="number" class="form-control" name="sort_order" value="0" min="0" id="input_sort_order" aria-label="sort order">
+                        <input type="number" class="form-control" name="sort_order" value="0" min="0" id="input_sort_order">
                     </div>
                     <div class="form-check form-check-inline mr-0">
-                        <input class="form-check-input" type="checkbox" id="is_active_new" name="is_active" checked aria-label="is active">
+                        <input class="form-check-input" type="checkbox" id="is_active_new" name="is_active" checked>
                         <label class="form-check-label" for="is_active_new">{{ _('Active') }}</label>
                     </div>
                     <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" id="is_featured_new" name="is_featured" aria-label="is featured">
+                        <input class="form-check-input" type="checkbox" id="is_featured_new" name="is_featured">
                         <label class="form-check-label" for="is_featured_new">{{ _('Featured') }}</label>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="form-group">
                         <label for="input_tier_level">{{ _('Level') }} (10 / 20 / 30 / 40)</label>
-                        <select class="form-control" name="tier_level" id="input_tier_level" aria-label="tier level">
+                        <select class="form-control" name="tier_level" id="input_tier_level">
                             <option value="10">10 — Basic</option>
                             <option value="20">20 — Pro</option>
                             <option value="30">30 — Enterprise</option>
@@ -91,7 +91,7 @@
                         </select>
                     </div>
                     <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" id="has_pos_new" name="has_pos" checked aria-label="enable pos">
+                        <input class="form-check-input" type="checkbox" id="has_pos_new" name="has_pos" checked>
                         <label class="form-check-label" for="has_pos_new">{{ _('Point of Sale') }}</label>
                     </div>
                 </div>
@@ -114,7 +114,7 @@
                         <label for="new_{{ col }}">{{ label }}</label>
                         <input type="number" class="form-control" name="{{ col }}" min="-1"
                                value="{{ default }}" placeholder="-1" title="-1 = {{ _('Unlimited') }}"
-                               id="new_{{ col }}" aria-label="{{ col }}">
+                               id="new_{{ col }}">
                     </div>
                 </div>
                 {% endfor %}
@@ -132,7 +132,7 @@
                         <label for="new_{{ col }}">{{ label }}</label>
                         <input type="number" class="form-control" name="{{ col }}" min="-1"
                                value="" placeholder="-1" title="-1 = {{ _('Unlimited') }}"
-                               id="new_{{ col }}" aria-label="{{ col }}">
+                               id="new_{{ col }}">
                     </div>
                 </div>
                 {% endfor %}
@@ -160,7 +160,7 @@
                 <div class="col-md-3 col-sm-6 mb-2">
                     <div class="custom-control custom-switch">
                         <input type="checkbox" class="custom-control-input" id="new_{{ col }}"
-                               name="{{ col }}" {% if default_on %}checked{% endif %} aria-label="{{ col }}">
+                               name="{{ col }}" {% if default_on %}checked{% endif %}>
                         <label class="custom-control-label" for="new_{{ col }}">
                             <i class="fas {{ icon }} text-secondary" aria-hidden="true"></i> {{ label }}
                         </label>
@@ -201,7 +201,7 @@
                     {% endif %}
                     
                     <div class="package-header">
-                        <div class="package-name">{{ package.icon }} {{ package.name_ar }}</div>
+                        <div class="package-name">{{ package.icon }} {{ package.name_ar if ((current_language or 'ar')[:2] != 'en' and package.name_ar) else package.name_en }}</div>
                         <div class="package-price">{{ package.currency or currency or 'AED' }} {{ "{:,.2f}".format(package.price or 0) }}</div>
                     </div>
                     
@@ -231,7 +231,7 @@
                         <button class="btn btn-primary" data-action="edit-package" data-package-id="{{ package.id }}">
                             <i class="fas fa-edit" aria-hidden="true"></i> {{ _('Edit') }}
                         </button>
-                        <button class="btn btn-info" data-action="view-package-stats" data-package-id="{{ package.id }}" data-package-name="{{ package.name_ar }}">
+                        <button class="btn btn-info" data-action="view-package-stats" data-package-id="{{ package.id }}" data-package-name="{{ package.name_ar if ((current_language or 'ar')[:2] != 'en' and package.name_ar) else package.name_en }}">
                             <i class="fas fa-chart-bar" aria-hidden="true"></i> {{ _('Statistics') }}
                         </button>
                         <button class="btn {% if package.is_active %}btn-success{% else %}btn-secondary{% endif %}" data-action="toggle-package-status" data-package-id="{{ package.id }}">
@@ -267,6 +267,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='adminlte/plugins/sweetalert2/sweetalert2.all.min.js') }}"></script>
 <script src="{{ url_for('static', filename='adminlte/plugins/chartjs/chart.min.js') }}"></script>
 <script nonce="{{ csp_nonce() }}">
     document.addEventListener('click', (e) => {

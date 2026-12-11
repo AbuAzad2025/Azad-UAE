@@ -123,8 +123,8 @@
                                 </div>
                                 <div class="col-md-6">
                                     <div class="form-group">
-                                        <label><i class="fas fa-cog mr-2" aria-hidden="true"></i>{{ _('PayPal Mode') }}</label>
-                                        <select class="form-control" name="paypal_mode" aria-label="paypal mode">
+                                        <label for="paypal_mode"><i class="fas fa-cog mr-2" aria-hidden="true"></i>{{ _('PayPal Mode') }}</label>
+                                        <select class="form-control" name="paypal_mode" id="paypal_mode">
                                             <option value="sandbox" {% if vault.paypal_mode == 'sandbox' %}selected{% endif %}>{{ _('Sandbox (Test)') }}</option>
                                             <option value="live" {% if vault.paypal_mode == 'live' %}selected{% endif %}>{{ _('Live (Production)') }}</option>
                                         </select>
@@ -251,28 +251,28 @@
                             <div class="row mb-3">
                                 <div class="col-md-6">
                                     <div class="custom-control custom-switch">
-                                        <input type="checkbox" class="custom-control-input" id="donations_enabled" name="donations_enabled" {% if vault.donations_enabled %}checked{% endif %} aria-label="donations enabled">
+                                        <input type="checkbox" class="custom-control-input" id="donations_enabled" name="donations_enabled" {% if vault.donations_enabled %}checked{% endif %}>
                                         <label class="custom-control-label" for="donations_enabled">{{ _('Enable Donations') }}</label>
                                     </div>
                                 </div>
                                 <div class="col-md-6">
                                     <div class="custom-control custom-switch">
-                                        <input type="checkbox" class="custom-control-input" id="donation_page_enabled" name="donation_page_enabled" {% if vault.donation_page_enabled %}checked{% endif %} aria-label="donation page enabled">
+                                        <input type="checkbox" class="custom-control-input" id="donation_page_enabled" name="donation_page_enabled" {% if vault.donation_page_enabled %}checked{% endif %}>
                                         <label class="custom-control-label" for="donation_page_enabled">{{ _('Page') }} <code>/donate</code></label>
                                     </div>
                                 </div>
                             </div>
                             <div class="row">
-                                <div class="col-md-6 form-group"><label for="donation_title_ar">{{ _('Title (Arabic)') }}</label><input class="form-control" name="donation_title_ar" id="donation_title_ar" value="{{ vault.donation_title_ar or 'ادعم شركة أزاد' }}" aria-label="donation title ar"></div>
-                                <div class="col-md-6 form-group"><label for="donation_title_en">{{ _('Title (English)') }}</label><input class="form-control" name="donation_title_en" id="donation_title_en" value="{{ vault.donation_title_en or 'Support Azad' }}" dir="ltr" aria-label="donation title en"></div>
+                                <div class="col-md-6 form-group"><label for="donation_title_ar">{{ _('Title (Arabic)') }}</label><input class="form-control" name="donation_title_ar" id="donation_title_ar" value="{{ vault.donation_title_ar or 'ادعم شركة أزاد' }}"></div>
+                                <div class="col-md-6 form-group"><label for="donation_title_en">{{ _('Title (English)') }}</label><input class="form-control" name="donation_title_en" id="donation_title_en" value="{{ vault.donation_title_en or 'Support Azad' }}" dir="ltr"></div>
                             </div>
                             <div class="row">
-                                <div class="col-md-6 form-group"><label for="donation_intro_ar">{{ _('Introduction (Arabic)') }}</label><textarea class="form-control" name="donation_intro_ar" id="donation_intro_ar" rows="2" aria-label="donation intro ar">{{ vault.donation_intro_ar or '' }}</textarea></div>
-                                <div class="col-md-6 form-group"><label for="donation_intro_en">{{ _('Introduction (English)') }}</label><textarea class="form-control" name="donation_intro_en" id="donation_intro_en" rows="2" dir="ltr" aria-label="donation intro en">{{ vault.donation_intro_en or '' }}</textarea></div>
+                                <div class="col-md-6 form-group"><label for="donation_intro_ar">{{ _('Introduction (Arabic)') }}</label><textarea class="form-control" name="donation_intro_ar" id="donation_intro_ar" rows="2">{{ vault.donation_intro_ar or '' }}</textarea></div>
+                                <div class="col-md-6 form-group"><label for="donation_intro_en">{{ _('Introduction (English)') }}</label><textarea class="form-control" name="donation_intro_en" id="donation_intro_en" rows="2" dir="ltr">{{ vault.donation_intro_en or '' }}</textarea></div>
                             </div>
                             <div class="row">
-                                <div class="col-md-6 form-group"><label for="donation_debit_account">{{ _('GL Debit (1120 Bank)') }}</label><input class="form-control" name="donation_debit_account" id="donation_debit_account" value="{{ vault.donation_debit_account or '1120' }}" dir="ltr" aria-label="donation debit account"></div>
-                                <div class="col-md-6 form-group"><label for="donation_credit_account">{{ _('GL Credit (4200 Revenue)') }}</label><input class="form-control" name="donation_credit_account" id="donation_credit_account" value="{{ vault.donation_credit_account or '4200' }}" dir="ltr" aria-label="donation credit account"></div>
+                                <div class="col-md-6 form-group"><label for="donation_debit_account">{{ _('GL Debit (1120 Bank)') }}</label><input class="form-control" name="donation_debit_account" id="donation_debit_account" value="{{ vault.donation_debit_account or '1120' }}" dir="ltr"></div>
+                                <div class="col-md-6 form-group"><label for="donation_credit_account">{{ _('GL Credit (4200 Revenue)') }}</label><input class="form-control" name="donation_credit_account" id="donation_credit_account" value="{{ vault.donation_credit_account or '4200' }}" dir="ltr"></div>
                             </div>
                             
                             
@@ -287,7 +287,7 @@
                                                id="min_donation_amount" 
                                                name="min_donation_amount" 
                                                value="{{ vault.min_donation_amount or 1 }}"
-                                               min="1" step="0.01" aria-label="min donation amount">
+                                               min="1" step="0.01">
                                     </div>
                                 </div>
                                 <div class="col-md-4">
@@ -300,7 +300,7 @@
                                                id="max_donation_amount" 
                                                name="max_donation_amount" 
                                                value="{{ vault.max_donation_amount or 10000 }}"
-                                               min="1" step="0.01" aria-label="max donation amount">
+                                               min="1" step="0.01">
                                     </div>
                                 </div>
                                 <div class="col-md-4">
@@ -313,7 +313,7 @@
                                                id="daily_limit" 
                                                name="daily_limit" 
                                                value="{{ vault.daily_limit or 50000 }}"
-                                               min="1" step="0.01" aria-label="daily limit">
+                                               min="1" step="0.01">
                                     </div>
                                 </div>
                             </div>
@@ -326,7 +326,7 @@
                                             <input type="checkbox"
                                                    class="form-check-input"
                                                    id="require_2fa"
-                                                   checked disabled aria-label="two factor authentication unavailable">
+                                                   checked disabled>
                                             <label class="form-check-label" for="require_2fa">
                                                 <i class="fas fa-shield-alt mr-2" aria-hidden="true"></i>{{ _('Require Two-Factor Authentication') }}
                                             </label>
@@ -346,7 +346,7 @@
                                                id="auto_lock_minutes" 
                                                name="auto_lock_minutes" 
                                                value="{{ vault.auto_lock_minutes or 30 }}"
-                                               min="1" max="1440" aria-label="auto lock minutes">
+                                               min="1" max="1440">
                                     </div>
                                 </div>
                                 <div class="col-md-4">
@@ -359,7 +359,7 @@
                                                id="max_failed_attempts" 
                                                name="max_failed_attempts" 
                                                value="{{ vault.max_failed_attempts or 3 }}"
-                                               min="1" max="10" aria-label="max failed attempts">
+                                               min="1" max="10">
                                     </div>
                                 </div>
                             </div>

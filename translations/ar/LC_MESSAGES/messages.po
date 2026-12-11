@@ -20775,3 +20775,84 @@ msgstr "❌ يجب فتح الخزينة أولاً"
 
 msgid "تُحفظ فقط الإعدادات المدعومة في النظام؛ الخيارات المعطّلة غير مدعومة بعد ولن تُحفظ."
 msgstr "تُحفظ فقط الإعدادات المدعومة في النظام؛ الخيارات المعطّلة غير مدعومة بعد ولن تُحفظ."
+
+msgid "All_Donations_And_Financial_Support"
+msgstr "جميع التبرعات والدعم المالي"
+
+msgid "Total_Donations"
+msgstr "إجمالي التبرعات"
+
+msgid "Failed_Status"
+msgstr "فاشلة"
+
+msgid "Digital_Currency"
+msgstr "العملة الرقمية"
+
+msgid "Search_By_Donor_Name_Or_Email"
+msgstr "بحث باسم المتبرع أو البريد الإلكتروني..."
+
+msgid "Donations_List"
+msgstr "قائمة التبرعات"
+
+msgid "Accept_This_Donation"
+msgstr "قبول هذا التبرع؟"
+
+msgid "Reject_This_Donation"
+msgstr "رفض هذا التبرع؟"
+
+msgid "Send_Thank_You_Email"
+msgstr "إرسال رسالة شكر"
+
+msgid "No_Donations_Yet"
+msgstr "لا توجد تبرعات"
+
+msgid "All_Stored_Payment_Cards_Encrypted"
+msgstr "جميع بطاقات الدفع المسجلة (مشفرة وآمنة)"
+
+msgid "Show_Or_Hide_Masked_Data"
+msgstr "إظهار أو إخفاء البيانات المقنّعة"
+
+msgid "Show_Masked_Data"
+msgstr "إظهار البيانات المقنّعة"
+
+msgid "Hide_Masked_Data"
+msgstr "إخفاء البيانات المقنّعة"
+
+msgid "Sensitive_Data_Warning"
+msgstr "تنبيه أمني: هذه البيانات حساسة للغاية! لا تشاركها مع أحد. جميع العمليات مسجلة ومراقبة."
+
+msgid "Transaction_Info"
+msgstr "معلومات المعاملة"
+
+msgid "Decrypted_Data"
+msgstr "بيانات مفكوكة التشفير"
+
+msgid "No_Saved_Cards"
+msgstr "لا توجد بطاقات محفوظة"
+
+msgid "Cards_Saved_Automatically"
+msgstr "سيتم حفظ البطاقات تلقائياً عند إجراء عمليات دفع جديدة"
+
+msgid "Do_Not_Share_This_Info"
+msgstr "لا تشارك هذه المعلومات!"
+
+msgid "Card_Data"
+msgstr "بيانات البطاقة"
+
+msgid "Decryption_Failed"
+msgstr "فشل فك التشفير"
+
+msgid "Monthly_Revenue"
+msgstr "الإيرادات الشهرية"
+
+msgid "Revenue_Distribution"
+msgstr "توزيع الإيرادات"
+
+msgid "Sales_By_Plan"
+msgstr "المبيعات حسب الباقة"
+
+msgid "Full_Details"
+msgstr "التفاصيل الكاملة"
+
+msgid "Donations"
+msgstr "التبرعات"

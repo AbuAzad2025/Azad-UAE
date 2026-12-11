@@ -14573,7 +14573,7 @@ msgid "الإجراء"
 msgstr "الإجراء"
 
 msgid "الإجراءات"
-msgstr "procedures"
+msgstr "Actions"
 
 msgid "الإجمالي"
 msgstr "Total"
@@ -20770,3 +20770,84 @@ msgstr "❌ You must open the vault first"
 
 msgid "تُحفظ فقط الإعدادات المدعومة في النظام؛ الخيارات المعطّلة غير مدعومة بعد ولن تُحفظ."
 msgstr "Only settings supported by the system are saved; disabled options are not supported yet and will not be saved."
+
+msgid "All_Donations_And_Financial_Support"
+msgstr "All donations and financial support"
+
+msgid "Total_Donations"
+msgstr "Total Donations"
+
+msgid "Failed_Status"
+msgstr "Failed"
+
+msgid "Digital_Currency"
+msgstr "Digital Currency"
+
+msgid "Search_By_Donor_Name_Or_Email"
+msgstr "Search by donor name or email..."
+
+msgid "Donations_List"
+msgstr "Donations List"
+
+msgid "Accept_This_Donation"
+msgstr "Accept this donation?"
+
+msgid "Reject_This_Donation"
+msgstr "Reject this donation?"
+
+msgid "Send_Thank_You_Email"
+msgstr "Send thank-you email"
+
+msgid "No_Donations_Yet"
+msgstr "No donations yet"
+
+msgid "All_Stored_Payment_Cards_Encrypted"
+msgstr "All stored payment cards (encrypted and secure)"
+
+msgid "Show_Or_Hide_Masked_Data"
+msgstr "Show or hide masked data"
+
+msgid "Show_Masked_Data"
+msgstr "Show masked data"
+
+msgid "Hide_Masked_Data"
+msgstr "Hide masked data"
+
+msgid "Sensitive_Data_Warning"
+msgstr "Security warning: This data is highly sensitive! Do not share it with anyone. All operations are logged and monitored."
+
+msgid "Transaction_Info"
+msgstr "Transaction Info"
+
+msgid "Decrypted_Data"
+msgstr "Decrypted data"
+
+msgid "No_Saved_Cards"
+msgstr "No saved cards"
+
+msgid "Cards_Saved_Automatically"
+msgstr "Cards will be saved automatically when new payments are made"
+
+msgid "Do_Not_Share_This_Info"
+msgstr "Do not share this information!"
+
+msgid "Card_Data"
+msgstr "Card data"
+
+msgid "Decryption_Failed"
+msgstr "Decryption failed"
+
+msgid "Monthly_Revenue"
+msgstr "Monthly Revenue"
+
+msgid "Revenue_Distribution"
+msgstr "Revenue Distribution"
+
+msgid "Sales_By_Plan"
+msgstr "Sales by Plan"
+
+msgid "Full_Details"
+msgstr "Full Details"
+
+msgid "Donations"
+msgstr "Donations"

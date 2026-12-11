@@ -5,12 +5,12 @@
 {% block page_title %}
 <div class="d-flex justify-content-between align-items-center">
     <div>
-        <h1 class="mb-0"><i class="fas fa-credit-card text-primary" aria-hidden="true"></i> {{ _('Management') }} {{ _('البطاقات') }} {{ _('المحفوظة') }}</h1>
-        <p class="text-muted mb-0">{{ _('جميع') }} {{ _('بطاقات') }} {{ _('Payment_2') }} {{ _('المسجلة') }} ({{ _('مشفرة') }} {{ _('وآمنة') }})</p>
+        <h1 class="mb-0"><i class="fas fa-credit-card text-primary" aria-hidden="true"></i> {{ t('Cards Management') }}</h1>
+        <p class="text-muted mb-0">{{ _('All_Stored_Payment_Cards_Encrypted') }}</p>
     </div>
     <div>
-        <button class="btn btn-warning" data-action="toggle-decryption" aria-label="{{ _('إظهار أو إخفاء مساحات بيانات البطاقات') }}">
-            <i class="fas fa-eye" id="decrypt-icon" aria-hidden="true"></i> <span id="decrypt-text">{{ _('إظهار مساحات البيانات') }}</span>
+        <button class="btn btn-warning" data-action="toggle-decryption" aria-label="{{ _('Show_Or_Hide_Masked_Data') }}">
+            <i class="fas fa-eye" id="decrypt-icon" aria-hidden="true"></i> <span id="decrypt-text">{{ _('Show_Masked_Data') }}</span>
         </button>
         <small class="form-text text-muted d-block">
             {{ _('فك التشفير الفعلي يتم عبر زر "عرض التفاصيل" لكل بطاقة على حدة.') }}
@@ -129,7 +129,7 @@
 
 <div class="alert alert-danger">
             <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
-            <strong>{{ _('Warning') }} {{ _('أمني') }}:</strong> {{ _('هذه') }} {{ _('Data') }} {{ _('حساسة') }} {{ _('للغاية') }}! {{ _('لا') }} {{ _('تشاركها') }} {{ _('مع') }} {{ _('أحد') }}. {{ _('جميع') }} {{ _('العمليات') }} {{ _('مسجلة') }} {{ _('ومراقبة') }}.
+            <strong>{{ _('Sensitive_Data_Warning') }}</strong>
         </div>
         
 
@@ -137,13 +137,13 @@
             <div class="col-md-3">
                 <div class="stat-box">
                     <div class="stat-number text-primary">{{ total_cards }}</div>
-                    <div class="stat-label">{{ _('Total_2') }} {{ _('البطاقات') }}</div>
+                    <div class="stat-label">{{ _('Total_Cards') }}</div>
                 </div>
             </div>
             <div class="col-md-3">
                 <div class="stat-box">
                     <div class="stat-number text-success">${{ total_amount|default(0) }}</div>
-                    <div class="stat-label">{{ _('Amount') }} {{ _('Total_3') }}</div>
+                    <div class="stat-label">{{ _('Total_Amount') }}</div>
                 </div>
             </div>
             <div class="col-md-3">
@@ -191,15 +191,15 @@
                             </div>
                             
                             <div class="col-md-6">
-                                <h6 class="text-primary">{{ _('Info_2') }} {{ _('المعاملة') }}</h6>
+                                <h6 class="text-primary">{{ _('Transaction_Info') }}</h6>
                                 <div class="table-responsive"><table class="table table-sm">
                                     <tr>
                                         <td><strong>{{ _('النوع') }}:</strong></td>
                                         <td>
                                             {% if card.transaction_type == 'purchase' %}
-                                                <i class="fas fa-shopping-cart" aria-hidden="true"></i> {{ _('مشترية') }}
+                                                <i class="fas fa-shopping-cart" aria-hidden="true"></i> {{ _('Purchase') }}
                                             {% else %}
-                                                <i class="fas fa-gift" aria-hidden="true"></i> {{ _('تبرع') }}
+                                                <i class="fas fa-gift" aria-hidden="true"></i> {{ _('Donation') }}
                                             {% endif %}
                                         </td>
                                     </tr>
@@ -235,9 +235,9 @@
                                 
                                 
                                 <div class="encrypted-data" id="encrypted-{{ card.id }}">
-                                    <h6 class="text-danger"><i class="fas fa-lock-open" aria-hidden="true"></i> {{ _('Data_2') }} {{ _('مفكوكة') }} {{ _('التشفير') }}</h6>
+                                    <h6 class="text-danger"><i class="fas fa-lock-open" aria-hidden="true"></i> {{ _('Decrypted_Data') }}</h6>
                                     <div class="card-decrypted-info">
-                                        {{ _('جاري') }} {{ _('Download_2') }}{{ _('...') }}
+                                        {{ t('Loading') }}...
                                     </div>
                                 </div>
                             </div>
@@ -249,8 +249,8 @@
                 <div class="col-12">
                     <div class="alert alert-info text-center">
                         <i class="fas fa-info-circle fa-3x mb-3 inline-form" aria-hidden="true"></i>
-                        <h5>{{ _('لا') }} {{ _('توجد') }} {{ _('بطاقات') }} {{ _('محفوظة') }}</h5>
-                        <p>{{ _('سيتم') }} {{ _('Save') }} {{ _('البطاقات') }} {{ _('تلقائياً') }} عند {{ _('إجراء') }} {{ _('عمليات') }} {{ _('Payment') }} {{ _('New_3') }}</p>
+                        <h5>{{ _('No_Saved_Cards') }}</h5>
+                        <p>{{ _('Cards_Saved_Automatically') }}</p>
                     </div>
                 </div>
             {% endif %}
@@ -258,6 +258,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='adminlte/plugins/sweetalert2/sweetalert2.all.min.js') }}"></script>
 <script nonce="{{ csp_nonce() }}">
     document.addEventListener('click', (e) => {
         const el = e.target.closest('[data-action]');
@@ -276,14 +277,14 @@
         
         if (decryptionEnabled) {
             icon.className = 'fas fa-eye-slash';
-            text.textContent = '{{ _('إخفاء مساحات البيانات') }}';
+            text.textContent = '{{ _('Hide_Masked_Data') }}';
             
             Swal.fire({
-                title: '{{ _('عرض المساحات') }}',
+                title: '{{ _('Show_Masked_Data') }}',
                 text: '{{ _('سيظهر موضع البيانات فقط؛ فك التشفير يتم عبر زر عرض التفاصيل لكل بطاقة.') }}',
                 icon: 'info',
                 showCancelButton: true,
-                confirmButtonText: '{{ _('متابعة') }}',
+                confirmButtonText: '{{ _('Continue') }}',
                 cancelButtonText: '{{ _('Cancel') }}',
                 confirmButtonColor: '#d33'
             }).then((result) => {
@@ -294,7 +295,7 @@
                 } else {
                     decryptionEnabled = false;
                     icon.className = 'fas fa-eye';
-                    text.textContent = '{{ _('إظهار مساحات البيانات') }}';
+                    text.textContent = '{{ _('Show_Masked_Data') }}';
                 }
             });
         } else {
@@ -327,16 +328,16 @@
             if (data.success && data.card) {
                 const cardInfo = `
                     <div class="inline-form">
-                        <p><strong>{{ _('رقم') }} {{ _('Card_2') }}:</strong> ${escHtml(data.card.card_number)}</p>
+                        <p><strong>{{ _('Card_Number') }}:</strong> ${escHtml(data.card.card_number)}</p>
                         <p><strong>CVV:</strong> ${escHtml(data.card.cvv)}</p>
-                        <p><strong>{{ _('History') }} {{ _('الانتهاء') }}:</strong> ${escHtml(data.card.expiry)}</p>
+                        <p><strong>{{ _('Expiry_Date') }}:</strong> ${escHtml(data.card.expiry)}</p>
                         <hr>
-                        <p class="text-danger"><strong><i class="fas fa-exclamation-triangle" aria-hidden="true"></i> {{ _('لا') }} {{ _('تشارك') }} {{ _('هذه') }} {{ _('Info_3') }}!</strong></p>
+                        <p class="text-danger"><strong><i class="fas fa-exclamation-triangle" aria-hidden="true"></i> {{ _('Do_Not_Share_This_Info') }}</strong></p>
                     </div>
                 `;
                 
                 Swal.fire({
-                    title: '{{ _('Data_2') }} {{ _('Card_2') }}',
+                    title: '{{ _('Card_Data') }}',
                     html: cardInfo,
                     icon: 'info',
                     confirmButtonText: '{{ _('Close') }}',
@@ -349,8 +350,8 @@
                 Swal.fire({
                     icon: 'error',
                     title: _errTitle,
-                    text: data.error || '{{ _('فشل') }} {{ _('فك') }} {{ _('التشفير') }}',
-                    confirmButtonText: '{{ _('حسناً') }}'
+                    text: data.error || '{{ _('Decryption_Failed') }}',
+                    confirmButtonText: '{{ _('OK') }}'
                 });
             }
         })
@@ -358,8 +359,8 @@
             Swal.fire({
                 icon: 'error',
                 title: _errTitle,
-                text: '{{ _('حدث') }} {{ _('Error') }} {{ _('في') }} {{ _('الاتصال') }} {{ _('بالخادم') }}',
-                confirmButtonText: '{{ _('حسناً') }}'
+                text: '{{ _('Server_Connection_Error') }}',
+                confirmButtonText: '{{ _('OK') }}'
             });
         });
     }

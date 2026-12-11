@@ -57,16 +57,16 @@
                     <div class="col-md-3">
                         <label for="input_from_date">{{ _('From Date') }}</label>
                         <input type="date" name="from_date" class="form-control" 
-                               value="{{ request.args.get('from_date', '') }}" id="input_from_date" aria-label="from date">
+                               value="{{ request.args.get('from_date', '') }}" id="input_from_date">
                     </div>
                     <div class="col-md-3">
                         <label for="input_to_date">{{ _('To Date') }}</label>
                         <input type="date" name="to_date" class="form-control" 
-                               value="{{ request.args.get('to_date', '') }}" id="input_to_date" aria-label="to date">
+                               value="{{ request.args.get('to_date', '') }}" id="input_to_date">
                     </div>
                     <div class="col-md-3">
                         <label for="f_report_type">{{ _('Report Type') }}</label>
-                        <select name="report_type" class="form-control" aria-label="report type" id="f_report_type">
+                        <select name="report_type" class="form-control" id="f_report_type">
                             <option value="all">{{ _('All') }}</option>
                             <option value="purchases">{{ _('Purchases Only') }}</option>
                             <option value="donations">{{ _('Donations Only') }}</option>
@@ -112,7 +112,7 @@
         
 
 <div class="report-card">
-            <h5 class="mb-3"><i class="fas fa-chart-area text-success" aria-hidden="true"></i> {{ t('Revenue') }} {{ t('الشهرية') }}</h5>
+            <h5 class="mb-3"><i class="fas fa-chart-area text-success" aria-hidden="true"></i> {{ t('Monthly_Revenue') }}</h5>
             <canvas id="revenueChart" height="80"></canvas>
         </div>
         
@@ -120,14 +120,14 @@
 <div class="row">
             <div class="col-md-6">
                 <div class="report-card">
-                    <h5 class="mb-3"><i class="fas fa-pie-chart text-primary" aria-hidden="true"></i> {{ t('توزيع') }} {{ t('Revenue') }}</h5>
+                    <h5 class="mb-3"><i class="fas fa-pie-chart text-primary" aria-hidden="true"></i> {{ t('Revenue_Distribution') }}</h5>
                     <canvas id="revenueDistChart"></canvas>
                 </div>
             </div>
             
             <div class="col-md-6">
                 <div class="report-card">
-                    <h5 class="mb-3"><i class="fas fa-chart-bar text-warning" aria-hidden="true"></i> {{ t('Sales') }} {{ t('حسب') }} {{ t('Plan') }}</h5>
+                    <h5 class="mb-3"><i class="fas fa-chart-bar text-warning" aria-hidden="true"></i> {{ t('Sales_By_Plan') }}</h5>
                     <canvas id="packageSalesChart"></canvas>
                 </div>
             </div>
@@ -136,7 +136,7 @@
 
 <div class="report-card mt-4">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <h5 class="mb-0"><i class="fas fa-table text-danger" aria-hidden="true"></i> {{ t('Details_2') }} {{ t('الكاملة') }}</h5>
+                <h5 class="mb-0"><i class="fas fa-table text-danger" aria-hidden="true"></i> {{ t('Full_Details') }}</h5>
                 <button class="btn btn-success" data-action="export-report">
                     <i class="fas fa-file-excel" aria-hidden="true"></i> {{ t('Export') }} Excel
                 </button>
@@ -148,7 +148,7 @@
                         <tr>
                             <th>#</th>
                             <th>{{ t('Date') }}</th>
-                            <th>{{ t('النوع') }}</th>
+                            <th>{{ t('Type') }}</th>
                             <th>{{ t('Details_2') }}</th>
                             <th>{{ t('Amount') }}</th>
                             <th>{{ t('Currency') }}</th>
@@ -163,16 +163,16 @@
                                 <td>{{ trans.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
                                 <td>
                                     {% if trans.transaction_type == 'purchase' %}
-                                        <span class="badge badge-primary">🛒 {{ t('مشترية') }}</span>
+                                        <span class="badge badge-primary">🛒 {{ t('Purchase') }}</span>
                                     {% else %}
-                                        <span class="badge badge-danger">💝 {{ t('تبرع') }}</span>
+                                        <span class="badge badge-danger">💝 {{ t('Donation') }}</span>
                                     {% endif %}
                                 </td>
                                 <td>
                                     {% if trans.transaction_type == 'purchase' %}
                                         {{ trans.package }} - {{ trans.customer_name }}
                                     {% else %}
-                                        {{ trans.donor_name or 'مجهول' }}
+                                        {{ trans.donor_name or t('Unknown') }}
                                     {% endif %}
                                 </td>
                                 <td><strong>${{ trans.amount_usd }}</strong></td>
@@ -188,7 +188,7 @@
                             {% endfor %}
                         {% else %}
                             <tr>
-                                <td colspan="7" class="text-center text-muted">لا {{ t('توجد') }} {{ t('Data_2') }}</td>
+                                <td colspan="7" class="text-center text-muted">{{ t('No_Data') }}</td>
                             </tr>
                         {% endif %}
                     </tbody>
@@ -213,7 +213,7 @@
                 backgroundColor: 'rgba(102, 126, 234, 0.1)',
                 tension: 0.4
             }, {
-                label: "{{ t('التبرعات') }}",
+                label: "{{ t('Donations') }}",
                 data: {{ monthly_donations_data|tojson }},
                 borderColor: '#f5576c',
                 backgroundColor: 'rgba(245, 87, 108, 0.1)',
@@ -231,7 +231,7 @@
     new Chart(distCtx, {
         type: 'pie',
         data: {
-            labels: ["{{ t('Purchases') }}", "{{ t('التبرعات') }}"],
+            labels: ["{{ t('Purchases') }}", "{{ t('Donations') }}"],
             datasets: [{
                 data: [{{ summary.total_purchases_amount|default(0) }}, {{ summary.total_donations_amount|default(0) }}],
                 backgroundColor: ['#667eea', '#f5576c']
@@ -244,7 +244,7 @@
     new Chart(pkgCtx, {
         type: 'doughnut',
         data: {
-            labels: ["{{ t('أساسية') }}", "{{ t('احترافية') }}", "{{ t('شركات') }}"],
+            labels: ["{{ t('Basic') }}", "{{ t('Professional') }}", "{{ t('Enterprise') }}"],
             datasets: [{
                 data: {{ package_stats|tojson }},
                 backgroundColor: ['#667eea', '#f5576c', '#28a745']
