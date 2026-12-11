@@ -538,8 +538,9 @@ function fetchCurrentExchangeRate() {
     url: {{ url_for("api.currency_rate", from_currency="__FROM__", to_currency="__TO__")|tojson }}.replace('__FROM__', {{ cheque.currency|tojson }}).replace('__TO__', {{ (tenant_default_currency or 'ILS')|tojson }}),
     method: 'GET',
     success: (data) => {
-      if (data.rate) {
-        $('#clearance_exchange_rate').val(data.rate.toFixed(6));
+      const payload = data && data.data ? data.data : data;
+      if (payload && payload.rate) {
+        $('#clearance_exchange_rate').val(Number(payload.rate).toFixed(6));
         calculateActualAmount();
       }
     },

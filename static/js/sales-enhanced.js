@@ -759,17 +759,18 @@ $("#currency").on("change", function () {
 	$.ajax({
 		url: `/api/currency-rate/${currency}/${window._FX_FALLBACK_BASE || "ILS"}`,
 		success: (data) => {
-			if (data.rate) {
-				serverExchangeRate = data.rate;
-				$rateInput.val(data.rate.toFixed(6));
-				$rateInput.data("server-rate", data.rate);
+			const payload = data && data.data ? data.data : data;
+			if (payload && payload.rate) {
+				serverExchangeRate = payload.rate;
+				$rateInput.val(Number(payload.rate).toFixed(6));
+				$rateInput.data("server-rate", payload.rate);
 				$rateInput.prop("readonly", false);
 				$rateInput.css("background-color", "#d4edda");
 				azad.showSuccess(
-					`✅ تم جلب سعر الصرف: 1 ${currency} = ${data.rate.toFixed(3)} ${window._FX_FALLBACK_BASE || "ILS"}`,
+					`✅ تم جلب سعر الصرف: 1 ${currency} = ${Number(payload.rate).toFixed(3)} ${window._FX_FALLBACK_BASE || "ILS"}`,
 				);
 				_fxRepriceAndAudit();
-			} else if (data.manual_input_required) {
+			} else if (payload && payload.manual_input_required) {
 				serverExchangeRate = null;
 				_lastFxValue = null;
 				$rateInput.val("");

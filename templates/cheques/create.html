@@ -311,8 +311,9 @@ $(() => {
       url: {{ url_for("api.currency_rate", from_currency="__FROM__", to_currency="__TO__")|tojson }}.replace('__FROM__', currency).replace('__TO__', TENANT_BASE_CURRENCY),
       method: 'GET',
       success: (data) => {
-        if (data && data.rate) {
-          $('input[name="exchange_rate"]').val(parseFloat(data.rate).toFixed(6));
+        const payload = data && data.data ? data.data : data;
+        if (payload && payload.rate) {
+          $('input[name="exchange_rate"]').val(parseFloat(payload.rate).toFixed(6));
         } else if (window.toastr) {
           toastr.warning({{ t('تعذر جلب سعر الصرف، يرجى إدخال القيمة يدوياً.')|tojson }});
         } else {

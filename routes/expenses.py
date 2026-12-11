@@ -52,6 +52,16 @@ def _resolve_transaction_rate(currency, user_rate=None):
     from utils.tenanting import get_active_tenant_id
 
     base = resolve_tenant_base_currency(tenant_id=get_active_tenant_id(current_user))
+    # The create form's rate field is read-only and defaults to 1.000000; a
+    # leftover 1 for a foreign currency means the lookup never landed, not a
+    # manual override — resolve a real rate instead of converting at parity.
+    if user_rate is not None and str(currency).upper() != str(base).upper():
+        try:
+            parsed_rate = Decimal(str(user_rate))
+        except Exception:
+            parsed_rate = None
+        if parsed_rate == Decimal("1"):
+            user_rate = None
     rate_info = ExchangeRateService.resolve_exchange_rate_for_transaction(
         currency,
         base,

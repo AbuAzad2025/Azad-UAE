@@ -47,6 +47,19 @@ def test_missing_rate_refuses_with_guidance(module_path):
         helper("USD")
 
 
+def test_expense_default_rate_one_is_not_a_manual_override():
+    """The expense form's read-only rate defaults to 1.000000; submitting a
+    foreign currency with that untouched default must not freeze parity."""
+    from routes.expenses import _resolve_transaction_rate
+
+    stack, mock_resolve = _patched(OK_RATE)
+    with stack:
+        rate = _resolve_transaction_rate("USD", user_rate=1.0)
+    assert rate == Decimal("3.300000")
+    _args, kwargs = mock_resolve.call_args
+    assert kwargs.get("user_rate") is None
+
+
 @pytest.mark.parametrize(
     "module_path",
     ["routes.expenses", "routes.cheques", "routes.payments"],

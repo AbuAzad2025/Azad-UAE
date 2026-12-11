@@ -580,8 +580,9 @@ $currency.on("change", function () {
 			url: `/api/currency-rate/${currency}/${TENANT_BASE_CURRENCY}`,
 
 			success: (data) => {
-				if (data.rate) {
-					$exchangeRate.val(data.rate.toFixed(6));
+				const payload = data && data.data ? data.data : data;
+				if (payload && payload.rate) {
+					$exchangeRate.val(Number(payload.rate).toFixed(6));
 
 					updateLineCosts();
 				} else {
