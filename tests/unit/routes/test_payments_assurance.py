@@ -152,6 +152,31 @@ class TestVoucherSubmitAssurance:
         _, kwargs = render.call_args
         assert kwargs["preselected_party_id"] == 99
 
+    def test_voucher_branch_from_form_for_tenant_wide_poster(self, payments_client):
+        """A branchless poster chooses the branch on the form; without it the
+        multi-branch tenant refuses the posting as ambiguous liquidity."""
+        customer = MagicMock(id=1, tenant_id=1)
+        branch = MagicMock(id=7, tenant_id=1, is_active=True)
+        with _payments_patches(customer=customer) as ctx:
+            ctx["session"].get.return_value = branch
+            with patch("routes.payments.get_active_tenant_id", return_value=1):
+                resp = payments_client.post(
+                    "/payments/voucher/submit",
+                    data={
+                        "direction": "incoming",
+                        "party_type": "customer",
+                        "party_id": "1",
+                        "amount": "10",
+                        "currency": "ILS",
+                        "payment_method": "cash",
+                        "branch_id": "7",
+                    },
+                    follow_redirects=False,
+                )
+        assert resp.status_code == 302
+        receipt_data = ctx["create_receipt"].call_args[0][0]
+        assert receipt_data["branch_id"] == 7
+
     def test_voucher_incoming_supplier_out_of_scope(self, payments_client):
         with _payments_patches(supplier=None):
             resp = payments_client.post(

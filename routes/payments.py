@@ -16,7 +16,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import select
 
 from extensions import db
-from models import Customer, Payment, Supplier
+from models import Branch, Customer, Payment, Supplier
 from models.receipt import Receipt
 from services.cheque_service import process_cheque_issue
 from services.currency_service import CurrencyService
@@ -727,6 +727,14 @@ def create_voucher():
 
     suppliers_data = [{"id": s.id, "name": s.name} for s in suppliers]
 
+    from utils.decorators import branch_scope_id
+
+    branches_query = tenant_query(Branch).filter_by(is_active=True)
+    scoped_branch_id = branch_scope_id()
+    if scoped_branch_id is not None:
+        branches_query = branches_query.filter_by(id=scoped_branch_id)
+    branches = branches_query.order_by(Branch.is_main.desc(), Branch.id.asc()).all()
+
     preselected_direction = request.args.get("direction", "incoming")
     preselected_party_type = request.args.get("party_type", "customer")
     preselected_party_id = request.args.get("party_id", type=int) or request.args.get("customer_id", type=int)
@@ -755,6 +763,7 @@ def create_voucher():
         preselected_exchange_rate=preselected_exchange_rate,
         preselected_return_id=preselected_return_id,
         idempotency_key=idempotency_key,
+        branches=branches,
     )
 
 
@@ -772,6 +781,19 @@ def create_voucher_submit():
         date_str = request.form.get("date")
         notes = request.form.get("notes")
         branch_id = _current_branch_id()
+        if branch_id is None:
+            # A tenant-wide poster (no branch scope) picks the branch on the
+            # form; multi-branch tenants have several cash drawers, so the
+            # posting cannot guess. Scoped posters keep their scope above.
+            requested_branch_id = request.form.get("branch_id", type=int)
+            if requested_branch_id:
+                requested_branch = db.session.get(Branch, requested_branch_id)
+                if (
+                    requested_branch
+                    and requested_branch.is_active
+                    and requested_branch.tenant_id == get_active_tenant_id(current_user)
+                ):
+                    branch_id = requested_branch.id
 
         try:
             default_currency = resolve_default_currency()
