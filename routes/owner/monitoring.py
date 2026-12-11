@@ -553,12 +553,15 @@ def export_business_audit_logs():
     from_date = (request.args.get("from_date") or "").strip()
     to_date = (request.args.get("to_date") or "").strip()
     tenant_id = request.args.get("tenant_id", type=int)
+    user_id = request.args.get("user", type=int)
 
     query = AuditLog.query
     if action:
         query = query.filter_by(action=action)
     if tenant_id:
         query = query.filter_by(tenant_id=tenant_id)
+    if user_id:
+        query = query.filter_by(user_id=user_id)
     if from_date:
         query = query.filter(AuditLog.created_at >= from_date)
     if to_date:
@@ -592,7 +595,13 @@ def export_business_audit_logs():
         changes={
             "actor_id": current_user.id,
             "count": len(rows),
-            "filters": {"action": action, "from_date": from_date, "to_date": to_date, "tenant_id": tenant_id},
+            "filters": {
+                "action": action,
+                "from_date": from_date,
+                "to_date": to_date,
+                "tenant_id": tenant_id,
+                "user_id": user_id,
+            },
         },
         severity="medium",
     )

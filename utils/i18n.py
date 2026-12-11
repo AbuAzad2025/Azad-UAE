@@ -809,6 +809,7 @@ TRANSLATIONS = {
     'Backup_Create_Error': {"ar": 'حدث خطأ أثناء إنشاء النسخة الاحتياطية', "en": 'An error occurred while creating the backup'},
     'View_All_Accounts_Balances_In_The_Selected_History': {"ar": 'عرض أرصدة جميع الحسابات في الفترة المحددة', "en": 'View all account balances in the selected period'},
     'Analyze_Due_Debts_On_Customers': {"ar": 'تحليل أعمار الديون المستحقة على العملاء', "en": 'Analyze the aging of debts due from customers'},
+    'Out_Of': {"ar": 'من أصل', "en": 'of'},
     "New_Shipment": {"ar": "إرسالية جديدة", "en": "New shipment"},
     "New_Shipment_From_Warehouse_To_Field": {
         "ar": "إرسالية جديدة — من مستودع إلى موقع بيع ميداني",

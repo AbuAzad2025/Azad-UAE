@@ -79,6 +79,62 @@ class TestOwnerPanelTemplateSmoke:
         resp = owner_client.get(route, follow_redirects=True)
         assert resp.status_code in (200, 404, 403), f"{route} returned {resp.status_code}"
 
+    def test_audit_logs_filter_by_user_renders(self, owner_client, sample_owner, db_session):
+        """Regression: posting the user filter crashed the audit page (500).
+
+        The template compared the selected user with
+        ``request.args.get('user', type=int)``; ``int`` is not a Jinja
+        global, so the render blew up with "'int' is undefined" as soon as
+        a ``user`` parameter was present. The user options are built from
+        the logs on the page, so seed one log row for the owner first.
+        The filter labels must also be tied to their selects.
+        """
+        import uuid
+
+        from models import AuditLog, Tenant
+
+        unique = uuid.uuid4().hex[:8]
+        tenant = Tenant(
+            name=f"Audit Probe {unique}",
+            name_ar="شركة التدقيق",
+            slug=f"audit-probe-{unique}",
+            email=f"audit-{unique}@example.com",
+            country="AE",
+            subscription_plan="basic",
+            is_active=True,
+        )
+        db_session.add(tenant)
+        db_session.commit()
+        db_session.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                user_id=sample_owner.id,
+                action="login",
+                table_name="users",
+                record_id=sample_owner.id,
+                ip_address="127.0.0.1",
+            )
+        )
+        db_session.commit()
+
+        resp = owner_client.get(f"/owner/audit-logs?user={sample_owner.id}&action=login")
+        assert resp.status_code == 200, f"the audit log page answered {resp.status_code}"
+        body = resp.get_data(as_text=True)
+        assert 'for="audit_action"' in body
+        assert 'id="audit_action"' in body
+        assert 'for="audit_user"' in body
+        assert 'id="audit_user"' in body
+
+        # The export must honour the same user filter the page was showing.
+        export = owner_client.get(f"/owner/audit-logs/export?user={sample_owner.id}&action=login")
+        assert export.status_code == 200, f"the audit export answered {export.status_code}"
+        csv_lines = export.get_data(as_text=True).lstrip("\ufeff").splitlines()
+        assert csv_lines[0].startswith("id,tenant_id,user_id,action")
+        data_rows = [line.split(",") for line in csv_lines[1:] if line.strip()]
+        assert data_rows, "the export carried no rows for the seeded login"
+        assert all(row[2] == str(sample_owner.id) for row in data_rows)
+        assert all(row[3] == "login" for row in data_rows)
+
 
 class TestTenantRouteTemplateSmoke:
     """Tenant-scoped routes — uses auth_client fixture (tenant user login)."""

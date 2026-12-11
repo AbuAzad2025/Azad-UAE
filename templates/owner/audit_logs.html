@@ -111,10 +111,10 @@
         <form class="needs-validation audit-filter-form" method="GET" action="{{ url_for('owner.audit_logs') }}">
           <div class="form-row">
             <div class="form-group col-md-4">
-              <label>
+              <label for="audit_action">
                 <i class="fas fa-tasks text-primary mr-1" aria-hidden="true"></i> {{ t('Operation') }}
               </label>
-              <select name="action" class="form-control" aria-label="action">
+              <select name="action" id="audit_action" class="form-control">
                 <option value="">{{ t('None') }}</option>
                 <option value="create" {{ 'selected' if request.args.get('action') == 'create' }}>{{ t('Create') }}</option>
                 <option value="update" {{ 'selected' if request.args.get('action') == 'update' }}>{{ t('Edit') }}</option>
@@ -127,16 +127,16 @@
             </div>
 
             <div class="form-group col-md-4">
-              <label>
+              <label for="audit_user">
                 <i class="fas fa-user text-success mr-1" aria-hidden="true"></i> {{ t('User') }}
               </label>
               {% set unique_users = [] %}
-              <select name="user" class="form-control" aria-label="user">
+              <select name="user" id="audit_user" class="form-control">
                 <option value="">{{ t('None') }}</option>
                 {% for log in logs|default([]) %}
                   {% if log.user and log.user.id not in unique_users %}
                     {% set _ = unique_users.append(log.user.id) %}
-                    <option value="{{ log.user.id }}" {{ 'selected' if request.args.get('user', type=int) == log.user.id }}>
+                    <option value="{{ log.user.id }}" {{ 'selected' if request.args.get('user')|int == log.user.id }}>
                       {{ log.user.username }}
                     </option>
                   {% endif %}
@@ -310,8 +310,8 @@
         <div class="d-flex justify-content-between align-items-center flex-wrap">
           <small class="text-muted mb-2 mb-sm-0">
             {{ t('Viewing_Range') }}
-            إلى {{ [pagination.per_page * pagination.page, pagination.total]|min }}
-            من أصل {{ pagination.total }} {{ t('Operation') }}</small>
+            {{ t('To') }} {{ [pagination.per_page * pagination.page, pagination.total]|min }}
+            {{ t('Out_Of') }} {{ pagination.total }} {{ t('Operation') }}</small>
           {% set endpoint = 'owner.audit_logs' %}
           {% include 'partials/flask_pagination.html' %}
         </div>
@@ -343,7 +343,7 @@ document.addEventListener('click', (e) => {
 function exportLogs() {
     let url = {{ url_for('owner.export_business_audit_logs')|tojson }};
     const params = new URLSearchParams(window.location.search);
-    ['action', 'from_date', 'to_date', 'tenant_id'].forEach((key) => {
+    ['action', 'user', 'from_date', 'to_date', 'tenant_id'].forEach((key) => {
         const value = params.get(key);
         if (value) url += (url.includes('?') ? '&' : '?') + key + '=' + encodeURIComponent(value);
     });

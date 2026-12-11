@@ -31,7 +31,7 @@
             <select name="category" class="form-control mr-2" data-action="submit-form" id="category">
                 <option value="">-- {{ t('All') }} --</option>
                 {% for category in categories %}
-                <option value="{{ category.id }}" {% if request.args.get('category', type=int) == category.id %}selected{% endif %}>
+                <option value="{{ category.id }}" {% if request.args.get('category')|int == category.id %}selected{% endif %}>
                     {{ category.name_ar or category.name }}
                 </option>
                 {% endfor %}
