@@ -83,6 +83,13 @@
           {# The page_title block may itself contain an <h1> (the dashboard
              does); wrapping it in one creates two sibling h1s on a page. #}
           <div class="m-0">{% block page_title %}{% endblock %}</div>
+          {% if request.blueprint == 'owner' and request.endpoint != 'owner.dashboard' %}
+          <div class="mt-2">
+            <a href="{{ url_for('owner.dashboard') }}" class="btn btn-outline-secondary">
+              <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ _('Back_To_Owner_Dashboard') }}
+            </a>
+          </div>
+          {% endif %}
         </div>
       </div>
 

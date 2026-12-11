@@ -4,13 +4,7 @@
 <div class="container-fluid">
   <div class="mb-3">
     {% if current_user.is_owner or (current_user.role and current_user.role.slug == 'developer') %}
-      <a href="{{ url_for('owner.dashboard') }}" class="btn btn-secondary">
-        <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ t('Back_To_Owner_Dashboard') }}
-      </a>
     {% else %}
-      <a href="{{ url_for('owner.dashboard') }}" class="btn btn-secondary">
-        <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ t('Back_To_Dashboard') }}
-      </a>
     {% endif %}
     <a href="{{ url_for('owner.list_backups') }}" class="btn btn-info">
       <i class="fas fa-archive" aria-hidden="true"></i> {{ t('Backups') }}

@@ -20,9 +20,6 @@
           <li class="breadcrumb-item"><a href="{{ url_for('owner.dashboard') }}">{{ t('Owner_Dashboard') }}</a></li>
           <li class="breadcrumb-item active">{{ t('Error_Log') }}</li>
         </ol>
-        <a href="{{ url_for('owner.dashboard') }}" class="btn btn-outline-secondary mr-2">
-          <i class="fas fa-arrow-right mr-1" aria-hidden="true"></i> {{ t('Back_To_Owner_Dashboard') }}
-        </a>
         <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#clearAllErrorsModal" title="{{ t('Clear_All_Errors') }}" aria-label="{{ t('Clear_All_Errors') }}">
           <i class="fas fa-trash-alt mr-1" aria-hidden="true"></i> {{ t('Clear_All') }}
         </button>
