@@ -325,12 +325,14 @@
         })
         .then(response => response.json())
         .then(data => {
-            if (data.success && data.card) {
+            const card = data && data.data ? data.data.card : data && data.card;
+            const decrypted = card && (card.decrypted || card);
+            if (data.success && decrypted && decrypted.card_number) {
                 const cardInfo = `
                     <div class="inline-form">
-                        <p><strong>{{ _('Card_Number') }}:</strong> ${escHtml(data.card.card_number)}</p>
-                        <p><strong>CVV:</strong> ${escHtml(data.card.cvv)}</p>
-                        <p><strong>{{ _('Expiry_Date') }}:</strong> ${escHtml(data.card.expiry)}</p>
+                        <p><strong>{{ _('Card_Number') }}:</strong> ${escHtml(decrypted.card_number)}</p>
+                        <p><strong>CVV:</strong> ${escHtml(decrypted.cvv)}</p>
+                        <p><strong>{{ _('Expiry_Date') }}:</strong> ${escHtml(decrypted.expiry)}</p>
                         <hr>
                         <p class="text-danger"><strong><i class="fas fa-exclamation-triangle" aria-hidden="true"></i> {{ _('Do_Not_Share_This_Info') }}</strong></p>
                     </div>
