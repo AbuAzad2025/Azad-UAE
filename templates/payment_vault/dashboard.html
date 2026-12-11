@@ -12,6 +12,9 @@
         </div>
     </div>
     <div>
+        <a href="{{ url_for('owner.dashboard') }}" class="btn btn-outline-secondary mr-2">
+            <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ _('Back_To_Owner_Dashboard') }}
+        </a>
         <form class="needs-validation inline-form" method="POST" action="{{ url_for('payment_vault.trigger_auto_approve') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
             <button type="submit" class="btn btn-success mr-2" data-action="confirm-submit" data-confirm-message="{{ _('Trigger auto-approve for oldest operations?') }}">

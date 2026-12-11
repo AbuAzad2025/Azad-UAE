@@ -8,9 +8,14 @@
         <h1 class="mb-0"><i class="fas fa-shopping-bag text-primary" aria-hidden="true"></i> {{ _('Purchases_2') }} {{ _('System') }}</h1>
         <p class="text-muted mb-0">{{ _('متابعة') }} {{ _('جميع') }} {{ _('عمليات') }} {{ _('Purchase') }} {{ _('الباقات') }} {{ _('وتفعيلها') }}</p>
     </div>
+    <div>
+    <a href="{{ url_for('owner.dashboard') }}" class="btn btn-outline-secondary mr-2">
+        <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ _('Back_To_Owner_Dashboard') }}
+    </a>
     <a href="{{ url_for('payment_vault.dashboard') }}" class="btn btn-secondary">
         <i class="fas fa-arrow-right" aria-hidden="true"></i> {{ _('العودة') }} {{ _('للوحة') }} {{ _('Control') }}
     </a>
+    </div>
 </div>
 {% endblock %}
 
