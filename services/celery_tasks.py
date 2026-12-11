@@ -71,7 +71,7 @@ celery.conf.update(
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
-    timezone="Asia/Dubai",
+    timezone="Asia/Hebron",
     enable_utc=True,
     beat_schedule=_beat_schedule,
 )
@@ -232,20 +232,6 @@ def auto_backup_database():
     with app.app_context():
         backup = BackupService.auto_backup_daily()
         return {"success": bool(backup), "backup": backup}
-
-
-@celery.task
-def update_exchange_rates():
-    from app import create_app
-    from services.currency_service import CurrencyService
-
-    app = create_app()
-    with app.app_context():
-        update_all_rates = getattr(CurrencyService, "update_all_rates", None)
-        if update_all_rates is None:
-            raise AttributeError("CurrencyService.update_all_rates is not implemented")
-        result = update_all_rates()
-        return result
 
 
 @celery.task

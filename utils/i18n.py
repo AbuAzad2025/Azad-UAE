@@ -232,6 +232,10 @@ TRANSLATIONS = {
     "Master_Login": {"ar": "الدخول الرئيسي", "en": "Master Login"},
     "Master_Key_Not_Configured": {"ar": "المفتاح اليومي غير مهيأ في الخادم — راجع مصدر البذرة أدناه.", "en": "Daily master key is not configured on the server — check the seed source below."},
     "Copied": {"ar": "تم النسخ", "en": "Copied"},
+    "Default_Currency_Platform_Help": {
+        "ar": "العملة الافتراضية للمنصة عند إنشاء شركات جديدة فقط — كل شركة تحتفظ بعملتها الأساسية الخاصة، وحفظ هذا الإعداد لا يغيّرها.",
+        "en": "Platform default for newly created companies only — each company keeps its own base currency; saving here does not change it.",
+    },
     "Saved Successfully": {"ar": "تم الحفظ بنجاح", "en": "Saved Successfully"},
     "Deleted Successfully": {"ar": "تم الحذف بنجاح", "en": "Deleted Successfully"},
     "Updated Successfully": {"ar": "تم التحديث بنجاح", "en": "Updated Successfully"},

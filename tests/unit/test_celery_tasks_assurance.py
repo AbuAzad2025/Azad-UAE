@@ -182,17 +182,6 @@ class TestCeleryMaintenanceTasks:
         result = auto_backup_database()
         assert result["success"] is True
 
-    def test_update_exchange_rates(self, mocker, mock_app_context):
-        fake_cs = MagicMock()
-        fake_cs.update_all_rates.return_value = {"updated": 3}
-        mocker.patch.dict(
-            "sys.modules",
-            {"services.currency_service": MagicMock(CurrencyService=fake_cs)},
-        )
-        from services.celery_tasks import update_exchange_rates
-
-        assert update_exchange_rates() == {"updated": 3}
-
     def test_train_neural_models(self, mocker, mock_app_context):
         mock_neural = MagicMock()
         mock_neural.train_all_models.return_value = {"models": 2}

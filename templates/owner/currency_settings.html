@@ -51,22 +51,7 @@
               <option value="{{ code }}" {{ 'selected' if (settings.default_currency|default('ILS')) == code }}>{{ label }}</option>
               {% endfor %}
             </select>
-          </div>
-
-          <div class="form-group">
-            <div class="custom-control custom-switch custom-switch-on-success">
-              <input type="checkbox"
-                     class="custom-control-input"
-                     id="auto_update"
-                     name="auto_update_rates"
-                     {% if settings.auto_update_rates|default(false) %}checked{% endif %}>
-              <label class="custom-control-label" for="auto_update">
-                {{ t('Auto_Update_Exchange_Rates') }}
-              </label>
-            </div>
-            <small class="form-text text-muted mt-2">
-              {{ t('Auto_Update_Exchange_Rates_Help') }}
-            </small>
+            <small class="form-text text-muted">{{ t('Default_Currency_Platform_Help') }}</small>
           </div>
 
           <button type="submit" class="btn btn-success">
@@ -75,6 +60,10 @@
         </form>
 
         <h5 class="mt-4 mb-3"><i class="fas fa-chart-line text-success" aria-hidden="true"></i> {{ t('Exchange_Rates') }}</h5>
+        <div class="form-group mb-2">
+          <label for="rateSearch" class="sr-only">{{ t('Search') }}</label>
+          <input type="search" id="rateSearch" class="form-control form-control-sm" placeholder="{{ t('Search') }}" autocomplete="off">
+        </div>
         <div class="table-responsive">
           <table class="table table-bordered table-hover">
             <thead class="thead-light">
@@ -104,4 +93,22 @@
     </div>
   </div>
 </section>
+{% endblock %}
+
+{% block extra_js %}
+{{ super() }}
+<script nonce="{{ csp_nonce() }}">
+(function () {
+  var input = document.getElementById('rateSearch');
+  if (!input) return;
+  input.addEventListener('input', function () {
+    var q = input.value.trim().toUpperCase();
+    document.querySelectorAll('.currency-settings-page tbody tr').forEach(function (row) {
+      var code = row.querySelector('td strong');
+      if (!code) return;
+      row.style.display = code.innerText.trim().toUpperCase().indexOf(q) === -1 ? 'none' : '';
+    });
+  });
+})();
+</script>
 {% endblock %}

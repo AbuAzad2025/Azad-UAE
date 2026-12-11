@@ -17,7 +17,7 @@ from routes.owner.shared import (
 from services.logging_core import LoggingCore
 from services.owner_ops_service import OwnerOpsService
 from utils.db_safety import atomic_transaction
-from utils.error_messages import ErrorCategory, ErrorMessages, refuse
+from utils.error_messages import BusinessRuleError, ErrorCategory, ErrorMessages, refuse
 from utils.helpers import save_uploaded_file
 from utils.invoice_profile import safe_website_url as _safe_website_url
 from utils.regional_defaults import FALLBACK_CURRENCY
@@ -1186,16 +1186,16 @@ def tax_settings():
                 tenant.zatca_phase2_enabled = request.form.get("zatca_phase2_enabled") == "on"
                 zatca_environment = (request.form.get("zatca_environment") or "sandbox").strip().lower()
                 if zatca_environment not in ("sandbox", "production"):
-                    raise ValueError(gettext("بيئة ZATCA غير صالحة."))
+                    raise BusinessRuleError(gettext("بيئة ZATCA غير صالحة."))
                 tenant.zatca_environment = zatca_environment
                 tenant.enable_ita_allocation = request.form.get("enable_ita_allocation") == "on"
                 environment = (request.form.get("ita_environment") or "sandbox").strip().lower()
                 if environment not in ("sandbox", "production"):
-                    raise ValueError(gettext("بيئة ITA غير صالحة."))
+                    raise BusinessRuleError(gettext("بيئة ITA غير صالحة."))
                 tenant.ita_environment = environment
                 threshold = request.form.get("ita_allocation_threshold", type=Decimal)
                 if threshold is None or threshold <= 0:
-                    raise ValueError(gettext("حد عدد التخصيص يجب أن يكون موجباً."))
+                    raise BusinessRuleError(gettext("حد عدد التخصيص يجب أن يكون موجباً."))
                 tenant.ita_allocation_threshold = threshold
                 tenant.enable_il_pension = request.form.get("enable_il_pension") == "on"
                 tenant.enable_zakat = request.form.get("enable_zakat") == "on"
@@ -1206,9 +1206,9 @@ def tax_settings():
                     try:
                         wht_value = Decimal(wht_raw)
                     except Exception:
-                        raise ValueError(gettext("نسبة ضريبة الاستقطاع يجب أن تكون رقمًا."))
+                        raise BusinessRuleError(gettext("نسبة ضريبة الاستقطاع يجب أن تكون رقمًا."))
                     if not wht_value.is_finite() or wht_value < Decimal("0") or wht_value > Decimal("100"):
-                        raise ValueError(gettext("نسبة ضريبة الاستقطاع يجب أن تكون بين 0 و 100."))
+                        raise BusinessRuleError(gettext("نسبة ضريبة الاستقطاع يجب أن تكون بين 0 و 100."))
                     tenant.wht_services_rate = wht_value
                 tenant.enable_import_duties = request.form.get("enable_import_duties") == "on"
                 tenant.enable_tax_categories = request.form.get("enable_tax_categories") == "on"
@@ -1222,7 +1222,7 @@ def tax_settings():
                 # refuse to enable it without both halves of the CSID stored.
                 secrets = _secret_state()
                 if tenant.zatca_phase2_enabled and not (secrets["zatca_private_key"] and secrets["zatca_certificate"]):
-                    raise ValueError(
+                    raise BusinessRuleError(
                         gettext("ZATCA Phase 2 يتطلب تخزين المفتاح الخاص والشهادة (CSID) — أدخلهما في هذا القسم أولاً.")
                     )
         except ValueError as exc:
@@ -1269,7 +1269,7 @@ def tax_settings():
                 if rate is None and tenant.enable_tax:
                     rate = float(standard)
                 if tenant.enable_tax and Decimal(str(rate or 0)) != standard:
-                    raise ValueError(
+                    raise BusinessRuleError(
                         gettext(
                             f"نسبة الضريبة يجب أن تكون نسبة الدولة المعيارية ({standard}%) ولا يمكن تعيين نسبة مخصصة"
                         )
@@ -1341,7 +1341,11 @@ def currency_settings():
             with atomic_transaction("currency_settings"):
                 settings = SystemSettings.get_current()
 
-                default_currency = request.form.get("default_currency", FALLBACK_CURRENCY)
+                default_currency = (request.form.get("default_currency") or FALLBACK_CURRENCY).strip().upper()
+                from models.currency import Currency
+
+                if not Currency.query.filter_by(code=default_currency, is_active=True).first():
+                    raise BusinessRuleError(gettext("عملة غير صالحة أو غير مفعّلة."))
                 # A tenant's base currency belongs to that tenant, not to the
                 # platform-wide default (P2). No tenant row is written here.
                 settings.default_currency = default_currency
