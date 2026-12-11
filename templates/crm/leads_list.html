@@ -67,7 +67,7 @@
                 <a href="{{ url_for('crm.lead_detail', lead_id=lead.id) }}" class="btn btn-sm btn-info" title="{{ t('View') }}" aria-label="{{ t('View') }}"><i class="fas fa-eye" aria-hidden="true"></i></a>
                 {% if current_user.has_permission('crm.manage') %}
                 <a href="{{ url_for('crm.edit_lead', lead_id=lead.id) }}" class="btn btn-sm btn-warning" title="{{ t('Edit') }}" aria-label="{{ t('Edit') }}"><i class="fas fa-edit" aria-hidden="true"></i></a>
-                <button type="button" class="btn btn-sm btn-danger" data-delete-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|tojson|forceescape }}" title="{{ t('Delete') }}" aria-label="{{ t('Delete') }}"><i class="fas fa-trash" aria-hidden="true"></i></button>
+                <button type="button" class="btn btn-sm btn-danger" data-delete-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|e }}" title="{{ t('Delete') }}" aria-label="{{ t('Delete') }}"><i class="fas fa-trash" aria-hidden="true"></i></button>
                 {% endif %}
               </td>
             </tr>

@@ -169,7 +169,7 @@
             </a>
             {% endif %}
             <button type="button" class="btn btn-danger" 
-                    data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|tojson|forceescape}}" 
+                    data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|e}}" 
                     title="{{ t('Delete') }}">
               <i class="fas fa-trash" aria-hidden="true"></i>
             </button>

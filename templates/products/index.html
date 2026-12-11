@@ -277,7 +277,7 @@
                   <i class="fas fa-edit" aria-hidden="true"></i>
                 </a>
                 <button type="button" class="btn btn-danger" 
-                        data-delete-item="{{product.id}}" data-item-type="products" data-item-name="{{product.name|tojson|forceescape}}" 
+                        data-delete-item="{{product.id}}" data-item-type="products" data-item-name="{{product.name|e}}" 
                         title="{{ t('Delete') }}">
                   <i class="fas fa-trash" aria-hidden="true"></i>
                 </button>

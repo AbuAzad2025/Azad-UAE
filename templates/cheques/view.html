@@ -290,7 +290,7 @@
 
         
         <button type="button" class="btn btn-danger btn-block" 
-                data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|tojson|forceescape}}">
+                data-delete-item="{{cheque.id}}" data-item-type="cheques" data-item-name="{{cheque.cheque_bank_number|e}}">
           <i class="fas fa-trash mr-2" aria-hidden="true"></i>{{ t('أرشفة') }}
         </button>
 

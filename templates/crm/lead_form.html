@@ -37,9 +37,9 @@
       </form>
       {% endif %}
       {% if current_user.has_permission('crm.manage') and not lead.is_active %}
-      <button type="button" class="btn btn-outline-success" data-restore-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|tojson|forceescape }}">{{ _('استعادة') }}</button>
+      <button type="button" class="btn btn-outline-success" data-restore-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|e }}">{{ _('استعادة') }}</button>
       {% endif %}
-      <button type="button" class="btn btn-danger" data-delete-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|tojson|forceescape }}">{{ t('Delete') }}</button>
+      <button type="button" class="btn btn-danger" data-delete-item="{{ lead.id }}" data-item-type="leads" data-item-name="{{ lead.name|e }}">{{ t('Delete') }}</button>
       <a href="{{ url_for('crm.leads_list') }}" class="btn btn-secondary">{{ t('عودة') }}</a>
       {% if activities is defined and activities %}
       <div class="card mt-4">

@@ -65,7 +65,7 @@
         <a href="{{ url_for('customers.edit', id=customer.id) }}" class="btn btn-warning btn-block"><i class="fas fa-edit" aria-hidden="true"></i> {{ t('Edit') }}</a>
         <a href="{{ url_for('customers.statement', id=customer.id) }}" class="btn btn-success btn-block"><i class="fas fa-file-alt" aria-hidden="true"></i> {{ t('كشف') }} {{ t('Account') }}</a>
         <button type="button" class="btn btn-danger btn-block" 
-                data-delete-item="{{customer.id}}" data-item-type="customers" data-item-name="{{customer.name|tojson|forceescape}}" data-redirect-url="{{url_for('customers.index')|tojson|forceescape}}">
+                data-delete-item="{{customer.id}}" data-item-type="customers" data-item-name="{{ customer.name|e }}" data-redirect-url="{{ url_for('customers.index') }}">
           <i class="fas fa-trash" aria-hidden="true"></i> {{ t('Delete') }}
         </button>
       </div>
