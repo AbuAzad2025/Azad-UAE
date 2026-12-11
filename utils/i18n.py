@@ -4028,9 +4028,9 @@ TRANSLATIONS = {
     "Net_Cash_Operating": {"ar": "صافي النقد من الأنشطة التشغيلية", "en": "Net Cash from Operating Activities"},
     "Net_Cash_Investing": {"ar": "صافي النقد من الأنشطة الاستثمارية", "en": "Net Cash from Investing Activities"},
     "Net_Cash_Financing": {"ar": "صافي النقد من الأنشطة التمويلية", "en": "Net Cash from Financing Activities"},
-    "Net_Cash_Change": {"ar": "صافي التغير في النقد:", "en": "Net Change in Cash:"},
-    "Cash_At_Start": {"ar": "النقد في بداية الفترة:", "en": "Cash at Start of Period:"},
-    "Cash_At_End": {"ar": "النقد في نهاية الفترة:", "en": "Cash at End of Period:"},
+    "Net_Cash_Change": {"ar": "صافي التغير في النقد", "en": "Net Change in Cash"},
+    "Cash_At_Start": {"ar": "النقد في بداية الفترة", "en": "Cash at Start of Period"},
+    "Cash_At_End": {"ar": "النقد في نهاية الفترة", "en": "Cash at End of Period"},
     "Chart_Analysis": {"ar": "التحليل البياني", "en": "Chart Analysis"},
     "Cash_Flow_Chart_Label": {"ar": "التدفق النقدي", "en": "Cash Flow"},
     # Manual entry
