@@ -22,6 +22,10 @@ class TransferService:
         to_wh = int(data["to_warehouse_id"])
         if from_wh == to_wh:
             raise ValueError(gettext("المستودعان يجب أن يكونا مختلفين."))
+        # A transfer with no lines moves nothing: it only consumes a document
+        # number and can be approved later as an empty stock document.
+        if not data.get("lines"):
+            raise ValueError(gettext("أضف بنداً واحداً على الأقل إلى التحويل."))
 
         t = WarehouseTransfer(
             tenant_id=tid,
