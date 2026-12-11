@@ -31,6 +31,26 @@ class TestBudgetApiCreate:
         assert data["message"] == "تم إنشاء الميزانية"
         assert data["errors"] is None
 
+    def test_missing_budget_redirects_instead_of_500(self, budget_client):
+        """Regression: detail/edit/actions called get_budget outside any try;
+        its documented ValueError for a missing id became a 500 (the variance
+        route already handled it). Every budget route now redirects to the
+        list with a warning instead."""
+        missing = ValueError("الميزانية غير موجودة.")
+        cases = [
+            ("get", "/budgets/99"),
+            ("get", "/budgets/99/edit"),
+            ("post", "/budgets/99/approve"),
+            ("post", "/budgets/99/activate"),
+            ("post", "/budgets/99/close"),
+            ("post", "/budgets/99/delete"),
+        ]
+        with patch("routes.budget.BudgetService.get_budget", side_effect=missing):
+            for method, path in cases:
+                resp = getattr(budget_client, method)(path, follow_redirects=False)
+                assert resp.status_code == 302, (method, path, resp.status_code)
+                assert "/budgets/" in resp.headers.get("Location", ""), (method, path)
+
     def test_api_create_validation_error(self, budget_client):
         with patch(
             "routes.budget.BudgetService.create_budget",

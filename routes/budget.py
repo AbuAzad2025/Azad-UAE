@@ -13,6 +13,21 @@ from utils.error_messages import safe_error
 budget_bp = Blueprint("budget", __name__, url_prefix="/budgets")
 
 
+def _budget_or_redirect(budget_id):
+    """Resolve a budget or send the user back to the list with a warning.
+
+    ``BudgetService.get_budget`` raises ValueError for a missing id (the
+    documented service behaviour); calling it outside a try turned every
+    stale link into a 500. The variance route already handled this — the
+    detail/edit/action routes now share the same guard.
+    """
+    try:
+        return BudgetService.get_budget(budget_id, None)
+    except ValueError:
+        flash(gettext("الميزانية غير موجودة."), "warning")
+        return None
+
+
 @budget_bp.route("/")
 @login_required
 @permission_required("view_ledger")
@@ -49,7 +64,9 @@ def create():
 @login_required
 @permission_required("view_ledger")
 def detail(budget_id):
-    budget = BudgetService.get_budget(budget_id, None)
+    budget = _budget_or_redirect(budget_id)
+    if budget is None:
+        return redirect(url_for("budget.index"))
     return render_template("financials/budget/detail.html", budget=budget)
 
 
@@ -57,7 +74,9 @@ def detail(budget_id):
 @login_required
 @permission_required("budget:create")
 def edit(budget_id):
-    budget = BudgetService.get_budget(budget_id, None)
+    budget = _budget_or_redirect(budget_id)
+    if budget is None:
+        return redirect(url_for("budget.index"))
     if request.method == "POST":
         try:
             data = _parse_budget_form(request.form)
@@ -74,7 +93,9 @@ def edit(budget_id):
 @login_required
 @permission_required("budget:approve")
 def approve(budget_id):
-    budget = BudgetService.get_budget(budget_id, None)
+    budget = _budget_or_redirect(budget_id)
+    if budget is None:
+        return redirect(url_for("budget.index"))
     try:
         with atomic_transaction("budget_approve"):
             BudgetService.approve_budget(budget, current_user)
@@ -88,7 +109,9 @@ def approve(budget_id):
 @login_required
 @permission_required("budget:approve")
 def activate(budget_id):
-    budget = BudgetService.get_budget(budget_id, None)
+    budget = _budget_or_redirect(budget_id)
+    if budget is None:
+        return redirect(url_for("budget.index"))
     try:
         with atomic_transaction("budget_activate"):
             BudgetService.activate_budget(budget)
@@ -102,7 +125,9 @@ def activate(budget_id):
 @login_required
 @permission_required("budget:approve")
 def close(budget_id):
-    budget = BudgetService.get_budget(budget_id, None)
+    budget = _budget_or_redirect(budget_id)
+    if budget is None:
+        return redirect(url_for("budget.index"))
     try:
         with atomic_transaction("budget_close"):
             BudgetService.close_budget(budget)
@@ -116,7 +141,9 @@ def close(budget_id):
 @login_required
 @permission_required("budget:create")
 def delete(budget_id):
-    budget = BudgetService.get_budget(budget_id, None)
+    budget = _budget_or_redirect(budget_id)
+    if budget is None:
+        return redirect(url_for("budget.index"))
     try:
         with atomic_transaction("budget_delete"):
             BudgetService.delete_budget(budget)
