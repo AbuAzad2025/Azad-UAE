@@ -229,8 +229,11 @@ class ProcurementService:
         return grn
 
     @classmethod
-    def three_way_match(cls, po_id, invoice_amount, invoice_currency="AED"):
+    def three_way_match(cls, po_id, invoice_amount, invoice_currency=None):
         tid = get_current_tenant_id()
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        invoice_currency = invoice_currency or resolve_tenant_base_currency(tenant_id=tid)
         po = PurchaseOrder.query.filter_by(id=po_id, tenant_id=tid).first()
         if not po:
             raise ValueError(gettext("طلب الشراء غير موجود."))

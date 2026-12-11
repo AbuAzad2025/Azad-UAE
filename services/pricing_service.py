@@ -64,9 +64,11 @@ class PricingService:
         }
 
     @staticmethod
-    def format_price(price, currency="AED"):
+    def format_price(price, currency=None):
         amount = Decimal(str(price))
         import utils.currency_utils as currency_utils
+
+        currency = currency or currency_utils.get_system_default_currency()
 
         formatter = getattr(currency_utils, "format_currency_value", None)
         if formatter is not None:

@@ -7,7 +7,7 @@ timezone literal. All values are deployment-configurable via environment:
     DEFAULT_CURRENCY      (default "ILS")
     DEFAULT_COUNTRY       (default "PS")
     DEFAULT_VAT_COUNTRY   (default: falls back to DEFAULT_COUNTRY)
-    DEFAULT_TIMEZONE      (default "Asia/Dubai")
+    DEFAULT_TIMEZONE      (default "Asia/Hebron")
 
 Historical note: the codebase previously scattered conflicting literals
 ("ILS"/"AED", "PS"/"AE", "Asia/Hebron"/"Asia/Dubai") across config.py,
@@ -34,4 +34,4 @@ def _env(key: str, default: str) -> str:
 FALLBACK_CURRENCY = _env("DEFAULT_CURRENCY", "ILS").upper()
 FALLBACK_COUNTRY = _env("DEFAULT_COUNTRY", "PS")
 FALLBACK_VAT_COUNTRY = _env("DEFAULT_VAT_COUNTRY", FALLBACK_COUNTRY).upper()
-FALLBACK_TIMEZONE = _env("DEFAULT_TIMEZONE", "Asia/Dubai")
+FALLBACK_TIMEZONE = _env("DEFAULT_TIMEZONE", "Asia/Hebron")

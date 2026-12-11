@@ -72,9 +72,12 @@ class ProductService:
             db.session.delete(product)
 
     @staticmethod
-    def create_price_tier(product_id: int, tier_code: str, price, currency: str = "AED", tenant_id: int | None = None):
+    def create_price_tier(product_id: int, tier_code: str, price, currency: str | None = None, tenant_id: int | None = None):
         """Create a price tier for a product. Returns the tier (not yet committed)."""
         from models import ProductPriceTier
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        currency = currency or resolve_tenant_base_currency(tenant_id=tenant_id)
 
         tier = ProductPriceTier(
             product_id=product_id,

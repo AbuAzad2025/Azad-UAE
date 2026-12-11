@@ -425,6 +425,9 @@ class BankReconciliationService:
         """
         from datetime import datetime
 
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        default_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
         count = 0
         for row in csv_rows:
             line = BankStatementLine(
@@ -435,7 +438,7 @@ class BankReconciliationService:
                 reference=row.get("reference", "")[:120],
                 description=row.get("description", "")[:255],
                 amount=Decimal(str(row.get("amount", 0))),
-                currency=row.get("currency", "AED"),
+                currency=row.get("currency") or default_currency,
                 raw_data=str(row),
             )
             db.session.add(line)

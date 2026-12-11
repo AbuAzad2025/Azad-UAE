@@ -26,7 +26,7 @@ from extensions import db
 from models import GLJournalEntry
 from services.gl_posting import GlPostingError, post_or_fail
 from services.gl_service import GLService
-from utils.currency_utils import convert_and_quantize_aed
+from utils.currency_utils import convert_and_quantize_aed, resolve_tenant_base_currency
 from utils.gl_reference_types import GLRef
 from utils.logger import log_financial
 
@@ -206,7 +206,7 @@ class MaintenanceGLService:
 
         # A receipt without an order has no order currency to inherit; the old
         # fallback dereferenced ``receipt.order`` (also None) and raised.
-        currency = order.currency if order is not None else "AED"
+        currency = order.currency if order is not None else resolve_tenant_base_currency()
         exchange_rate = order.exchange_rate if order is not None else Decimal("1")
 
         lines = [
@@ -280,7 +280,7 @@ class MaintenanceGLService:
 
         # A receipt without an order has no order currency to inherit; the old
         # fallback dereferenced ``receipt.order`` (also None) and raised.
-        currency = order.currency if order is not None else "AED"
+        currency = order.currency if order is not None else resolve_tenant_base_currency()
         exchange_rate = order.exchange_rate if order is not None else Decimal("1")
 
         entry = post_or_fail(
@@ -358,7 +358,7 @@ class MaintenanceGLService:
             receipt.payment_mode, tid, order.branch_id if order is not None else None
         )
         deposit_account = MaintenanceGLService._require_account("MAINTENANCE_DEPOSIT", tid, resolved_branch)
-        currency = order.currency if order is not None else "AED"
+        currency = order.currency if order is not None else resolve_tenant_base_currency()
         exchange_rate = order.exchange_rate if order is not None else Decimal("1")
 
         entry = post_or_fail(
@@ -464,7 +464,7 @@ class MaintenanceGLService:
             reference_type=GLRef.MAINTENANCE,
             reference_id=order.id,
             date=order.order_date,
-            currency=getattr(order, "base_currency", None) or "AED",
+            currency=getattr(order, "base_currency", None) or resolve_tenant_base_currency(tenant_id=getattr(order, "tenant_id", None)),
             exchange_rate=Decimal("1"),
             branch_id=resolved_branch,
             user_id=user_id,
@@ -664,7 +664,7 @@ class MaintenanceGLService:
         # and exchange rate would convert the base amount a second time and
         # overstate COGS and the inventory credit by the rate. Both cost legs
         # therefore post in base currency at rate 1.
-        base_currency = getattr(order, "base_currency", None) or "AED"
+        base_currency = getattr(order, "base_currency", None) or resolve_tenant_base_currency(tenant_id=getattr(order, "tenant_id", None))
         entry = post_or_fail(
             lines=[
                 {
@@ -756,7 +756,7 @@ class MaintenanceGLService:
             reference_type=GLRef.MAINTENANCE_RECEIPT,
             reference_id=receipt.id,
             date=receipt.receipt_date,
-            currency=order.currency if order is not None else "AED",
+            currency=order.currency if order is not None else resolve_tenant_base_currency(),
             exchange_rate=order.exchange_rate if order is not None else Decimal("1"),
             branch_id=resolved_branch,
             user_id=user_id,
@@ -852,7 +852,7 @@ class MaintenanceGLService:
             reference_type=GLRef.MAINTENANCE_RETURN,
             reference_id=maintenance_return.id,
             date=maintenance_return.return_date,
-            currency=order.currency if order is not None else "AED",
+            currency=order.currency if order is not None else resolve_tenant_base_currency(),
             exchange_rate=order.exchange_rate if order is not None else Decimal("1"),
             branch_id=branch_id,
             user_id=user_id,
@@ -892,7 +892,7 @@ class MaintenanceGLService:
                 # Same base-currency rail as the outgoing parts leg: the cost
                 # is already a base-currency MWAC amount, so converting it by
                 # the order's rate here would reverse more than was posted.
-                currency=(getattr(order, "base_currency", None) or "AED") if order is not None else "AED",
+                currency=(getattr(order, "base_currency", None) or resolve_tenant_base_currency(tenant_id=getattr(order, "tenant_id", None))) if order is not None else resolve_tenant_base_currency(tenant_id=tid),
                 exchange_rate=Decimal("1"),
                 branch_id=branch_id,
                 user_id=user_id,

@@ -656,12 +656,12 @@ class SaleService:
                     tenant_id=(sale.tenant_id if sale is not None else None),
                 )
 
-                # Validate payment amount (in AED)
+                # Validate payment amount (in base currency)
                 if payment_exchange_decimal <= Decimal("0") or paid_amount_aed < Decimal("0"):
                     raise ValueError(gettext("مبلغ الدفع لا يمكن أن يكون سالب"))
 
                 sale.paid_amount = paid_amount  # في عملة الفاتورة
-                sale.paid_amount_aed = paid_amount_aed  # محول للدرهم
+                sale.paid_amount_aed = paid_amount_aed  # محول لعملة الأساس
 
                 # Handle overpayment. Cash overpayment is change handed back
                 # at the till — never a customer credit.
@@ -675,7 +675,7 @@ class SaleService:
                         sale.paid_amount_aed = sale.amount_aed
                         payment_note = f"\n[باقي نقدي] أُعيد {overpayment} للزبون نقداً"
                     else:
-                        payment_note = f"\n[دفع زائد] مبلغ {overpayment} AED سُجّل كرصيد للزبون"
+                        payment_note = f"\n[دفع زائد] مبلغ {overpayment} {sale.base_currency or 'ILS'} سُجّل كرصيد للزبون"
                     sale.notes = (sale.notes or "") + payment_note
 
                 # Add payment currency info to notes if not default
@@ -785,7 +785,7 @@ class SaleService:
             overpayment_aed = Decimal("0")
             if paid_aed > sale.amount_aed:
                 overpayment_aed = paid_aed - sale.amount_aed
-                payment_note = f"\n[دفع زائد] مبلغ {overpayment_aed} AED سُجّل كرصيد للزبون"
+                payment_note = f"\n[دفع زائد] مبلغ {overpayment_aed} {sale.base_currency or 'ILS'} سُجّل كرصيد للزبون"
                 sale.notes = (sale.notes or "") + payment_note
 
             base_curr = resolve_tenant_base_currency(tenant_id=tenant_id)
@@ -1087,7 +1087,7 @@ class SaleService:
             checkout_payment_method="cash",
             amount=line_total,
             amount_aed=line_total,
-            currency="AED",
+            currency=resolve_tenant_base_currency(tenant_id=tenant_id),
             exchange_rate=fx_rate,
         )
         if tenant_id:
@@ -1342,7 +1342,7 @@ class SaleService:
             sale.notes = (sale.notes or "") + gettext(f"\n[باقي نقدي] أُعيد {excess_aed} نقداً — لا رصيد للزبون")
             return
         overpayment_amount = (excess_aed / chunk["exchange_rate"]).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-        payment_note = f"\n[دفع زائد] مبلغ {excess_aed} AED سُجّل كرصيد للزبون"
+        payment_note = f"\n[دفع زائد] مبلغ {excess_aed} {sale.base_currency or 'ILS'} سُجّل كرصيد للزبون"
         sale.notes = (sale.notes or "") + payment_note
 
         from models import Payment

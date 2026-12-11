@@ -38,7 +38,7 @@ from models import (
 from services.document_sequence_service import DocumentSequenceService
 from services.maintenance_gl_service import MaintenanceGLService
 from services.stock_service import StockService, _safe_for_update
-from utils.currency_utils import convert_and_quantize_aed
+from utils.currency_utils import convert_and_quantize_aed, resolve_tenant_base_currency
 from utils.gl_reference_types import GLRef
 from utils.logger import log_financial
 from utils.tax_settings import normalize_tax_rate
@@ -151,7 +151,7 @@ class MaintenancePurchaseService:
         tenant_currency = currency
         if not tenant_currency:
             tenant = tenant_query(Tenant).filter_by(id=tid).first()
-            tenant_currency = (tenant.default_currency if tenant else None) or "AED"
+            tenant_currency = (tenant.default_currency if tenant else None) or resolve_tenant_base_currency(tenant_id=tid)
 
         order = MaintenancePurchaseOrder(
             tenant_id=tid,
@@ -163,7 +163,7 @@ class MaintenancePurchaseService:
             order_date=datetime.now(UTC),
             status=MaintenancePurchaseOrderStatus.DRAFT,
             tax_rate=rate,
-            currency=(tenant_currency or "AED").strip().upper()[:3],
+            currency=(tenant_currency or resolve_tenant_base_currency(tenant_id=tid)).strip().upper()[:3],
             exchange_rate=Decimal(str(exchange_rate if exchange_rate is not None else 1)),
             notes=notes,
         )
@@ -355,7 +355,7 @@ class MaintenancePurchaseService:
                 supplier.apply_purchase(
                     convert_and_quantize_aed(
                         order.total_amount or 0,
-                        order.currency or "AED",
+                        order.currency or resolve_tenant_base_currency(tenant_id=tid),
                         order.exchange_rate or 1,
                         tenant_id=tid,
                     )

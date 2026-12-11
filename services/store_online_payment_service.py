@@ -84,7 +84,12 @@ class StoreOnlinePaymentService:
             raise ValueError(gettext("يوجد دفع إلكتروني قائم لهذا الطلب."))
         amount_aed = float(Decimal(str(sale.amount_aed or 0)))
         if amount_aed < 1:
-            raise ValueError(gettext("الحد الأدنى للدفع الإلكتروني 1 AED."))
+            raise ValueError(
+                gettext(
+                    "الحد الأدنى للدفع الإلكتروني 1 %(currency)s.",
+                    currency=getattr(sale, "base_currency", None) or getattr(sale, "currency", None) or "ILS",
+                )
+            )
         amount = float(Decimal(str(sale.total_amount or 0)))
 
         # Reserve a durable, tenant-scoped idempotency key BEFORE calling the

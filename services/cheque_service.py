@@ -32,7 +32,7 @@ class ChequeService:
         bank_branch: str = "",
         account_number: str = "",
         amount=None,
-        currency: str = "AED",
+        currency: str | None = None,
         exchange_rate=None,
         issue_date=None,
         due_date=None,
@@ -52,6 +52,9 @@ class ChequeService:
         """Create a new cheque. Returns the created cheque (not yet committed)."""
         from models import Cheque
         from services.cheque_service import calculate_amount_aed
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        currency = currency or resolve_tenant_base_currency(tenant_id=tenant_id)
 
         cheque = Cheque(
             cheque_number=cheque_number,

@@ -192,7 +192,7 @@ def post_sale_commissions(sale):
 
     # Dynamic currency: use sale's exchange rate and base currency
     exchange_rate = Decimal(str(sale.exchange_rate)) if sale.exchange_rate else Decimal("1")
-    base_currency = getattr(sale, "currency", "AED")
+    base_currency = getattr(sale, "base_currency", None) or getattr(sale, "currency", None)
     try:
         from utils.currency_utils import resolve_tenant_base_currency
 

@@ -22,7 +22,7 @@ class CustomerService:
         address: str | None = None,
         email: str | None = None,
         tax_number: str | None = None,
-        preferred_currency: str = "AED",
+        preferred_currency: str | None = None,
         customer_type: str = "individual",
         is_active: bool = True,
         notes: str | None = None,
@@ -30,6 +30,9 @@ class CustomerService:
     ):
         """Create a new customer. Returns the created customer (not yet committed)."""
         from models.customer import Customer
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        preferred_currency = preferred_currency or resolve_tenant_base_currency(tenant_id=tenant_id)
 
         customer = Customer(
             name=name,

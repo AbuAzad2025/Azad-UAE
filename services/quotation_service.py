@@ -75,6 +75,9 @@ class QuotationService:
     @classmethod
     def create_quotation(cls, data, user):
         tid = cls._tid(user)
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        _tenant_base = resolve_tenant_base_currency(tenant_id=tid)
         q = Quotation(
             tenant_id=tid,
             quotation_number=generate_number("QT", Quotation, "quotation_number", tenant_id=tid),
@@ -90,9 +93,9 @@ class QuotationService:
             status="draft",
             notes=data.get("notes"),
             terms=data.get("terms"),
-            currency=data.get("currency", "AED"),
+            currency=data.get("currency") or _tenant_base,
             exchange_rate=cls._decimal(data.get("exchange_rate"), "1", field="exchange_rate"),
-            base_currency=data.get("base_currency", "AED"),
+            base_currency=data.get("base_currency") or _tenant_base,
             prices_include_vat=bool(data.get("prices_include_vat")),
             created_by=user.id,
         )

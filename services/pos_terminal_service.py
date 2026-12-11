@@ -51,8 +51,8 @@ def terminal_status(provider: str = PROVIDER_STRIPE_TERMINAL) -> dict:
     return {"provider": provider, "configured": is_configured(provider)}
 
 
-def amount_to_minor_units(amount, currency: str = "AED") -> int:
-    """Exact minor-unit conversion (AED fils): quantize then scale."""
+def amount_to_minor_units(amount, currency: str = "ILS") -> int:
+    """Exact minor-unit conversion: quantize then scale by 100."""
     value = Decimal(str(amount or "0")).quantize(_MINOR_UNIT_QUANTUM, rounding=ROUND_HALF_UP)
     if value <= 0:
         raise PosTerminalError(gettext("المبلغ يجب أن يكون أكبر من صفر."))
@@ -94,15 +94,18 @@ def create_connection_token() -> str:
 def create_terminal_payment_intent(
     amount,
     *,
-    currency: str = "AED",
+    currency: str | None = None,
     tenant_id: int | None = None,
     sale_reference: str | None = None,
 ) -> dict:
     """Create a card_present PaymentIntent ready for reader collection."""
+    from utils.currency_utils import resolve_tenant_base_currency
+
+    currency = currency or resolve_tenant_base_currency(tenant_id=tenant_id)
     minor = amount_to_minor_units(amount, currency)
     params = {
         "amount": str(minor),
-        "currency": (currency or "AED").lower(),
+        "currency": currency.lower(),
         "capture_method": "automatic",
         "payment_method_types[]": "card_present",
     }

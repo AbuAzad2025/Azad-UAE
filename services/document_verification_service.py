@@ -10,6 +10,7 @@ import logging
 from flask_login import current_user
 
 from extensions import db
+from utils.currency_utils import get_system_default_currency
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ class DocumentVerificationService:
             getattr(document, "id", "")
         )
         float(getattr(document, "total_amount", None) or getattr(document, "amount", None) or 0)
-        getattr(document, "currency", None) or (tenant.default_currency if tenant else "AED")
+        getattr(document, "currency", None) or (tenant.default_currency if tenant else get_system_default_currency())
         qr_data = verification_url
 
         return qr_data

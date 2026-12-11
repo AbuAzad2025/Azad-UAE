@@ -1208,7 +1208,9 @@ class PayrollService:
         """Employees with bank details joined to their payroll transaction
         for the given period — single bulk query (fixes per-employee N+1)."""
         from models import Employee, PayrollTransaction
+        from utils.currency_utils import resolve_tenant_base_currency
 
+        default_currency = resolve_tenant_base_currency(tenant_id=tenant_id)
         rows = (
             db.session.query(Employee, PayrollTransaction)
             .join(
@@ -1238,7 +1240,7 @@ class PayrollService:
                     "basic_salary": str(txn.basic_amount),
                     "allowances": str(txn.allowances),
                     "net_salary": str(txn.net_salary),
-                    "currency": emp.currency or "AED",
+                    "currency": emp.currency or default_currency,
                     "payment_date": txn.payment_date.isoformat() if txn.payment_date else "",
                 }
             )

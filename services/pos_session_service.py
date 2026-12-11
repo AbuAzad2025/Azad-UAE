@@ -18,14 +18,16 @@ class PosSessionService:
         sale,
         payment_data=None,
         payments_data=None,
-        payment_currency="AED",
+        payment_currency=None,
         payment_exchange_rate=1,
         tenant_id=None,
     ):
         """Update session totals after a sale."""
         from decimal import Decimal
 
-        from utils.currency_utils import convert_and_quantize_aed
+        from utils.currency_utils import convert_and_quantize_aed, resolve_tenant_base_currency
+
+        payment_currency = payment_currency or resolve_tenant_base_currency(tenant_id=tenant_id)
 
         session.total_sales = Decimal(str(session.total_sales or 0)) + Decimal(str(sale.total_amount or 0))
         if payment_data and payment_data.get("payment_method") == "cash":
@@ -69,11 +71,11 @@ def _accumulate_session_tender_atomic(session, tender_chunk, tenant_id=None):
     from decimal import Decimal
 
     from models.pos_session import PosSession
-    from utils.currency_utils import convert_and_quantize_aed
+    from utils.currency_utils import convert_and_quantize_aed, resolve_tenant_base_currency
 
     method = tender_chunk.get("payment_method", "cash")
     amount = Decimal(str(tender_chunk.get("amount", 0)))
-    currency = tender_chunk.get("currency", "AED")
+    currency = tender_chunk.get("currency") or resolve_tenant_base_currency(tenant_id=tenant_id)
     rate = Decimal(str(tender_chunk.get("exchange_rate", 1)))
     amount_aed = convert_and_quantize_aed(amount, currency, rate, tenant_id=tenant_id)
 

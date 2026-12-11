@@ -1283,7 +1283,9 @@ class PaymentService:
             if remaining <= 0:
                 raise ValueError(gettext("تم استرداد هذا المرتجع بالكامل"))
             if refund_aed > remaining:
-                raise ValueError(gettext(f"مبلغ الاسترداد يتجاوز المتبقي من المرتجع ({remaining} AED)"))
+                raise ValueError(
+                    gettext(f"مبلغ الاسترداد يتجاوز المتبقي من المرتجع ({remaining} {getattr(linked, 'base_currency', None) or 'ILS'})")
+                )
 
         # A tenant-wide poster has no branch, but the liquidity account is
         # branch-scoped: stamp the drawer's branch so the entry is accepted

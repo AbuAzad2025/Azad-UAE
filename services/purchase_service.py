@@ -120,7 +120,7 @@ class PurchaseService:
             supplier_data: Dict containing supplier_id or name/phone/email
             lines_data: List of dicts [{'product_id': int, 'quantity': float, 'unit_cost': float, 'discount_percent': float}]
             warehouse_id: ID of the warehouse to add stock to
-            currency: Currency code (default 'AED')
+            currency: Currency code (default: tenant base currency)
             user_exchange_rate: Optional manual exchange rate
             discount_amount: Total discount amount
             tax_rate: Tax percentage, or None for the tenant/country statutory default
@@ -927,6 +927,7 @@ class PurchaseService:
         half entry.
         """
         from models import Purchase, PurchaseLine, Warehouse
+        from utils.currency_utils import resolve_tenant_base_currency
 
         wh = Warehouse.query.filter_by(tenant_id=tenant_id, is_active=True).first() if tenant_id else None
         # Never fall back to a global lookup once a tenant is scoped — that
@@ -948,7 +949,7 @@ class PurchaseService:
             total_amount=line_total,
             amount=line_total,
             amount_aed=line_total,
-            currency="AED",
+            currency=resolve_tenant_base_currency(tenant_id=tenant_id),
             exchange_rate=1,
             user_id=user_id,
         )

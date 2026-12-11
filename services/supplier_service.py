@@ -31,7 +31,7 @@ class SupplierService:
         rating=None,
         credit_limit: float = 0,
         payment_terms_days: int = 30,
-        preferred_currency: str = "AED",
+        preferred_currency: str | None = None,
         total_purchases_aed=None,
         total_paid_aed=None,
         notes: str = "",
@@ -42,6 +42,9 @@ class SupplierService:
     ):
         """Create a new supplier. Returns the created supplier (not yet committed)."""
         from models import Supplier
+        from utils.currency_utils import resolve_tenant_base_currency
+
+        preferred_currency = preferred_currency or resolve_tenant_base_currency(tenant_id=tenant_id)
 
         supplier = Supplier(
             name=name,
@@ -236,12 +239,12 @@ class SupplierService:
     @staticmethod
     def maintenance_purchase_base_amount(order) -> float:
         """A maintenance order's gross payable in the tenant's base currency."""
-        from utils.currency_utils import convert_and_quantize_aed
+        from utils.currency_utils import convert_and_quantize_aed, resolve_tenant_base_currency
 
         return float(
             convert_and_quantize_aed(
                 order.total_amount or 0,
-                order.currency or "AED",
+                order.currency or resolve_tenant_base_currency(tenant_id=order.tenant_id),
                 order.exchange_rate or 1,
                 tenant_id=order.tenant_id,
             )

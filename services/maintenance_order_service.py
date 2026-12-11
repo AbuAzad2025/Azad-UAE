@@ -106,11 +106,13 @@ def _deliver_notification(title, message, *, notification_type: str, data: dict)
 
 def _customer_base_amount(order, amount, tenant_id: int) -> Decimal:
     """Convert a maintenance money amount into the customer's base currency."""
+    from utils.currency_utils import resolve_tenant_base_currency
+
     return convert_and_quantize_aed(
         amount,
-        getattr(order, "currency", None) or "AED",
+        getattr(order, "currency", None) or resolve_tenant_base_currency(tenant_id=tenant_id),
         getattr(order, "exchange_rate", None) or Decimal("1"),
-        base_currency=getattr(order, "base_currency", None) or "AED",
+        base_currency=getattr(order, "base_currency", None) or resolve_tenant_base_currency(tenant_id=tenant_id),
         tenant_id=tenant_id,
     )
 

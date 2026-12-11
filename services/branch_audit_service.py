@@ -30,6 +30,8 @@ def ensure_branch_liquidity_account(connection, branch, parent_code, liquidity_k
         text("SELECT id FROM gl_accounts WHERE tenant_id = :tenant_id AND code = :code LIMIT 1"),
         {"tenant_id": branch.tenant_id, "code": code},
     ).fetchone()
+    from utils.currency_utils import resolve_tenant_base_currency
+
     params = {
         "tenant_id": branch.tenant_id,
         "code": code,
@@ -38,12 +40,13 @@ def ensure_branch_liquidity_account(connection, branch, parent_code, liquidity_k
         "parent_id": parent[0],
         "branch_id": branch.id,
         "liquidity_kind": liquidity_kind,
+        "currency": resolve_tenant_base_currency(tenant_id=branch.tenant_id),
     }
     if existing:
         connection.execute(
             text("""
                 UPDATE gl_accounts SET name = :name, name_ar = :name_ar, parent_id = :parent_id,
-                branch_id = :branch_id, type = 'asset', currency = 'AED', is_active = TRUE,
+                branch_id = :branch_id, type = 'asset', currency = :currency, is_active = TRUE,
                 is_header = FALSE, level = 3, liquidity_kind = :liquidity_kind,
                 is_default_liquidity = TRUE, updated_at = CURRENT_TIMESTAMP
                 WHERE id = :id
@@ -57,7 +60,7 @@ def ensure_branch_liquidity_account(connection, branch, parent_code, liquidity_k
                 type, currency, is_active, is_header, level, liquidity_kind, is_default_liquidity,
                 is_reconcile, created_at, updated_at)
             VALUES (:tenant_id, :code, :name, :name_ar, :parent_id, :branch_id,
-                'asset', 'AED', TRUE, FALSE, 3, :liquidity_kind, TRUE,
+                'asset', :currency, TRUE, FALSE, 3, :liquidity_kind, TRUE,
                 FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         """),
         params,

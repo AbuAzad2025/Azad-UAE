@@ -710,7 +710,7 @@ def close_pos_session(session: PosSession, closing_cash: Decimal, notes: str | N
     return session
 
 
-# Banknote ladders per currency for POS fast-cash keys. The AED set is the
+# Banknote ladders per currency for POS fast-cash keys. The ILS set is the
 # fallback for any unlisted currency.
 FAST_CASH_DENOMINATIONS: dict[str, tuple[int, ...]] = {
     "AED": (5, 10, 20, 50, 100, 200, 500, 1000),
@@ -726,7 +726,7 @@ FAST_CASH_DENOMINATIONS: dict[str, tuple[int, ...]] = {
     "OMR": (1, 5, 10, 20, 50),
     "GBP": (5, 10, 20, 50),
 }
-_FAST_CASH_DEFAULT = FAST_CASH_DENOMINATIONS["AED"]
+_FAST_CASH_DEFAULT = FAST_CASH_DENOMINATIONS["ILS"]
 
 
 def compute_fast_cash_options(total, currency: str | None = None, max_options: int = 7) -> list[dict]:

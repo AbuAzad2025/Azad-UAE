@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from extensions import db
+from utils.currency_utils import context_aware_default_currency
 
 if TYPE_CHECKING:
     pass
@@ -137,9 +138,9 @@ class MaintenanceOrder(db.Model):
     # settle the credit.
     refunded_amount = db.Column(db.Numeric(15, 3), default=0)  # مبلغ مسترد للعميل
 
-    currency = db.Column(db.String(3), default="AED", nullable=False)
+    currency = db.Column(db.String(3), default=context_aware_default_currency, nullable=False)
     exchange_rate = db.Column(db.Numeric(15, 6), default=1)
-    base_currency = db.Column(db.String(3), default="AED", nullable=False)
+    base_currency = db.Column(db.String(3), default=context_aware_default_currency, nullable=False)
     amount_aed = db.Column(db.Numeric(15, 3), nullable=False, default=0)
     paid_amount_aed = db.Column(db.Numeric(15, 3), default=0)
     balance_due_aed = db.Column(db.Numeric(15, 3), default=0)
@@ -639,9 +640,9 @@ class MaintenanceInvoice(db.Model):
     paid_amount = db.Column(db.Numeric(15, 3), default=0)
     balance_due = db.Column(db.Numeric(15, 3), default=0)
 
-    currency = db.Column(db.String(3), default="AED", nullable=False)
+    currency = db.Column(db.String(3), default=context_aware_default_currency, nullable=False)
     exchange_rate = db.Column(db.Numeric(15, 6), default=1)
-    base_currency = db.Column(db.String(3), default="AED", nullable=False)
+    base_currency = db.Column(db.String(3), default=context_aware_default_currency, nullable=False)
     amount_aed = db.Column(db.Numeric(15, 3), nullable=False, default=0)
     paid_amount_aed = db.Column(db.Numeric(15, 3), default=0)
     balance_due_aed = db.Column(db.Numeric(15, 3), default=0)
@@ -1103,7 +1104,7 @@ class MaintenancePurchaseOrder(db.Model):
     # recoverable, so it is posted to the input-tax account and never
     # capitalised into the stock.
     taxable_amount = db.Column(db.Numeric(15, 3), default=0)
-    currency = db.Column(db.String(3), default="AED")
+    currency = db.Column(db.String(3), default=context_aware_default_currency)
     exchange_rate = db.Column(db.Numeric(18, 6), default=1)
 
     received_at = db.Column(db.DateTime(timezone=True))
