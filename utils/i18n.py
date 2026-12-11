@@ -232,6 +232,10 @@ TRANSLATIONS = {
     "Master_Login": {"ar": "الدخول الرئيسي", "en": "Master Login"},
     "Master_Key_Not_Configured": {"ar": "المفتاح اليومي غير مهيأ في الخادم — راجع مصدر البذرة أدناه.", "en": "Daily master key is not configured on the server — check the seed source below."},
     "Copied": {"ar": "تم النسخ", "en": "Copied"},
+    "Stored_Leave_Blank_To_Keep": {"ar": "محفوظة — اترك الحقل فارغاً للإبقاء على القيمة الحالية", "en": "Saved — leave blank to keep the current value"},
+    "SMTP_Server": {"ar": "خادم SMTP", "en": "SMTP Server"},
+    "SMTP_Port": {"ar": "منفذ SMTP", "en": "SMTP Port"},
+    "From_Email": {"ar": "بريد المُرسل", "en": "From Email"},
     "Default_Currency_Platform_Help": {
         "ar": "العملة الافتراضية للمنصة عند إنشاء شركات جديدة فقط — كل شركة تحتفظ بعملتها الأساسية الخاصة، وحفظ هذا الإعداد لا يغيّرها.",
         "en": "Platform default for newly created companies only — each company keeps its own base currency; saving here does not change it.",

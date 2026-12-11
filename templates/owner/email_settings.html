@@ -19,15 +19,15 @@
       <form class="needs-validation" method="post" action="">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
         <div class="row">
-          <div class="col-md-6"><div class="form-group"><label for="smtp_server">SMTP Server</label><input type="text" name="smtp_server" id="smtp_server" class="form-control" value="{{ settings.smtp_server|default('') }}" placeholder="smtp.gmail.com"></div></div>
-          <div class="col-md-6"><div class="form-group"><label for="smtp_port">SMTP Port</label><input type="number" name="smtp_port" id="smtp_port" class="form-control" value="{{ settings.smtp_port|default(587) }}"></div></div>
+          <div class="col-md-6"><div class="form-group"><label for="smtp_server">{{ t('SMTP_Server') }}</label><input type="text" name="smtp_server" id="smtp_server" class="form-control" value="{{ settings.smtp_server|default('') }}" placeholder="smtp.gmail.com"></div></div>
+          <div class="col-md-6"><div class="form-group"><label for="smtp_port">{{ t('SMTP_Port') }}</label><input type="number" name="smtp_port" id="smtp_port" class="form-control" value="{{ settings.smtp_port|default(587) }}" min="1" max="65535"></div></div>
         </div>
         <div class="row">
-          <div class="col-md-6"><div class="form-group"><label for="smtp_username">Username</label><input type="text" name="smtp_username" id="smtp_username" class="form-control" value="{{ settings.smtp_username|default('') }}" minlength="2" maxlength="100"></div></div>
-          <div class="col-md-6"><div class="form-group"><label for="smtp_password">Password</label><input type="password" name="smtp_password" id="smtp_password" class="form-control" value="{{ settings.smtp_password|default('') }}" minlength="6"></div></div>
+          <div class="col-md-6"><div class="form-group"><label for="smtp_username">{{ t('Username') }}</label><input type="text" name="smtp_username" id="smtp_username" class="form-control" value="{{ settings.smtp_username|default('') }}" minlength="2" maxlength="100"></div></div>
+          <div class="col-md-6"><div class="form-group"><label for="smtp_password">{{ t('Password') }}</label><input type="password" name="smtp_password" id="smtp_password" class="form-control" placeholder="••••••••" autocomplete="new-password">{% if settings.smtp_password %}<small class="form-text text-muted">{{ t('Stored_Leave_Blank_To_Keep') }}</small>{% endif %}</div></div>
         </div>
         <div class="row">
-          <div class="col-md-6"><div class="form-group"><label for="email_from">From Email</label><input type="email" name="email_from" id="email_from" class="form-control" value="{{ settings.email_from|default('') }}"></div></div>
+          <div class="col-md-6"><div class="form-group"><label for="email_from">{{ t('From_Email') }}</label><input type="email" name="email_from" id="email_from" class="form-control" value="{{ settings.email_from|default('') }}"></div></div>
           <div class="col-md-6"><div class="form-group"><div class="custom-control custom-switch mt-4"><input type="checkbox" class="custom-control-input" id="use_tls" name="smtp_use_tls" {% if settings.smtp_use_tls|default(false) %}checked{% endif %} aria-label="smtp use tls"><label class="custom-control-label" for="use_tls">{{ t('Use_TLS') }}</label></div></div></div>
         </div>
         <button type="submit" class="btn btn-success"><i class="fas fa-save" aria-hidden="true"></i> {{ t('Save') }}</button>

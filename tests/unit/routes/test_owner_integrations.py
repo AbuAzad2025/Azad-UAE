@@ -66,6 +66,17 @@ def _mock_config_lookup(mocker, row):
     )
 
 
+@pytest.fixture(autouse=True)
+def _clean_email_integration_row(db_session):
+    """Other settings tests mirror a disabled email row into the shared test
+    DB; is_enabled() reads the real table, so start from no row (allowed)."""
+    from models.integration_settings import IntegrationSettings
+
+    db_session.query(IntegrationSettings).filter_by(service_name="email").delete()
+    db_session.commit()
+    yield
+
+
 class TestOwnerGuardContract:
     def test_anonymous_gets_404(self, client):
         assert client.post("/owner/integrations/test/email").status_code == 404

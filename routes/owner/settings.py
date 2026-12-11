@@ -118,6 +118,40 @@ def _safe_css_color(value: object, default: str) -> str:
     return text if _HEX_COLOR_RE.fullmatch(text) else default
 
 
+def _apply_smtp_to_flask_mail(config: dict) -> None:
+    """Push saved SMTP values into the live flask_mail configuration.
+
+    Flask-Mail otherwise reads only MAIL_* env vars captured at boot, so
+    SMTP settings saved from either owner page never reached the actual
+    send path. Flask-Mail builds its connection from app.config on each
+    send, so updating the config here takes effect immediately.
+    """
+    try:
+        app = current_app._get_current_object()
+        try:
+            port = int(config.get("smtp_port") or 587)
+        except (TypeError, ValueError):
+            port = 587
+        encryption = str(config.get("smtp_encryption") or "").strip().lower()
+        use_tls = bool(config.get("smtp_use_tls")) or encryption == "tls"
+        app.config.update(
+            {
+                "MAIL_SERVER": config.get("smtp_host") or config.get("smtp_server") or "",
+                "MAIL_PORT": port,
+                "MAIL_USERNAME": config.get("smtp_user") or config.get("smtp_username") or "",
+                "MAIL_PASSWORD": config.get("smtp_password") or "",
+                "MAIL_USE_TLS": use_tls,
+                "MAIL_USE_SSL": encryption == "ssl",
+                "MAIL_DEFAULT_SENDER": config.get("from_email") or config.get("smtp_user") or "",
+            }
+        )
+        from extensions import mail
+
+        mail.init_app(app)
+    except Exception:
+        logger.debug("Failed to apply SMTP config to Flask-Mail", exc_info=True)
+
+
 def _mirror_integration_config(service: str, config: dict) -> None:
     """Mirror a legacy settings page into the config IntegrationService reads.
 
@@ -240,6 +274,9 @@ def update_integration(service):
                 "from_name": request.form.get("from_name") or request.form.get("sender_name", ""),
                 "sender_name": request.form.get("sender_name", ""),
             }
+            # The password input is never rendered back; blank means keep.
+            if not config_data.get("smtp_password"):
+                config_data.pop("smtp_password", None)
 
         elif service == "currency_api":
             config_data = {
@@ -337,6 +374,8 @@ def update_integration(service):
             IntegrationService.merge_config(service, config_data)
             integration.updated_by = current_user.id
             integration.updated_at = datetime.now(UTC)
+        if service == "email":
+            _apply_smtp_to_flask_mail(IntegrationSettings.get_service_config("email").get_config() or {})
         _invalidate_owner_changes()
         flash(gettext(f"✅ تم حفظ إعدادات {service} بنجاح!"), "success")
 
@@ -1458,33 +1497,46 @@ def payment_gateways():
 @owner_required
 def email_settings():
     if request.method == "POST":
+        email_config: dict = {}
         try:
             with atomic_transaction("email_settings"):
                 settings = SystemSettings.get_current()
 
                 settings.smtp_server = request.form.get("smtp_server")
-                settings.smtp_port = request.form.get("smtp_port", type=int)
+                # Blank port/password keep the stored values: the password
+                # field is never rendered back (blank = unchanged), and an
+                # empty port must not wipe a working configuration.
+                port_raw = (request.form.get("smtp_port") or "").strip()
+                if port_raw:
+                    try:
+                        port_value = int(port_raw)
+                    except ValueError:
+                        raise BusinessRuleError(gettext("منفذ SMTP يجب أن يكون رقمًا."))
+                    if not 1 <= port_value <= 65535:
+                        raise BusinessRuleError(gettext("منفذ SMTP يجب أن يكون بين 1 و 65535."))
+                    settings.smtp_port = port_value
                 settings.smtp_username = request.form.get("smtp_username")
-                settings.smtp_password = request.form.get("smtp_password")
+                new_password = request.form.get("smtp_password")
+                if new_password:
+                    settings.smtp_password = new_password
                 settings.smtp_use_tls = request.form.get("smtp_use_tls") == "on"
                 settings.email_from = request.form.get("email_from")
                 encryption = "tls" if settings.smtp_use_tls else "none"
-                _mirror_integration_config(
-                    "email",
-                    {
-                        "smtp_host": settings.smtp_server,
-                        "smtp_port": str(settings.smtp_port or "587"),
-                        "smtp_user": settings.smtp_username,
-                        "smtp_password": settings.smtp_password,
-                        "smtp_encryption": encryption,
-                        "smtp_use_tls": settings.smtp_use_tls,
-                        "from_email": settings.email_from or settings.smtp_username,
-                        "from_name": settings.email_from or "",
-                    },
-                )
+                email_config = {
+                    "smtp_host": settings.smtp_server,
+                    "smtp_port": str(settings.smtp_port or "587"),
+                    "smtp_user": settings.smtp_username,
+                    "smtp_password": settings.smtp_password,
+                    "smtp_encryption": encryption,
+                    "smtp_use_tls": settings.smtp_use_tls,
+                    "from_email": settings.email_from or settings.smtp_username,
+                    "from_name": settings.email_from or "",
+                }
+                _mirror_integration_config("email", email_config)
         except Exception as e:
             refuse(e, context="owner email settings save")
             return redirect(url_for("owner.email_settings"))
+        _apply_smtp_to_flask_mail(email_config)
         _invalidate_owner_changes()
         flash(gettext("✅ تم تحديث إعدادات البريد الإلكتروني"), "success")
         return redirect(url_for("owner.email_settings"))
