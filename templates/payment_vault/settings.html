@@ -180,7 +180,7 @@
                                         <label for="bank_account_number"><i class="fas fa-hashtag mr-2" aria-hidden="true"></i>{{ _('Account Number') }}</label>
                                         <input type="text" class="form-control" name="bank_account_number" id="bank_account_number"
                                                value="{{ vault.bank_account_number or '' }}" 
-                                               placeholder="123456789" maxlength="34">
+                                               placeholder="123456789" maxlength="100">
                                     </div>
                                 </div>
                                 <div class="col-md-6">
@@ -188,7 +188,7 @@
                                         <label for="bank_iban"><i class="fas fa-barcode mr-2" aria-hidden="true"></i>{{ _('IBAN') }}</label>
                                         <input type="text" class="form-control" name="bank_iban" id="bank_iban"
                                                value="{{ vault.bank_iban or '' }}" 
-                                               placeholder="AE123456789012345678901" maxlength="34">
+                                               placeholder="PS54 XXXX 0000 0000 0000 0000 0" maxlength="50">
                                     </div>
                                 </div>
                             </div>
