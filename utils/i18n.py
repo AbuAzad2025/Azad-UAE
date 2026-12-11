@@ -804,6 +804,8 @@ TRANSLATIONS = {
     },
     "From_Warehouse": {"ar": "من مستودع", "en": "From warehouse"},
     "To_Location": {"ar": "إلى موقع", "en": "To location"},
+    "Field_Shipments": {"ar": "الإرساليات الميدانية", "en": "Field shipments"},
+    "Shipment_Number": {"ar": "رقم الإرسالية", "en": "Shipment number"},
     "API Token / Access Key": {"ar": "رمز API / مفتاح الوصول", "en": "API Token / Access Key"},
     "API Endpoint URL": {"ar": "رابط نقطة النهاية", "en": "API Endpoint URL"},
     "SMTP Server": {"ar": "خادم SMTP", "en": "SMTP Server"},
