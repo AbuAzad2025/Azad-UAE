@@ -143,6 +143,32 @@ class StoreWhatsAppService:
         return f"{prefix}-{seq:03d}"
 
     @staticmethod
+    def _configured_whatsapp_api():
+        """(api_url, api_token): Integrations config first, env fallback.
+
+        Reads the platform whatsapp IntegrationSettings row directly
+        (never auto-creating one) and only when it is enabled; env vars
+        remain the fallback so existing deployments keep working.
+        """
+        api_url = os.environ.get("WHATSAPP_API_URL")
+        api_token = os.environ.get("WHATSAPP_API_TOKEN")
+        try:
+            from models.integration_settings import IntegrationSettings
+            from utils.tenanting import without_tenant_scope
+
+            with without_tenant_scope():
+                row = IntegrationSettings.query.filter_by(
+                    service_name="whatsapp", tenant_id=None
+                ).first()
+            if row is not None and row.enabled:
+                cfg = row.get_config() or {}
+                api_url = cfg.get("api_url") or api_url
+                api_token = cfg.get("api_token") or cfg.get("api_key") or api_token
+        except Exception as exc:
+            current_app.logger.debug(f"WhatsApp integrations config read failed: {exc}")
+        return api_url, api_token
+
+    @staticmethod
     def send_message(phone: str, message: str) -> bool:
         """Send a WhatsApp message via configured provider.
 
@@ -181,10 +207,10 @@ class StoreWhatsAppService:
         except Exception as exc:
             current_app.logger.debug(f"Twilio WhatsApp send failed: {exc}")
 
-        # Option 2: WhatsApp Business API (direct HTTP)
+        # Option 2: WhatsApp Business API (direct HTTP) — Integrations
+        # config managed by the owner, env vars as fallback.
         try:
-            api_url = os.environ.get("WHATSAPP_API_URL")
-            api_token = os.environ.get("WHATSAPP_API_TOKEN")
+            api_url, api_token = StoreWhatsAppService._configured_whatsapp_api()
 
             if api_url and api_token:
                 import requests

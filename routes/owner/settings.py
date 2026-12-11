@@ -260,6 +260,9 @@ def update_integration(service):
                 "api_url": request.form.get("api_url", ""),
                 "message_template": request.form.get("message_template", ""),
             }
+            # The token input is never rendered back; blank means keep.
+            if not config_data.get("api_token"):
+                config_data.pop("api_token", None)
 
         elif service == "email":
             encryption = request.form.get("smtp_encryption", "tls")
@@ -353,12 +356,14 @@ def update_integration(service):
                 tenant_id=tid,
                 user_id=current_user.id,
             )
-            ShippingConfigService.set_sms_secret(
-                "sms_auth_token",
-                request.form.get("sms_auth_token", "").strip(),
-                tenant_id=tid,
-                user_id=current_user.id,
-            )
+            _sms_token = request.form.get("sms_auth_token", "").strip()
+            if _sms_token:
+                ShippingConfigService.set_sms_secret(
+                    "sms_auth_token",
+                    _sms_token,
+                    tenant_id=tid,
+                    user_id=current_user.id,
+                )
             ShippingConfigService.set_sms_secret(
                 "sms_from_number",
                 request.form.get("sms_from_number", "").strip(),
@@ -1549,68 +1554,25 @@ def email_settings():
 @owner_bp.route("/sms-settings", methods=["GET", "POST"])
 @owner_required
 def sms_settings():
-    if request.method == "POST":
-        try:
-            with atomic_transaction("sms_settings"):
-                settings = SystemSettings.get_current()
+    """Legacy path: SMS credentials live only in the integrations page.
 
-                sms_provider = (request.form.get("sms_provider") or "").strip()
-                settings.sms_provider = sms_provider or None
-                settings.sms_api_key = request.form.get("sms_api_key")
-                settings.sms_sender_name = request.form.get("sms_sender_name")
-                settings.sms_enabled = request.form.get("sms_enabled") == "on"
-                _mirror_integration_config(
-                    "sms",
-                    {
-                        "provider": settings.sms_provider,
-                        "api_key": settings.sms_api_key,
-                        "sender_name": settings.sms_sender_name,
-                        "enabled": settings.sms_enabled,
-                    },
-                )
-        except Exception as e:
-            refuse(e, context="owner sms settings save")
-            return redirect(url_for("owner.sms_settings"))
-        _invalidate_owner_changes()
-        flash(gettext("✅ تم تحديث إعدادات الرسائل النصية"), "success")
-        return redirect(url_for("owner.sms_settings"))
-
-    settings = SystemSettings.get_current()
-
-    return render_template("owner/sms_settings.html", settings=settings)
+    The standalone page wrote SystemSettings columns no send path reads
+    (SMSService reads per-tenant Twilio secrets managed from Integrations)
+    and mirrored a parallel IntegrationSettings config. Deleted; this
+    route remains as a redirect so existing links land in Integrations.
+    """
+    return redirect(url_for("owner.integrations"))
 
 
 @owner_bp.route("/whatsapp-settings", methods=["GET", "POST"])
 @owner_required
 def whatsapp_settings():
-    if request.method == "POST":
-        try:
-            with atomic_transaction("whatsapp_settings"):
-                settings = SystemSettings.get_current()
+    """Legacy path: WhatsApp credentials live only in the integrations page.
 
-                settings.whatsapp_api_url = request.form.get("whatsapp_api_url")
-                settings.whatsapp_api_key = request.form.get("whatsapp_api_key")
-                settings.whatsapp_phone_number = request.form.get("whatsapp_phone_number")
-                settings.whatsapp_enabled = request.form.get("whatsapp_enabled") == "on"
-                _mirror_integration_config(
-                    "whatsapp",
-                    {
-                        "api_url": settings.whatsapp_api_url,
-                        "api_key": settings.whatsapp_api_key,
-                        "phone_number": settings.whatsapp_phone_number,
-                        "enabled": settings.whatsapp_enabled,
-                    },
-                )
-        except Exception as e:
-            refuse(e, context="owner whatsapp settings save")
-            return redirect(url_for("owner.whatsapp_settings"))
-        _invalidate_owner_changes()
-        flash(gettext("✅ تم تحديث إعدادات واتساب"), "success")
-        return redirect(url_for("owner.whatsapp_settings"))
-
-    settings = SystemSettings.get_current()
-
-    return render_template("owner/whatsapp_settings.html", settings=settings)
+    Same duplication as SMS: the standalone page wrote unread SystemSettings
+    columns plus a mirror no sender consulted. Deleted; redirect remains.
+    """
+    return redirect(url_for("owner.integrations"))
 
 
 @owner_bp.route("/notification-templates", methods=["GET", "POST"])

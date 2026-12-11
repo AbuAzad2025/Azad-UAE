@@ -444,14 +444,17 @@ class TestSET39TheCommunicationSettings:
         assert 'type="password"' in body, "the SMTP password is not a password field"
 
     def test_the_sms_settings_page_answers(self, client, scenario_owner):
-        """SET-41."""
-        resp = client.get("/owner/sms-settings")
-        assert resp.status_code == 200
+        """SET-41: legacy page deleted — its URL redirects to Integrations,
+        where SMS secrets are managed and actually read by the send path."""
+        resp = client.get("/owner/sms-settings", follow_redirects=False)
+        assert resp.status_code in (301, 302, 303)
+        assert "/owner/integrations" in resp.headers.get("Location", "")
 
     def test_the_whatsapp_settings_page_answers(self, client, scenario_owner):
-        """SET-42."""
-        resp = client.get("/owner/whatsapp-settings")
-        assert resp.status_code == 200
+        """SET-42: legacy page deleted — redirects to Integrations."""
+        resp = client.get("/owner/whatsapp-settings", follow_redirects=False)
+        assert resp.status_code in (301, 302, 303)
+        assert "/owner/integrations" in resp.headers.get("Location", "")
 
     def test_the_notification_templates_page_answers(self, client, scenario_owner):
         """SET-43."""

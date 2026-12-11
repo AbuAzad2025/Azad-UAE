@@ -1835,12 +1835,15 @@ class TestSystemStatsSummary:
         assert resp.status_code in (302, 303, 200)
 
     def test_whatsapp_settings_post(self, owner_client):
+        # Legacy page deleted: POSTs redirect to Integrations without saving.
         resp = owner_client.post(
             "/owner/whatsapp-settings",
             data={"whatsapp_api_url": "https://api.test", "whatsapp_enabled": "on"},
             follow_redirects=False,
         )
         assert resp.status_code in (302, 303, 200)
+        if resp.status_code in (302, 303):
+            assert "/owner/integrations" in resp.headers.get("Location", "")
 
     def test_notification_templates_post(self, owner_client):
         resp = owner_client.post(

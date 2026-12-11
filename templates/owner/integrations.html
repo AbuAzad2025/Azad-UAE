@@ -92,7 +92,8 @@
                                     <label for="whatsapp_api_token">
                                         <i class="fas fa-key text-warning mr-1" aria-hidden="true"></i>{{ t('API Token / Access Key') }}
                                     </label>
-                                    <input type="text" class="form-control" name="api_token" id="whatsapp_api_token" placeholder="{{ t('Enter_API_Token') }}" value="{{ integrations.whatsapp.config.api_token or '' }}">
+                                    <input type="password" class="form-control" name="api_token" id="whatsapp_api_token" placeholder="{{ t('Enter_API_Token') }}" autocomplete="new-password">
+                                    {% if integrations.whatsapp.config.api_token %}<small class="form-text text-muted">{{ t('Stored_Leave_Blank_To_Keep') }}</small>{% endif %}
                                 </div>
                                 
                                 <div class="form-group">
@@ -499,7 +500,8 @@
                             </div>
                             <div class="form-group">
                                 <label for="sms_auth_token">{{ t('Auth Token') }}</label>
-                                <input type="password" class="form-control" name="sms_auth_token" id="sms_auth_token" value="{{ integrations.sms.config.auth_token or '' }}">
+                                <input type="password" class="form-control" name="sms_auth_token" id="sms_auth_token" placeholder="••••••••••" autocomplete="new-password">
+                                {% if integrations.sms.config.auth_token %}<small class="form-text text-muted">{{ t('Stored_Leave_Blank_To_Keep') }}</small>{% endif %}
                             </div>
                             <div class="form-group">
                                 <label for="sms_from_number">{{ t('From Number') }}</label>
