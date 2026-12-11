@@ -105,12 +105,12 @@ def test_details_user_parity_cache_http_forex_fallback():
     out = CurrencyService.get_exchange_rate_details("USD", "AED", user_rate="-5")
     assert out["source"] != "user_input"
     assert CurrencyService.get_exchange_rate_details("AED", "AED")["source"] == "parity"
-    CurrencyService._rates_cache["global:USD"] = {"timestamp": time.time(), "rates": {"AED": Decimal("3.6725")}}
-    out = CurrencyService.get_exchange_rate_details("USD", "AED")
+    CurrencyService._rates_cache["global:USD"] = {"timestamp": time.time(), "rates": {"ILS": Decimal("3.6725")}}
+    out = CurrencyService.get_exchange_rate_details("USD", "ILS")
     assert out["source"] == "cache" and out["cached"] is True
     _clear()
-    with patch.object(CurrencyService, "_fetch_open_er_api_rates", return_value={"AED": Decimal("3.67")}):
-        out = CurrencyService.get_exchange_rate_details("USD", "AED")
+    with patch.object(CurrencyService, "_fetch_open_er_api_rates", return_value={"ILS": Decimal("3.67")}):
+        out = CurrencyService.get_exchange_rate_details("USD", "ILS")
         assert out["source"] == "open_er_api"
     _clear()
     with (
@@ -118,17 +118,17 @@ def test_details_user_parity_cache_http_forex_fallback():
         patch.object(cs, "FOREX_AVAILABLE", True),
         patch.object(cs, "CurrencyRates", return_value=MagicMock(get_rate=MagicMock(return_value=3.6))),
     ):
-        out = CurrencyService.get_exchange_rate_details("USD", "AED")
+        out = CurrencyService.get_exchange_rate_details("USD", "ILS")
         assert out["source"] == "forex_python"
     _clear()
     with (
         patch.object(CurrencyService, "_fetch_open_er_api_rates", return_value={}),
         patch.object(cs, "FOREX_AVAILABLE", False),
     ):
-        out = CurrencyService.get_exchange_rate_details("USD", "AED")
+        out = CurrencyService.get_exchange_rate_details("USD", "ILS")
         assert out["source"] == "fallback_static"
         assert out["rate"] > 0
-    assert CurrencyService.get_exchange_rate("USD", "AED") > 0
+    assert CurrencyService.get_exchange_rate("USD", "ILS") > 0
     _clear()
 
 
@@ -141,7 +141,7 @@ def test_details_defaults_and_stale_cache(app):
         patch.object(CurrencyService, "_fetch_open_er_api_rates", return_value={}),
         patch.object(cs, "FOREX_AVAILABLE", False),
     ):
-        out = CurrencyService.get_exchange_rate_details("USD", "AED")
+        out = CurrencyService.get_exchange_rate_details("USD", "ILS")
         assert out["source"] == "fallback_static"
     _clear()
 
@@ -152,7 +152,7 @@ def test_details_http_missing_target_non_negative_falls_through():
         patch.object(CurrencyService, "_fetch_open_er_api_rates", return_value={"EUR": Decimal("0.9")}),
         patch.object(cs, "FOREX_AVAILABLE", False),
     ):
-        out = CurrencyService.get_exchange_rate_details("USD", "AED")
+        out = CurrencyService.get_exchange_rate_details("USD", "ILS")
     assert out["source"] == "fallback_static"
     assert out["rate"] > 0
     _clear()
@@ -170,7 +170,7 @@ def test_details_forex_exception_falls_back():
         ),
         patch.object(cs, "logger"),
     ):
-        out = CurrencyService.get_exchange_rate_details("USD", "AED")
+        out = CurrencyService.get_exchange_rate_details("USD", "ILS")
     assert out["source"] == "fallback_static"
     assert out["rate"] > 0
     _clear()

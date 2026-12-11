@@ -335,14 +335,8 @@ class ExchangeRateService:
 
         # Normalize: all requested symbols should have a value
         for sym in symbols:
-            if sym not in rates:
-                # Try cross-rate via AED (fallback static knows AED)
-                aed_rate_from_base = rates.get("AED")
-                if aed_rate_from_base and sym in ExchangeRateService.DISPLAY_FALLBACK:
-                    # 1 base = X AED; 1 AED = Y sym => 1 base = X*Y sym
-                    # But DISPLAY_FALLBACK is "1 USD = X sym" — need careful cross-calc
-                    # Simpler: just copy from fallback if available
-                    rates[sym] = ExchangeRateService.DISPLAY_FALLBACK.get(sym, 1.0)
+            if sym not in rates and sym in ExchangeRateService.DISPLAY_FALLBACK:
+                rates[sym] = ExchangeRateService.DISPLAY_FALLBACK[sym]
 
         last_updated = datetime.now(UTC).isoformat()
 
@@ -553,8 +547,8 @@ class ExchangeRateService:
         """Fetch online rate, auto-save to exchange_rate_records, return the rate as a Decimal-safe string.
 
         Guardrail (P3): when every online provider is down, CurrencyService
-        falls back to a static AED-anchored table. For tenants whose base
-        currency is NOT AED that silent static rate is *wrong money*, so we
+        falls back to a static ILS-anchored table. For tenants whose base
+        currency is NOT ILS that silent static rate is *wrong money*, so we
         refuse it and return None — the resolution hierarchy then degrades to
         last_record and finally "needs_input" (explicit user entry).
         """
@@ -565,9 +559,9 @@ class ExchangeRateService:
                 from_currency, to_currency, user_rate=None, tenant_id=tenant_id
             )
             rate_decimal = details.get("rate")
-            if details.get("source") == "fallback_static" and (to_currency or "").upper() != "AED":
+            if details.get("source") == "fallback_static" and (to_currency or "").upper() != "ILS":
                 logger.warning(
-                    "Refusing AED-anchored static fallback rate for non-AED tenant base %s (%s -> %s); "
+                    "Refusing ILS-anchored static fallback rate for non-ILS tenant base %s (%s -> %s); "
                     "deferring to last_record / needs_input",
                     to_currency,
                     from_currency,

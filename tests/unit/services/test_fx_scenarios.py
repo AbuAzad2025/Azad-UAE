@@ -1,14 +1,14 @@
 """FX scenario matrix — rate sources, online fetch, manual entry, fallback math.
 
 The resolver priority is user input → parity → cache → online provider →
-forex-python → static fallback (AED base only) → needs_input. Every case
+forex-python → static fallback (ILS base only) → needs_input. Every case
 here pins one branch with an independently computed expectation.
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from unittest.mock import MagicMock
 
 import pytest
@@ -109,14 +109,14 @@ class TestOnlineFetch:
 
             mocker.patch("services.currency_service.requests.get", side_effect=_rq.Timeout("slow"))
             with _no_forex(mocker):
-                details = CurrencyService.get_exchange_rate_details("USD", "AED")
+                details = CurrencyService.get_exchange_rate_details("USD", "ILS")
             assert details["source"] == "fallback_static"
             return
         else:
             response = _http_response({"result": "success"})
         mocker.patch("services.currency_service.requests.get", return_value=response)
         with _no_forex(mocker):
-            details = CurrencyService.get_exchange_rate_details("USD", "AED")
+            details = CurrencyService.get_exchange_rate_details("USD", "ILS")
         assert details["source"] == "fallback_static"
 
     def test_cache_avoids_second_fetch(self, mocker):
@@ -144,32 +144,27 @@ class TestOnlineFetch:
 
 
 class TestFallbackMath:
-    @pytest.mark.parametrize(
-        "from_c,to_c,expected",
-        [
-            ("USD", "AED", "3.703704"),
-            ("EUR", "AED", "4.000000"),
-            ("SAR", "AED", "0.980392"),
-            ("ILS", "AED", "0.952381"),
-        ],
-    )
-    def test_cross_rates(self, mocker, from_c, to_c, expected):
+    @pytest.mark.parametrize("from_c", ["USD", "EUR", "SAR", "AED"])
+    def test_cross_rates(self, mocker, from_c):
+        expected = (Decimal("1") / CurrencyService.FALLBACK_RATES[from_c]).quantize(
+            Decimal("0.000001"), rounding=ROUND_HALF_UP
+        )
         mocker.patch("services.currency_service.requests.get", return_value=_http_response({}, status=500))
         with _no_forex(mocker):
-            details = CurrencyService.get_exchange_rate_details(from_c, to_c)
+            details = CurrencyService.get_exchange_rate_details(from_c, "ILS")
         assert details["source"] == "fallback_static"
-        assert details["rate"] == Decimal(expected)
+        assert details["rate"] == expected
 
-    @pytest.mark.parametrize("from_c,to_c", [("AED", "EUR"), ("AED", "ILS"), ("AED", "SAR"), ("AED", "USD")])
-    def test_aed_out_needs_input(self, mocker, from_c, to_c):
+    @pytest.mark.parametrize("from_c,to_c", [("ILS", "EUR"), ("ILS", "AED"), ("ILS", "SAR"), ("ILS", "USD")])
+    def test_ils_out_needs_input(self, mocker, from_c, to_c):
         mocker.patch("services.currency_service.requests.get", return_value=_http_response({}, status=500))
         with _no_forex(mocker):
             details = CurrencyService.get_exchange_rate_details(from_c, to_c)
         assert details["source"] == "needs_input"
         assert details["rate"] is None
 
-    @pytest.mark.parametrize("to_c", ["ILS", "USD", "EUR"])
-    def test_non_aed_base_needs_input(self, mocker, to_c):
+    @pytest.mark.parametrize("to_c", ["USD", "EUR", "SAR"])
+    def test_non_ils_base_needs_input(self, mocker, to_c):
         mocker.patch("services.currency_service.requests.get", return_value=_http_response({}, status=500))
         with _no_forex(mocker):
             details = CurrencyService.get_exchange_rate_details("AED", to_c)

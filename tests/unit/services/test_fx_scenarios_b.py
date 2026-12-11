@@ -15,16 +15,16 @@ from services.currency_service import CurrencyService
 from utils.currency_utils import convert_and_quantize_aed
 
 FALLBACK = {
-    "AED": Decimal("1.00"),
-    "USD": Decimal("0.27"),
-    "EUR": Decimal("0.25"),
-    "GBP": Decimal("0.22"),
-    "SAR": Decimal("1.02"),
-    "KWD": Decimal("0.08"),
-    "BHD": Decimal("0.10"),
-    "OMR": Decimal("0.10"),
-    "QAR": Decimal("0.99"),
-    "ILS": Decimal("1.05"),
+    "ILS": Decimal("1.00"),
+    "AED": Decimal("0.952"),
+    "USD": Decimal("0.257"),
+    "EUR": Decimal("0.238"),
+    "GBP": Decimal("0.210"),
+    "SAR": Decimal("0.971"),
+    "KWD": Decimal("0.076"),
+    "BHD": Decimal("0.095"),
+    "OMR": Decimal("0.095"),
+    "QAR": Decimal("0.943"),
 }
 COMMON = [
     "AED",
@@ -121,18 +121,18 @@ class TestOnlineGrid:
 
 
 class TestFallbackGrid:
-    @pytest.mark.parametrize("currency", ["USD", "EUR", "GBP", "SAR", "KWD", "BHD", "OMR", "QAR", "ILS"])
-    def test_into_aed(self, mocker, currency):
+    @pytest.mark.parametrize("currency", ["USD", "EUR", "GBP", "SAR", "KWD", "BHD", "OMR", "QAR", "AED"])
+    def test_into_ils(self, mocker, currency):
         with _fail_http(mocker):
-            details = CurrencyService.get_exchange_rate_details(currency, "AED")
+            details = CurrencyService.get_exchange_rate_details(currency, "ILS")
         expected = (Decimal("1") / FALLBACK[currency]).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
         assert details["source"] == "fallback_static"
         assert details["rate"] == expected
 
-    @pytest.mark.parametrize("currency", ["USD", "EUR", "GBP", "SAR", "KWD", "BHD", "OMR", "QAR", "ILS"])
-    def test_out_of_aed_needs_input(self, mocker, currency):
+    @pytest.mark.parametrize("currency", ["USD", "EUR", "GBP", "SAR", "KWD", "BHD", "OMR", "QAR", "AED"])
+    def test_out_of_ils_needs_input(self, mocker, currency):
         with _fail_http(mocker):
-            details = CurrencyService.get_exchange_rate_details("AED", currency)
+            details = CurrencyService.get_exchange_rate_details("ILS", currency)
         assert details["source"] == "needs_input"
 
     @pytest.mark.parametrize(

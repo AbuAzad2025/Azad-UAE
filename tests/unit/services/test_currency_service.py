@@ -132,6 +132,7 @@ class TestExchangeRateDetails:
             "forex_python",
             "fallback_static",
             "cache",
+            "needs_input",
         )
 
     def test_parity(self):
@@ -193,7 +194,7 @@ class TestExchangeRateDetails:
     def test_fallback_static(self, mocker):
         mocker.patch("services.currency_service.FOREX_AVAILABLE", False)
         mocker.patch.object(CurrencyService, "_fetch_open_er_api_rates", return_value={})
-        details = CurrencyService.get_exchange_rate_details("USD", "AED")
+        details = CurrencyService.get_exchange_rate_details("USD", "ILS")
         assert details["source"] == "fallback_static"
         assert details["rate"] > Decimal("0")
 

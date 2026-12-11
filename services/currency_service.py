@@ -58,23 +58,21 @@ class CurrencyService:
         tid = str(tenant_id) if tenant_id is not None else "global"
         return f"{tid}:{(base or '').upper()}"
 
-    # Fallback rates: value of 1 AED in target currency
-    # DEPRECATED (D12): AED-anchored static table — only valid when tenant base is AED.
-    # For non-AED tenants this cross-rate is WRONG MONEY. New code must use
-    # ExchangeRateService.resolve_exchange_rate_for_transaction() which refuses
-    # this fallback and degrades to last_record / needs_input.
-    # Updated ILS: 1 AED ≈ 1.05 ILS (was 0.98, which implied 1 ILS = 1.02 AED — incorrect)
+    # Fallback rates: value of 1 ILS in target currency. The shekel is the
+    # system origin/base, so the static table is anchored on ILS; the resolver
+    # permits it ONLY for ILS bases (D12 guard in get_exchange_rate_details)
+    # and degrades to last_record / needs_input otherwise.
     FALLBACK_RATES = {
-        "AED": Decimal("1.00"),
-        "USD": Decimal("0.27"),
-        "EUR": Decimal("0.25"),
-        "GBP": Decimal("0.22"),
-        "SAR": Decimal("1.02"),
-        "KWD": Decimal("0.08"),
-        "BHD": Decimal("0.10"),
-        "OMR": Decimal("0.10"),
-        "QAR": Decimal("0.99"),
-        "ILS": Decimal("1.05"),  # 1 AED ≈ 1.05 ILS (approx 1 ILS = 0.952 AED)
+        "ILS": Decimal("1.00"),
+        "AED": Decimal("0.952"),
+        "USD": Decimal("0.257"),
+        "EUR": Decimal("0.238"),
+        "GBP": Decimal("0.210"),
+        "SAR": Decimal("0.971"),
+        "KWD": Decimal("0.076"),
+        "BHD": Decimal("0.095"),
+        "OMR": Decimal("0.095"),
+        "QAR": Decimal("0.943"),
     }
     COMMON_CURRENCIES = (
         "AED",
@@ -116,7 +114,7 @@ class CurrencyService:
     @staticmethod
     def get_supported_currencies() -> list[str]:
         codes = set(CurrencyService.FALLBACK_RATES.keys())
-        for base in ("USD", "AED", "EUR"):
+        for base in ("USD", "ILS", "EUR"):
             rates = CurrencyService.get_all_rates(base)
             codes.update(str(k).upper() for k in (rates or {}))
         codes.update(CurrencyService.COMMON_CURRENCIES)
@@ -131,7 +129,7 @@ class CurrencyService:
     def _fetch_open_er_api_rates(base: str) -> dict:
         if not REQUESTS_AVAILABLE:
             return {}
-        base = (base or "AED").upper()
+        base = (base or "ILS").upper()
         url = f"https://open.er-api.com/v6/latest/{base}"
         try:
             res = requests.get(url, timeout=4)
@@ -208,20 +206,16 @@ class CurrencyService:
             return http_rates.copy()
 
         # Recalculate fallback rates based on the requested base
-        # Our static FALLBACK_RATES are "Value of 1 AED in X Currency"
+        # Our static FALLBACK_RATES are "Value of 1 ILS in X Currency"
 
-        # Helper to get value of 1 AED in Target Currency
-        def get_aed_value(target):
-            if target == "AED":
+        # Helper to get value of 1 ILS in Target Currency
+        def get_ils_value(target):
+            if target == "ILS":
                 return Decimal("1")
             return CurrencyService.FALLBACK_RATES.get(target, Decimal("1"))
 
         # We want: How many Target units for 1 Base unit?
-        # Rate = (1 AED in Target) / (1 AED in Base)
-        # Wait, if FALLBACK is "1 AED = X Target"
-        # Then "1 Base = (1 AED in Base) units"
-        # 1 Base = (1/Base_AED_Val) AED
-        # Value in Target = (1/Base_AED_Val) * (Target_AED_Val)
+        # Rate = (1 ILS in Target) / (1 ILS in Base)
 
         target_currencies = [
             "USD",
@@ -241,8 +235,8 @@ class CurrencyService:
                 rates[curr] = Decimal("1.00")
             else:
                 # Calculate Cross Rate from Fallback
-                val_target = get_aed_value(curr)
-                val_base = get_aed_value(base)
+                val_target = get_ils_value(curr)
+                val_base = get_ils_value(base)
 
                 # Cross rate: Base -> Target
                 # 1 Base = (val_target / val_base) Target
@@ -348,10 +342,10 @@ class CurrencyService:
                     exc_info=True,
                 )
 
-        # D12 guard: refuse AED-anchored fallback for non-AED tenant bases
-        if (to_currency or "").upper() != "AED":
+        # D12 guard: refuse ILS-anchored fallback for non-ILS tenant bases
+        if (to_currency or "").upper() != "ILS":
             logger.warning(
-                "Refusing AED-anchored static fallback for non-AED tenant base %s (%s -> %s); "
+                "Refusing ILS-anchored static fallback for non-ILS tenant base %s (%s -> %s); "
                 "fallback is deprecated — caller must resolve via online rate or manual input",
                 to_currency,
                 from_currency,
@@ -364,13 +358,13 @@ class CurrencyService:
                 "age_seconds": 0,
             }
 
-        def get_aed_value(target):
-            if target == "AED":
+        def get_ils_value(target):
+            if target == "ILS":
                 return Decimal("1")
             return CurrencyService.FALLBACK_RATES.get(target, Decimal("1"))
 
-        val_target = get_aed_value(to_currency)
-        val_base = get_aed_value(from_currency)
+        val_target = get_ils_value(to_currency)
+        val_base = get_ils_value(from_currency)
         fallback_rate = (val_target / val_base).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
         return {
             "rate": fallback_rate,

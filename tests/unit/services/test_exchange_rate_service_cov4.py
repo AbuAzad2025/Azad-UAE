@@ -191,10 +191,10 @@ def test_online_rate_guardrails_and_manual_wrapper():
         "services.currency_service.CurrencyService.get_exchange_rate_details",
         return_value={"rate": Decimal("1.05"), "source": "fallback_static"},
     ):
-        assert ExchangeRateService.get_online_rate("AED", "ILS") is None  # non-AED guardrail
-        assert ExchangeRateService.get_online_rate("USD", "AED") == "1.050000"
+        assert ExchangeRateService.get_online_rate("ILS", "USD") is None  # non-ILS guardrail
+        assert ExchangeRateService.get_online_rate("USD", "ILS") == "1.050000"
     with patch("services.currency_service.CurrencyService.get_exchange_rate_details", side_effect=RuntimeError("down")):
-        assert ExchangeRateService.get_online_rate("USD", "AED") is None
+        assert ExchangeRateService.get_online_rate("USD", "ILS") is None
     out = ExchangeRateService.get_manual_rate_for_calculation("AED", "AED")
     assert out["source"] == "parity"
     # unparseable rate object -> _save_rate_record swallows -> still ok True
