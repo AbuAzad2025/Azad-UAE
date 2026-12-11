@@ -48,14 +48,23 @@ def _expense_in_scope(expense):
 
 
 def _resolve_transaction_rate(currency, user_rate=None):
-    from utils.currency_utils import get_system_default_currency
+    from utils.currency_utils import resolve_tenant_base_currency
+    from utils.tenanting import get_active_tenant_id
 
-    base = get_system_default_currency()
+    base = resolve_tenant_base_currency(tenant_id=get_active_tenant_id(current_user))
     rate_info = ExchangeRateService.resolve_exchange_rate_for_transaction(
         currency,
         base,
         user_rate=user_rate,
     )
+    if rate_info.get("rate_mode") == "needs_input" or not rate_info.get("rate"):
+        raise ValueError(
+            gettext(
+                "⚠️ سعر الصرف غير متوفر.\n"
+                "💡 أدخل سعراً في حقل «سعر الصرف» بالمستند، "
+                "أو أضِف سعراً يدوياً من إعدادات المالك ← أسعار الصرف."
+            )
+        )
     return Decimal(str(rate_info["rate"]))
 
 

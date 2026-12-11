@@ -98,14 +98,20 @@ def _resolve_transaction_rate(currency, user_rate=None):
         user_rate=user_rate,
     )
     if not rate_info.get("ok") or not rate_info.get("rate"):
-        raise ValueError("Exchange rate required; no valid rate could be resolved")
+        raise ValueError(
+            gettext(
+                "⚠️ سعر الصرف غير متوفر.\n"
+                "💡 أدخل سعراً في حقل «سعر الصرف» بالمستند، "
+                "أو أضِف سعراً يدوياً من إعدادات المالك ← أسعار الصرف."
+            )
+        )
     # Reject non-finite/non-positive rates returned by the resolver itself.
     try:
         resolved = Decimal(str(rate_info["rate"]))
     except (InvalidOperation, ValueError, TypeError) as exc:
-        raise ValueError(f"Invalid exchange rate returned: {rate_info['rate']!r}") from exc
+        raise ValueError(gettext("سعر الصرف غير صالح")) from exc
     if not resolved.is_finite() or resolved <= 0:
-        raise ValueError(f"Invalid exchange rate returned: {rate_info['rate']!r}")
+        raise ValueError(gettext("سعر الصرف غير صالح"))
     return resolved
 
 
