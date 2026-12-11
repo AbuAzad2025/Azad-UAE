@@ -9,6 +9,7 @@ from flask import (
     Response,
     abort,
     current_app,
+    flash,
     redirect,
     render_template,
     request,
@@ -45,11 +46,33 @@ def _safe_vault_for_public(vault):
         "bank_currency",
         "donations_enabled",
         "donation_page_enabled",
+        "paypal_client_id",
+        "stripe_publishable_key",
     ]
     safe = {}
     for f in safe_fields:
         safe[f] = getattr(vault, f, None)
+    # Gateway enablement is computed server-side: the page may learn that a
+    # gateway exists (and the public client/publishable identifiers), never
+    # either secret.
+    safe["paypal_enabled"] = bool(_vault_str(vault, "paypal_client_id") and _vault_str(vault, "paypal_client_secret"))
+    safe["stripe_enabled"] = bool(
+        _vault_str(vault, "stripe_publishable_key") and _vault_str(vault, "stripe_secret_key")
+    )
     return safe
+
+
+def _vault_str(vault, name):
+    """Vault string field, or '' for non-string values (never raises)."""
+    value = getattr(vault, name, None)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _fail_donation(donation):
+    """Mark a gateway-abandoned donation failed in its own transaction."""
+    donation.status = "failed"
+    with atomic_transaction("donation_gateway_failed"):
+        db.session.flush()
 
 
 _BOT_UA_MARKERS = ("bot", "crawler", "spider", "slurp", "search engine", "bingpreview", "facebookexternalhit")
@@ -269,6 +292,59 @@ def donate_azad_submit():
         )
         with atomic_transaction("donation_submit"):
             db.session.add(donation)
+
+        # Hosted gateway redirects run after the pending row exists and
+        # outside its transaction. A failed gateway call fails the donation
+        # instead of leaving a payable-looking pending record behind.
+        if method == "paypal" and _vault_str(vault, "paypal_client_id") and _vault_str(vault, "paypal_client_secret"):
+            from services.payments.paypal_provider import PayPalProvider
+
+            try:
+                order = PayPalProvider(vault).create_order(
+                    amount,
+                    donation.id,
+                    return_url=url_for("public.donate_paypal_return", donation_id=donation.id, _external=True),
+                    cancel_url=url_for("public.donate_paypal_cancel", donation_id=donation.id, _external=True),
+                )
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).exception("PayPal order creation failed for donation %s", donation.id)
+                _fail_donation(donation)
+                flash(
+                    gettext("تعذر بدء دفع PayPal. حاول مرة أخرى أو اختر طريقة أخرى.")
+                    if not is_en
+                    else "Could not start PayPal payment. Please try again or choose another method.",
+                    "danger",
+                )
+                return redirect(url_for("public.donate_azad"))
+            return redirect(order["approve_url"])
+
+        if method == "stripe" and _vault_str(vault, "stripe_publishable_key") and _vault_str(vault, "stripe_secret_key"):
+            from services.payments.stripe_provider import StripeProvider
+
+            try:
+                checkout_session = StripeProvider(vault).create_checkout_session(
+                    amount,
+                    donation.id,
+                    success_url=url_for("public.donate_stripe_return", donation_id=donation.id, _external=True)
+                    + "&session_id={CHECKOUT_SESSION_ID}",
+                    cancel_url=url_for("public.donate_stripe_cancel", donation_id=donation.id, _external=True),
+                )
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).exception("Stripe session creation failed for donation %s", donation.id)
+                _fail_donation(donation)
+                flash(
+                    gettext("تعذر بدء الدفع بالبطاقة. حاول مرة أخرى أو اختر طريقة أخرى.")
+                    if not is_en
+                    else "Could not start card payment. Please try again or choose another method.",
+                    "danger",
+                )
+                return redirect(url_for("public.donate_azad"))
+            return redirect(checkout_session["url"])
+
         return render_template(
             "public/donate_thanks.html",
             vault=_safe_vault_for_public(vault),
@@ -292,6 +368,142 @@ def donate_azad_submit():
             "danger",
         )
         return redirect(url_for("public.donate_azad"))
+
+
+@public_bp.route("/donate/paypal/return")
+@limiter.limit("20 per minute")
+def donate_paypal_return():
+    """PayPal redirect back: capture server-side, then complete the donation."""
+    from models.donation import Donation
+    from models.payment_vault import PaymentVault
+
+    vault = PaymentVault.get_platform_vault()
+    lang = session.get("language", "ar")
+    is_en = lang == "en"
+    if not vault:
+        abort(404)
+    donation_id = request.args.get("donation_id", type=int)
+    order_id = request.args.get("token") or ""
+    donation = db.session.query(Donation).filter_by(id=donation_id).first() if donation_id else None
+    if donation is None or getattr(donation, "tenant_id", None) is not None:
+        abort(404)
+    from services.payments.paypal_provider import PayPalProvider
+
+    try:
+        captured = PayPalProvider(vault).capture_order(order_id)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("PayPal capture failed for donation %s", donation.id)
+        flash(
+            gettext("تعذر تأكيد دفع PayPal.") if not is_en else "Could not confirm the PayPal payment.",
+            "danger",
+        )
+        return redirect(url_for("public.donate_azad"))
+    if captured.get("status") != "COMPLETED" or captured.get("reference_id") != str(donation.id):
+        flash(
+            gettext("لم يكتمل دفع PayPal.") if not is_en else "The PayPal payment did not complete.",
+            "warning",
+        )
+        return redirect(url_for("public.donate_azad"))
+    from services.donation_gl_service import DonationGLService
+
+    DonationGLService.complete_donation(donation, source="paypal_return", commit=True)
+    return render_template(
+        "public/donate_thanks.html",
+        vault=_safe_vault_for_public(vault),
+        donation=donation,
+        lang=lang,
+        is_en=is_en,
+    )
+
+
+@public_bp.route("/donate/paypal/cancel")
+@limiter.limit("20 per minute")
+def donate_paypal_cancel():
+    """Donor cancelled at PayPal: fail the pending donation and explain."""
+    from models.donation import Donation
+
+    lang = session.get("language", "ar")
+    donation_id = request.args.get("donation_id", type=int)
+    if donation_id:
+        donation = db.session.query(Donation).filter_by(id=donation_id).first()
+        if donation is not None and getattr(donation, "tenant_id", None) is None and donation.status == "pending":
+            _fail_donation(donation)
+    flash(
+        gettext("أُلغي دفع PayPal. لم يُخصم أي شيء.") if lang != "en" else "PayPal payment cancelled. Nothing was charged.",
+        "warning",
+    )
+    return redirect(url_for("public.donate_azad"))
+
+
+@public_bp.route("/donate/stripe/return")
+@limiter.limit("20 per minute")
+def donate_stripe_return():
+    """Stripe Checkout redirect back: verify the session server-side first."""
+    from models.donation import Donation
+    from models.payment_vault import PaymentVault
+
+    vault = PaymentVault.get_platform_vault()
+    lang = session.get("language", "ar")
+    is_en = lang == "en"
+    if not vault:
+        abort(404)
+    donation_id = request.args.get("donation_id", type=int)
+    session_id = request.args.get("session_id") or ""
+    donation = db.session.query(Donation).filter_by(id=donation_id).first() if donation_id else None
+    if donation is None or getattr(donation, "tenant_id", None) is not None:
+        abort(404)
+    from services.payments.stripe_provider import StripeProvider
+
+    try:
+        retrieved = StripeProvider(vault).retrieve_checkout_session(session_id)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("Stripe session retrieval failed for donation %s", donation.id)
+        flash(
+            gettext("تعذر تأكيد الدفع بالبطاقة.") if not is_en else "Could not confirm the card payment.",
+            "danger",
+        )
+        return redirect(url_for("public.donate_azad"))
+    if retrieved.get("payment_status") != "paid" or retrieved.get("donation_id") != str(donation.id):
+        flash(
+            gettext("لم يكتمل الدفع بالبطاقة.") if not is_en else "The card payment did not complete.",
+            "warning",
+        )
+        return redirect(url_for("public.donate_azad"))
+    from services.donation_gl_service import DonationGLService
+
+    DonationGLService.complete_donation(donation, source="stripe_return", commit=True)
+    return render_template(
+        "public/donate_thanks.html",
+        vault=_safe_vault_for_public(vault),
+        donation=donation,
+        lang=lang,
+        is_en=is_en,
+    )
+
+
+@public_bp.route("/donate/stripe/cancel")
+@limiter.limit("20 per minute")
+def donate_stripe_cancel():
+    """Donor cancelled at Stripe Checkout: fail the pending donation."""
+    from models.donation import Donation
+
+    lang = session.get("language", "ar")
+    donation_id = request.args.get("donation_id", type=int)
+    if donation_id:
+        donation = db.session.query(Donation).filter_by(id=donation_id).first()
+        if donation is not None and getattr(donation, "tenant_id", None) is None and donation.status == "pending":
+            _fail_donation(donation)
+    flash(
+        gettext("أُلغي الدفع بالبطاقة. لم يُخصم أي شيء.")
+        if lang != "en"
+        else "Card payment cancelled. Nothing was charged.",
+        "warning",
+    )
+    return redirect(url_for("public.donate_azad"))
 
 
 @public_bp.route("/sitemap.xml")

@@ -53,8 +53,11 @@
               {% if vault.bank_iban or vault.bank_account_number %}
               <label class="az-method" for="f_payment_method_2"><input type="radio" name="payment_method" value="bank_transfer" {% if _pm == 'bank_transfer' or (not _pm and not vault.bitcoin_address) %}checked{% endif %} aria-label="payment method" id="f_payment_method_2"> <i class="fas fa-university" aria-hidden="true"></i> {{ t('Bank_Transfer') }}</label>
               {% endif %}
-              {% if vault.paypal_business_email %}
+              {% if vault.paypal_enabled or vault.paypal_business_email %}
               <label class="az-method" for="f_payment_method_3"><input type="radio" name="payment_method" value="paypal" {% if _pm == 'paypal' %}checked{% endif %} aria-label="payment method" id="f_payment_method_3"> <i class="fab fa-paypal" aria-hidden="true"></i> PayPal</label>
+              {% endif %}
+              {% if vault.stripe_enabled %}
+              <label class="az-method" for="f_payment_method_4"><input type="radio" name="payment_method" value="stripe" {% if _pm == 'stripe' %}checked{% endif %} aria-label="payment method" id="f_payment_method_4"> <i class="fab fa-stripe" aria-hidden="true"></i> Stripe</label>
               {% endif %}
             </div>
           </div>
