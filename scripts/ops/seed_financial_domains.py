@@ -7,7 +7,7 @@ Adds, inside the existing azad_isolation_test database and one fresh tenant:
   * cheques through several lifecycle states (with linked GL)
   * a completed bank reconciliation + statement lines
   * stock movements + warehouse stock
-  * e-invoices (UBL XML + hash + ZATCA TLV QR) for sales
+  * e-invoices (UBL XML + hash + QR) for sales
   * expenses, sales returns, purchase returns, donations
 
 Every document is posted through a balanced journal entry so the CFO audit
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 SLUG = "iso-financial-domains"
-NAME = "Azad Financial Domains LLC"
+NAME = "Azad Financial Domains"
 
 
 def _ins(conn, table: str, **values):
@@ -56,7 +56,7 @@ def _post(conn, tid, number, ref_type, ref_id, accounts, lines):
         description=f"Domain seed {number}",
         reference_type=ref_type,
         reference_id=ref_id,
-        currency="AED",
+        currency="ILS",
         exchange_rate=1,
         total_debit=dr,
         total_credit=cr,
@@ -100,7 +100,7 @@ def seed(conn, tid: int) -> dict:
                 contract_type="limited",
                 basic_salary=Decimal("5000"),
                 allowances=Decimal("500"),
-                currency="AED",
+                currency="ILS",
                 joined_date="2024-01-01",
                 is_active=True,
                 created_at="2026-01-01 00:00:00+00",
@@ -125,7 +125,7 @@ def seed(conn, tid: int) -> dict:
     for m in range(1, 4):
         basic, allow = Decimal("5000"), Decimal("500")
         gross = basic + allow
-        # Statutory (illustrative statutory profile values, AED private sector):
+        # Statutory (illustrative statutory profile values, ILS private sector):
         # employee social 7% of gross; employer 9%; income tax withheld monthly.
         si_emp = (gross * Decimal("0.07")).quantize(Decimal("0.001"))
         si_er = (gross * Decimal("0.09")).quantize(Decimal("0.001"))
@@ -257,7 +257,7 @@ def seed(conn, tid: int) -> dict:
             "cheque_type": ctype,
             "bank_name": "Bank",
             "amount": amount,
-            "currency": "AED",
+            "currency": "ILS",
             "exchange_rate": 1,
             "amount_aed": amount,
             "issue_date": "2026-02-01",
@@ -324,7 +324,7 @@ def seed(conn, tid: int) -> dict:
         name_ar="بنك",
         name_en="Bank",
         box_type="bank_account",
-        currency="AED",
+        currency="ILS",
         current_balance=Decimal("0"),
         is_active=True,
         is_default=False,
@@ -354,7 +354,7 @@ def seed(conn, tid: int) -> dict:
         statement_date="2026-02-20",
         transaction_date="2026-02-20",
         amount=Decimal("1100"),
-        currency="AED",
+        currency="ILS",
         status="matched",
         reference="FD-CHQ-001",
         imported_at="2026-02-20 00:00:00+00",
@@ -429,8 +429,8 @@ def seed(conn, tid: int) -> dict:
         paid_amount=Decimal("575"),
         balance_due=0,
         amount_aed=Decimal("575"),
-        currency="AED",
-        base_currency="AED",
+        currency="ILS",
+        base_currency="ILS",
         exchange_rate=1,
         prices_include_vat=False,
         source="manual",
@@ -451,8 +451,8 @@ def seed(conn, tid: int) -> dict:
     xml = (
         "<Invoice xmlns='urn:oasis:names:specification:ubl:schema:xsd:Invoice-2'>"
         "<ID>FD-SALE-001</ID><IssueDate>2026-02-10</IssueDate>"
-        "<LegalMonetaryTotal><TaxExclusiveAmount currencyID='AED'>500.000</TaxExclusiveAmount>"
-        "<TaxInclusiveAmount currencyID='AED'>575.000</TaxInclusiveAmount></LegalMonetaryTotal>"
+        "<LegalMonetaryTotal><TaxExclusiveAmount currencyID='ILS'>500.000</TaxExclusiveAmount>"
+        "<TaxInclusiveAmount currencyID='ILS'>575.000</TaxInclusiveAmount></LegalMonetaryTotal>"
         "</Invoice>"
     )
     digest = hashlib.sha256(xml.encode()).hexdigest()
@@ -461,8 +461,8 @@ def seed(conn, tid: int) -> dict:
         "e_invoices",
         tenant_id=tid,
         sale_id=sale,
-        country="AE",
-        format="FTA",
+        country="PS",
+        format="PMA",
         xml_payload=xml,
         invoice_hash=digest,
         created_at="2026-02-10 10:00:00+00",
@@ -472,7 +472,7 @@ def seed(conn, tid: int) -> dict:
     conn.execute(
         sa.text(
             "INSERT INTO gl_accounts (tenant_id, code, name, name_ar, type, is_reconcile, currency, is_default_liquidity, is_active, is_header, level, created_at) "
-            "SELECT :t, '4190', 'Sales Returns', 'مرتجعات مبيعات', 'revenue', false, 'AED', false, true, false, 3, '2026-01-01 00:00:00+00' "
+            "SELECT :t, '4190', 'Sales Returns', 'مرتجعات مبيعات', 'revenue', false, 'ILS', false, true, false, 3, '2026-01-01 00:00:00+00' "
             "WHERE NOT EXISTS (SELECT 1 FROM gl_accounts WHERE tenant_id=:t AND code='4190')"
         ),
         {"t": tid},
@@ -488,11 +488,11 @@ def seed(conn, tid: int) -> dict:
         return_date="2026-02-15",
         total_amount=Decimal("100"),
         refund_amount=Decimal("100"),
-        currency="AED",
+        currency="ILS",
         exchange_rate=1,
         amount_aed=Decimal("100"),
         status="approved",
-        base_currency="AED",
+        base_currency="ILS",
         created_at="2026-02-15 00:00:00+00",
     )
     _post(
@@ -522,8 +522,8 @@ def seed(conn, tid: int) -> dict:
         total_amount=Decimal("400"),
         amount=Decimal("400"),
         amount_aed=Decimal("400"),
-        currency="AED",
-        base_currency="AED",
+        currency="ILS",
+        base_currency="ILS",
         exchange_rate=1,
         prices_include_vat=False,
         freight=0,
@@ -554,10 +554,10 @@ def seed(conn, tid: int) -> dict:
         subtotal=Decimal("50"),
         tax_amount=0,
         total_amount=Decimal("50"),
-        currency="AED",
+        currency="ILS",
         exchange_rate=1,
         amount_aed=Decimal("50"),
-        base_currency="AED",
+        base_currency="ILS",
         created_at="2026-02-15 00:00:00+00",
     )
     _post(
@@ -581,7 +581,7 @@ def seed(conn, tid: int) -> dict:
         category_id=exp_cat,
         description="Office supplies",
         amount=Decimal("200"),
-        currency="AED",
+        currency="ILS",
         exchange_rate=1,
         amount_aed=Decimal("200"),
         expense_date="2026-02-18",
@@ -589,7 +589,7 @@ def seed(conn, tid: int) -> dict:
         status="approved",
         is_active=True,
         user_id=1,
-        base_currency="AED",
+        base_currency="ILS",
         created_at="2026-02-18 00:00:00+00",
     )
     _post(conn, tid, "FD-EXP-GL", "Expense", exp, accounts, [("6500", Decimal("200"), 0), ("1111", 0, Decimal("200"))])
@@ -675,11 +675,11 @@ def main() -> int:
             name=NAME,
             name_ar=NAME,
             slug=SLUG,
-            country="AE",
-            vat_country="AE",
-            base_currency="AED",
-            default_currency="AED",
-            default_tax_rate=Decimal("5"),
+            country="PS",
+            vat_country="PS",
+            base_currency="ILS",
+            default_currency="ILS",
+            default_tax_rate=Decimal("16"),
             prices_include_vat=False,
             enable_tax=True,
             enable_payroll=True,

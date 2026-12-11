@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 TENANT_SLUG = "seed-audit-tenant"
-BASE = "AED"
+BASE = "ILS"
 
 
 def _ins(conn, table: str, **values):
@@ -116,11 +116,11 @@ def seed(conn) -> dict:
         name="Financial Seed Audit",
         name_ar="تدقيق مالي",
         slug=TENANT_SLUG,
-        country="AE",
-        vat_country="AE",
+        country="PS",
+        vat_country="PS",
         base_currency=BASE,
         default_currency=BASE,
-        default_tax_rate=5,
+        default_tax_rate=16,
         prices_include_vat=False,
         enable_tax=True,
         is_active=True,
@@ -325,7 +325,7 @@ def seed(conn) -> dict:
         order_id=mo,
         receipt_number="SEED-MRCPT-1",
         receipt_date="2026-01-14 10:00:00+00",
-        amount=50,  # 50 USD * 3.5 = 175 AED
+        amount=50,  # 50 USD * 3.5 = 175 ILS
         payment_mode="cash",
         cashier_id=1,
         is_deposit=False,

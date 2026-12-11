@@ -76,7 +76,7 @@ def main() -> int:
             )
 
     # ── Setup: tenant, branch, warehouse, users ──────────────────────────
-    tenant = Tenant(name="SimCo", name_ar="محاكاة", slug="simco", country="AE", default_currency="AED")
+    tenant = Tenant(name="SimCo", name_ar="محاكاة", slug="simco", country="PS", default_currency="ILS")
     db.session.add(tenant)
     db.session.flush()
     from models import Role
@@ -206,7 +206,7 @@ def main() -> int:
                 subtotal=Decimal("100"),
                 total_amount=Decimal("105"),
                 amount_aed=Decimal("105"),
-                currency="AED",
+                currency="ILS",
                 exchange_rate=Decimal("1"),
                 tax_rate=Decimal("5"),
                 tax_amount=Decimal("5"),
@@ -309,7 +309,7 @@ def main() -> int:
     print("Phase F: 500 IDOR attempts", flush=True)
     from utils.tenanting import tenant_query
 
-    other = Tenant(name="OtherCo", name_ar="أخرى", slug="otherco", country="AE", default_currency="AED")
+    other = Tenant(name="OtherCo", name_ar="أخرى", slug="otherco", country="PS", default_currency="ILS")
     db.session.add(other)
     db.session.flush()
     foreign_customer = Customer(tenant_id=other.id, name="Foreign", is_active=True)

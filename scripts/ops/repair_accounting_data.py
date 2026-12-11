@@ -67,6 +67,7 @@ def repair_accounting_data(tenant_id: int | None = None):
     from models.gl import GLJournalEntry, GLJournalLine
     from services import gl_helpers
     from services.gl_service import GLService
+    from utils.currency_utils import resolve_tenant_base_currency
 
     target_tenant_id = tenant_id
     if target_tenant_id is None:
@@ -223,7 +224,7 @@ def repair_accounting_data(tenant_id: int | None = None):
                 lines=lines,
                 description="Initial inventory migration adjustment",
                 reference_type="InventoryMigration",
-                currency="AED",
+                currency=resolve_tenant_base_currency(tenant_id=int(target_tenant_id)),
                 branch_id=branch.id if branch else None,
                 tenant_id=int(target_tenant_id),
             )
