@@ -13,6 +13,26 @@ class AssetService:
     def _tid(user):
         return get_active_tenant_id(user)
 
+    @staticmethod
+    def _required_int(value, message):
+        """Parse a required id/count; an empty field is a refusal, not a crash."""
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError(message) from exc
+        return number
+
+    @staticmethod
+    def _decimal(value, message, default="0"):
+        raw = default if value in (None, "") else value
+        try:
+            number = Decimal(str(raw).strip())
+        except (ArithmeticError, TypeError, ValueError) as exc:
+            raise ValueError(message) from exc
+        if not number.is_finite():
+            raise ValueError(message)
+        return number
+
     @classmethod
     def create_asset(cls, data, user):
         tid = cls._tid(user)
@@ -30,17 +50,25 @@ class AssetService:
             name_en=data.get("name_en"),
             description=data.get("description"),
             category=data.get("category", "equipment"),
-            asset_account_id=int(data["asset_account_id"]),
-            depreciation_account_id=int(data.get("depreciation_account_id"))
-            if data.get("depreciation_account_id")
-            else None,
-            expense_account_id=int(data.get("expense_account_id")) if data.get("expense_account_id") else None,
+            asset_account_id=AssetService._required_int(data.get("asset_account_id"), gettext("اختر حساب الأصل الثابت.")),
+            depreciation_account_id=(
+                AssetService._required_int(data.get("depreciation_account_id"), gettext("اختر حساب مجمع الإهلاك."))
+                if data.get("depreciation_account_id")
+                else None
+            ),
+            expense_account_id=(
+                AssetService._required_int(data.get("expense_account_id"), gettext("اختر حساب مصروف الإهلاك."))
+                if data.get("expense_account_id")
+                else None
+            ),
             purchase_date=data["purchase_date"],
-            purchase_price=Decimal(str(data["purchase_price"])),
-            salvage_value=Decimal(str(data.get("salvage_value", 0))),
+            purchase_price=AssetService._decimal(data.get("purchase_price"), gettext("سعر الشراء مطلوب.")),
+            salvage_value=AssetService._decimal(data.get("salvage_value"), gettext("قيمة الإنقاذ غير صالحة.")),
             depreciation_method=data.get("depreciation_method", "straight_line"),
-            useful_life_years=int(data["useful_life_years"]),
-            useful_life_months=int(data.get("useful_life_months", 0)) or None,
+            useful_life_years=AssetService._required_int(data.get("useful_life_years"), gettext("العمر الإنتاجي بالسنوات مطلوب.")),
+            useful_life_months=(
+                AssetService._required_int(data.get("useful_life_months") or 0, gettext("عدد أشهر العمر الإنتاجي غير صالح.")) or None
+            ),
             location=data.get("location"),
             cost_center_id=int(data["cost_center_id"]) if data.get("cost_center_id") else None,
             branch_id=int(data["branch_id"]) if data.get("branch_id") else None,

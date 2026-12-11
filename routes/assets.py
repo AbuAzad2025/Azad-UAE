@@ -5,7 +5,7 @@ from flask_login import login_required
 from services.asset_service import AssetService
 from utils.db_safety import atomic_transaction
 from utils.decorators import permission_required
-from utils.error_messages import safe_error
+from utils.error_messages import ErrorCategory, refuse, safe_error
 from utils.numeric_input import parse_decimal_field
 from utils.tenanting import tenant_get_or_404
 
@@ -32,8 +32,10 @@ def create():
                 asset = AssetService.create_asset(request.form, None)
             flash(gettext("تم إنشاء الأصل"), "success")
             return redirect(url_for("assets.detail", asset_id=asset.id))
-        except (ValueError, KeyError) as e:
-            flash(safe_error(e, context=__name__), "danger")
+        except KeyError as e:
+            refuse(e, context=__name__)
+        except ValueError as e:
+            refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     return render_template("assets/create.html")
 
 
@@ -61,8 +63,10 @@ def edit(asset_id):
                 AssetService.update_asset(asset, request.form)
             flash(gettext("تم تحديث الأصل"), "success")
             return redirect(url_for("assets.detail", asset_id=asset.id))
-        except (ValueError, KeyError) as e:
-            flash(safe_error(e, context=__name__), "danger")
+        except KeyError as e:
+            refuse(e, context=__name__)
+        except ValueError as e:
+            refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     return render_template("assets/create.html", asset=asset)
 
 
@@ -101,8 +105,10 @@ def dispose(asset_id):
                 AssetService.dispose_asset(asset, disposal_date, disposal_price, notes=notes)
             flash(gettext("تم التخلص من الأصل"), "success")
             return redirect(url_for("assets.detail", asset_id=asset.id))
-        except (ValueError, KeyError) as e:
-            flash(safe_error(e, context=__name__), "danger")
+        except KeyError as e:
+            refuse(e, context=__name__)
+        except ValueError as e:
+            refuse(e, context=__name__, category=ErrorCategory.BUSINESS)
     return render_template("assets/disposal.html", asset=asset)
 
 
