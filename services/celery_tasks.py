@@ -384,13 +384,19 @@ def revaluate_open_fx_items(tenant_id: int | None = None):
 
 @celery.task
 def cleanup_old_cache():
-    from extensions import cache
+    # Like every sibling task: the Cache extension needs a bound app, which
+    # a bare worker process does not have until create_app() runs.
+    from app import create_app
 
-    try:
-        cache.clear()
-        return {"success": True, "message": "Cache cleared"}
-    except Exception as e:
-        return {"success": False, "error": str(e)}
+    app = create_app()
+    with app.app_context():
+        from extensions import cache
+
+        try:
+            cache.clear()
+            return {"success": True, "message": "Cache cleared"}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
 
 
 @celery.task(name="services.celery_tasks.sync_carrier_tracking")
