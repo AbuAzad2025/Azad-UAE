@@ -2862,6 +2862,8 @@ TRANSLATIONS = {
     "AI Settings": {"ar": "إعدادات الذكاء الاصطناعي", "en": "AI Settings"},
     "Smart Analytics": {"ar": "تحليلات ذكية", "en": "Smart Analytics"},
     "Smart Reports": {"ar": "تقارير ذكية", "en": "Smart Reports"},
+    "Maintenance Module": {"ar": "وحدة الصيانة", "en": "Maintenance Module"},
+    "Multi-country Tax": {"ar": "ضرائب متعددة الدول", "en": "Multi-country Tax"},
     "Smart Queries": {"ar": "استعلامات ذكية", "en": "Smart Queries"},
     "Outgoing Cheques Management": {"ar": "إدارة الشيكات الصادرة", "en": "Outgoing Cheques Management"},
     "Incoming Cheques Management": {"ar": "إدارة الشيكات الواردة", "en": "Incoming Cheques Management"},
@@ -8350,9 +8352,9 @@ TRANSLATIONS = {
         "en": "New powerful modules: Arabic AI, integrated online store, and multi-warehouse management.",
     },
     "Arabic AI Assistant": {"ar": "مساعد ذكاء اصطناعي عربي", "en": "Arabic AI Assistant"},
-    "Built-in Groq AI understands Arabic: creates customers, records invoices, generates reports, detects anomalies. No ChatGPT subscription needed.": {
-        "ar": "مساعد Groq المدمج يفهم العربية وينفذ أوامرك: ينشئ العملاء، يسجل الفواتير، يولد التقارير، ويكشف الشذوذ. بدون اشتراك ChatGPT.",
-        "en": "Built-in Groq AI understands Arabic: creates customers, records invoices, generates reports, detects anomalies. No ChatGPT subscription needed.",
+    "Built-in AI understands Arabic: creates customers, records invoices, generates reports, detects anomalies. No external subscription needed.": {
+        "ar": "المساعد الذكي المدمج يفهم العربية وينفذ أوامرك: ينشئ العملاء، يسجل الفواتير، يولد التقارير، ويكشف الشذوذ. بدون أي اشتراك خارجي.",
+        "en": "Built-in AI understands Arabic: creates customers, records invoices, generates reports, detects anomalies. No external subscription needed.",
     },
     "Online Storefront": {"ar": "متجر إلكتروني متكامل", "en": "Online Storefront"},
     "Store linked to inventory & accounting. Cart, reviews, wishlist, loyalty, coupons, bookings. Launches with your live data.": {
@@ -8368,9 +8370,9 @@ TRANSLATIONS = {
     "Double-Entry GL": {"ar": "محاسبة قيد مزدوج", "en": "Double-Entry GL"},
     "Core Platform": {"ar": "أركان المنصة", "en": "Core Platform"},
     "Four Integrated Pillars": {"ar": "أربعة أركان متكاملة", "en": "Four Integrated Pillars"},
-    "125+ database tables and 25+ software modules covering every aspect of your business.": {
-        "ar": "أكثر من 125 جدول بيانات و 25+ وحدة برمجية تغطي كل جوانب إدارة أعمالك.",
-        "en": "125+ database tables and 25+ software modules covering every aspect of your business.",
+    "189 database tables and 50+ integrated modules covering every aspect of your business.": {
+        "ar": "189 جدول بيانات و 50+ وحدة متكاملة تغطي كل جوانب إدارة أعمالك.",
+        "en": "189 database tables and 50+ integrated modules covering every aspect of your business.",
     },
     "Multi-Warehouse & Barcode": {"ar": "المخازن المتعددة والباركود", "en": "Multi-Warehouse & Barcode"},
     "Unlimited warehouse management with quantity, cost, and movement tracking.": {
@@ -8518,9 +8520,9 @@ TRANSLATIONS = {
     },
     "Quick Answers": {"ar": "إجابات سريعة", "en": "Quick Answers"},
     "What is Azadexa?": {"ar": "ما هي منصة أزاديكسا؟", "en": "What is Azadexa?"},
-    "Azadexa is a multi-tenant ERP platform built in Palestine. It includes 25+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM.": {
-        "ar": "أزاديكسا (Azadexa) هي منصة ERP متعددة المستأجرين مطورة في فلسطين. تضم 25+ وحدة متكاملة: محاسبة قيد مزدوج، مبيعات، مشتريات، مخزون، HR، رواتب، نقاط بيع، متجر إلكتروني، CRM.",
-        "en": "Azadexa is a multi-tenant ERP platform built in Palestine. It includes 25+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM.",
+    "Azadexa is a multi-tenant ERP platform built in Palestine. It includes 50+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM, maintenance.": {
+        "ar": "أزاديكسا (Azadexa) هي منصة ERP متعددة المستأجرين مطورة في فلسطين. تضم 50+ وحدة متكاملة: محاسبة قيد مزدوج، مبيعات، مشتريات، مخزون، HR، رواتب، نقاط بيع، متجر إلكتروني، CRM، صيانة.",
+        "en": "Azadexa is a multi-tenant ERP platform built in Palestine. It includes 50+ integrated modules: double-entry accounting, sales, purchases, inventory, HR, payroll, POS, e-commerce, CRM, maintenance.",
     },
     "What makes it different from basic accounting software?": {
         "ar": "ما الفرق بين أزاديكسا وبرامج المحاسبة العادية؟",
