@@ -166,14 +166,6 @@ $(document).ready(() => {
 		}, 250);
 	});
 
-	// تعطيل loading للبطاقات - يسبب مشاكل
-	// $('.card').each(function() {
-	//     const $card = $(this);
-	//     if ($card.find('table').length > 0) {
-	//         $card.find('.card-body').addClass('loading');
-	//     }
-	// });
-
 	// Optimize tooltips
 	$('[data-toggle="tooltip"]').tooltip({
 		delay: { show: 500, hide: 100 },

@@ -336,11 +336,21 @@ def journals_management():
     page = request.args.get("page", 1, type=int)
     per_page = 20
 
-    entries = (
-        _entries().order_by(GLJournalEntry.created_at.desc()).paginate(page=page, per_page=per_page, error_out=False)
+    base_query = _entries()
+    posted_count = base_query.filter(GLJournalEntry.is_posted.is_(True)).count()
+    draft_count = base_query.filter(GLJournalEntry.is_posted.is_(False)).count()
+    reversed_count = base_query.filter(GLJournalEntry.is_reversed.is_(True)).count()
+    entries = base_query.order_by(GLJournalEntry.created_at.desc()).paginate(
+        page=page, per_page=per_page, error_out=False
     )
 
-    return render_template("admin/ledger/journals.html", entries=entries)
+    return render_template(
+        "admin/ledger/journals.html",
+        entries=entries,
+        posted_count=posted_count,
+        draft_count=draft_count,
+        reversed_count=reversed_count,
+    )
 
 
 @admin_ledger_bp.route("/journals/<int:id>/view")

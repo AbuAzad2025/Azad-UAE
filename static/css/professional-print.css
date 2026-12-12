@@ -1,4 +1,4 @@
-/* {{ t('تصميم') }} {{ t('Gulf_2') }} {{ t('فاخر') }} {{ t('Printing_2') }} */
+/* تصميم Gulf_2 فاخر Printing_2 */
 @media print {
   body {
     font-family: Arial, Tahoma, sans-serif;
@@ -84,7 +84,7 @@
     color: #495057;
   }
 
-  /* {{ t('جداول') }} {{ t('فاخرة') }} */
+  /* جداول فاخرة */
   .luxury-table {
     width: 100%;
     border-collapse: collapse;
@@ -144,7 +144,7 @@
     border-bottom: none;
   }
 
-  /* {{ t('ألوان') }} {{ t('Specific') }} {{ t('للأرقام') }} */
+  /* ألوان Specific للأرقام */
   .amount-positive {
     color: #28a745;
     font-weight: bold;
@@ -159,7 +159,7 @@
     color: #6c757d;
   }
 
-  /* {{ t('تذييل') }} {{ t('فاخر') }} */
+  /* تذييل فاخر */
   .print-footer {
     margin-top: 50px;
     padding: 30px;
@@ -186,7 +186,7 @@
     height: 40px;
   }
 
-  /* {{ t('Hide') }} {{ t('العناصر') }} غير {{ t('المرغوبة') }} */
+  /* Hide العناصر غير المرغوبة */
   .no-print {
     display: none !important;
   }
@@ -215,14 +215,14 @@
     break-inside: avoid;
   }
 
-  /* {{ t('تحسين') }} {{ t('الخطوط') }} */
+  /* تحسين الخطوط */
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 }
 
-/* {{ t('تصميم') }} {{ t('الشاشة') }} */
+/* تصميم الشاشة */
 .print-controls {
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   padding: 20px;

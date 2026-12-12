@@ -152,8 +152,7 @@
       <div class="card-body">
         <div class="d-flex justify-content-between">
           <div>
-            <!-- TODO: move to backend-provided posted_count -->
-            <h4 class="mb-0">{{ entries.items|selectattr('is_posted', 'equalto', True)|list|length }}</h4>
+            <h4 class="mb-0">{{ posted_count }}</h4>
             <p class="mb-0">{{ t('Posted Entries') }}</p>
           </div>
           <div class="align-self-center">
@@ -169,8 +168,7 @@
       <div class="card-body">
         <div class="d-flex justify-content-between">
           <div>
-            <!-- TODO: move to backend-provided draft_count -->
-            <h4 class="mb-0">{{ entries.items|selectattr('is_posted', 'equalto', False)|list|length }}</h4>
+            <h4 class="mb-0">{{ draft_count }}</h4>
             <p class="mb-0">{{ t('Drafts') }}</p>
           </div>
           <div class="align-self-center">
@@ -186,8 +184,7 @@
       <div class="card-body">
         <div class="d-flex justify-content-between">
           <div>
-            <!-- TODO: move to backend-provided reversed_count -->
-            <h4 class="mb-0">{{ entries.items|selectattr('is_reversed', 'equalto', True)|list|length }}</h4>
+            <h4 class="mb-0">{{ reversed_count }}</h4>
             <p class="mb-0">{{ t('Reversed Entries') }}</p>
           </div>
           <div class="align-self-center">
