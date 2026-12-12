@@ -182,18 +182,22 @@ def landing():
 
 
 def _active_stores() -> list:
+    """Public storefronts only: a tenant without a reachable store is not listed."""
     try:
-        from services.user_service import UserService
+        from models.tenant import Tenant
+        from services.store_service import StoreService
 
-        tenants = UserService.active_tenants()
-        return [
-            {
-                "store_slug": getattr(t, "slug", str(t.id)),
-                "name_ar": getattr(t, "name_ar", getattr(t, "name", "")),
-                "name_en": getattr(t, "name_en", ""),
-            }
-            for t in tenants
-        ]
+        rows = []
+        for store in StoreService.list_public_stores():
+            tenant = db.session.get(Tenant, store.tenant_id)
+            rows.append(
+                {
+                    "store_slug": store.store_slug,
+                    "name_ar": getattr(tenant, "name_ar", "") or "",
+                    "name_en": getattr(tenant, "name_en", "") or "",
+                }
+            )
+        return rows
     except Exception:
         return []
 

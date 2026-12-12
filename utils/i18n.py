@@ -8335,7 +8335,12 @@ TRANSLATIONS = {
     "No credit card": {"ar": "بدون بطاقة ائتمان", "en": "No credit card"},
     "100% Cloud": {"ar": "سحابي بالكامل", "en": "100% Cloud"},
     "Full Arabic support": {"ar": "دعم عربي كامل", "en": "Full Arabic support"},
-    "Built in UAE": {"ar": "مطوّر في فلسطين", "en": "Built in Palestine"},
+    "Multi-country ready": {"ar": "يدعم عدة دول", "en": "Multi-country ready"},
+    "Azad Smart Systems - Best ERP Software 2026": {
+        "ar": "شركة أزاد للأنظمة الذكية - أفضل برنامج ERP 2026",
+        "en": "Azad Smart Systems - Best ERP Software 2026",
+    },
+    "Azad - ERP with AI": {"ar": "أزاد - نظام ERP بالذكاء الاصطناعي", "en": "Azad - ERP with AI"},
     "Auto Parts": {"ar": "قطع غيار", "en": "Auto Parts"},
     "Supermarket": {"ar": "سوبرماركت", "en": "Supermarket"},
     "Workshop": {"ar": "ورش", "en": "Workshop"},
@@ -8379,9 +8384,9 @@ TRANSLATIONS = {
     "Smart reorder alerts": {"ar": "تنبيهات إعادة طلب ذكية", "en": "Smart reorder alerts"},
     "3 price tiers": {"ar": "3 مستويات أسعار", "en": "3 price tiers"},
     "POS & E-Invoicing": {"ar": "الكاشير والفواتير الإلكترونية", "en": "POS & E-Invoicing"},
-    "Fast POS with UAE-compliant e-invoicing.": {
-        "ar": "نقاط بيع سريعة مع فواتير إلكترونية متوافقة مع قوانين فلسطين.",
-        "en": "Fast POS with Palestine-compliant e-invoicing.",
+    "Fast POS with statutory e-invoicing.": {
+        "ar": "نقاط بيع سريعة مع فاتورة إلكترونية نظامية.",
+        "en": "Fast POS with statutory e-invoicing.",
     },
     "Touch POS interface": {"ar": "واجهة كاشير لمسية", "en": "Touch POS interface"},
     "Document verification QR on print": {

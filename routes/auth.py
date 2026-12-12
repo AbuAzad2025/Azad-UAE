@@ -130,19 +130,19 @@ def _render_login(**extra):
         access_mode = "users"
     active_stores = []
     try:
-        from services.user_service import UserService
+        from models.tenant import Tenant
+        from services.store_service import StoreService
 
-        with current_app.app_context():
-            active_tenants = UserService.active_tenants()
-            active_stores = [
+        for store in StoreService.list_public_stores():
+            tenant = db.session.get(Tenant, store.tenant_id)
+            active_stores.append(
                 {
-                    "id": t.id,
-                    "name_ar": getattr(t, "name_ar", getattr(t, "name", "")),
-                    "name_en": getattr(t, "name_en", getattr(t, "name", "")),
-                    "store_slug": getattr(t, "store_slug", str(getattr(t, "id", 0))),
+                    "id": getattr(tenant, "id", store.tenant_id),
+                    "name_ar": getattr(tenant, "name_ar", "") or "",
+                    "name_en": getattr(tenant, "name_en", "") or "",
+                    "store_slug": store.store_slug,
                 }
-                for t in active_tenants
-            ]
+            )
     except Exception as exc:
         import logging
 

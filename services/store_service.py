@@ -356,6 +356,18 @@ class StoreService:
         return int(getattr(online_wh, "tenant_id", 0) or 0) == int(store.tenant_id)
 
     @staticmethod
+    def list_public_stores() -> list[TenantStore]:
+        """Storefronts that are actually reachable by anonymous visitors.
+
+        Public banners used to list every active *tenant* as a store, so a
+        tenant whose storefront is disabled (or platform-locked, or whose
+        online warehouse is missing) produced a dead ``/s/<slug>/`` link.
+        The availability rules stay in one place: ``is_store_publicly_available``.
+        """
+        stores = TenantStore.query.filter_by(is_enabled=True, platform_disabled=False).all()
+        return [store for store in stores if StoreService.is_store_publicly_available(store)]
+
+    @staticmethod
     def cart_session_key(tenant_id: int) -> str:
         return f"shop_cart_{int(tenant_id)}"
 
