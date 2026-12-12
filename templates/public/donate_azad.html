@@ -13,6 +13,44 @@
     .azad-flash-item { padding: 12px 16px; border-radius: 10px; border: 1px solid currentColor; background: rgba(255,255,255,.92); color: #7a2020; line-height: 1.7; white-space: pre-line; }
     .azad-flash-item--success { color: #14663f; }
     .azad-flash-item--warning { color: #8a5a00; }
+
+    /* Payment details: one calm card per method, each value copyable. */
+    .az-pay-details {
+      margin: 14px 0 18px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      text-align: start;
+    }
+    .az-pay-title { font-weight: 700; margin-bottom: 4px; }
+    .az-pay-note { margin: 0 0 8px; opacity: 0.8; font-size: 0.88rem; line-height: 1.6; }
+    .az-pay-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 7px 0;
+      border-top: 1px dashed rgba(0, 0, 0, 0.08);
+    }
+    .az-pay-row:first-of-type { border-top: 0; }
+    .az-pay-label { min-width: 96px; font-weight: 600; font-size: 0.85rem; opacity: 0.85; }
+    .az-pay-value { flex: 1; min-width: 180px; word-break: break-all; }
+    .az-pay-code { font-family: ui-monospace, "Courier New", monospace; font-size: 0.92rem; }
+    .az-copy-btn {
+      border: 0;
+      cursor: pointer;
+      background: rgba(0, 0, 0, 0.06);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 0.8rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.2s, color 0.2s;
+    }
+    .az-copy-btn:hover { background: rgba(0, 0, 0, 0.12); }
+    .az-copy-btn.copied { background: #14663f; color: #fff; }
   </style>
 </head>
 <body class="az-donate {{ _('dir_ltr') }}">
@@ -64,21 +102,81 @@
             </div>
           </div>
 
-          {% if vault.bank_iban %}
-          <div class="az-bank-hint" id="bank-hint">
-            {{ t('Bank_Transfer_Hint') }}
-            <br><strong>{{ vault.bank_name or '' }}</strong>
-            {% if vault.bank_iban %}<br>IBAN: {{ vault.bank_iban }}{% endif %}
-            {% if vault.bank_country or vault.bank_currency %}<br>{{ vault.bank_country or '' }}{% if vault.bank_country and vault.bank_currency %} · {% endif %}{{ vault.bank_currency or '' }}{% endif %}
+          {% if vault.bank_iban or vault.bank_account_number %}
+          <div class="az-pay-details" id="bank-hint">
+            <div class="az-pay-title"><i class="fas fa-university" aria-hidden="true"></i> {{ t('Bank_Transfer') }}</div>
+            <p class="az-pay-note">{{ t('Bank_Transfer_Hint') }} — {{ t('Add the transfer reference in the notes.') }}</p>
+            {% if vault.bank_name %}
+            <div class="az-pay-row">
+              <span class="az-pay-label">{{ t('Bank') }}</span>
+              <span class="az-pay-value">{{ vault.bank_name }}{% if vault.bank_country %} · {{ vault.bank_country }}{% endif %}{% if vault.bank_currency %} · {{ vault.bank_currency }}{% endif %}</span>
+            </div>
+            {% endif %}
+            {% if vault.bank_iban %}
+            <div class="az-pay-row">
+              <span class="az-pay-label">IBAN</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-iban">{{ vault.bank_iban }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-iban" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+            </div>
+            {% endif %}
+            {% if vault.bank_account_number %}
+            <div class="az-pay-row">
+              <span class="az-pay-label">{{ t('Account') }}</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-bank-account">{{ vault.bank_account_number }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-bank-account" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+            </div>
+            {% endif %}
           </div>
           {% endif %}
 
           {% if vault.bitcoin_address or vault.ethereum_address or vault.usdt_address %}
-          <div class="az-bank-hint" id="crypto-hint">
-            Crypto:
-            {% if vault.bitcoin_address %}<br>Bitcoin (BTC): <span dir="ltr">{{ vault.bitcoin_address }}</span>{% endif %}
-            {% if vault.ethereum_address %}<br>Ethereum (ETH): <span dir="ltr">{{ vault.ethereum_address }}</span>{% endif %}
-            {% if vault.usdt_address %}<br>USDT: <span dir="ltr">{{ vault.usdt_address }}</span>{% endif %}
+          <div class="az-pay-details" id="crypto-hint">
+            <div class="az-pay-title"><i class="fab fa-bitcoin" aria-hidden="true"></i> Crypto</div>
+            <p class="az-pay-note">{{ t('Send only the matching coin and network.') }}</p>
+            {% if vault.bitcoin_address %}
+            <div class="az-pay-row">
+              <span class="az-pay-label"><i class="fab fa-bitcoin" aria-hidden="true"></i> Bitcoin</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-btc">{{ vault.bitcoin_address }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-btc" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+            </div>
+            {% endif %}
+            {% if vault.ethereum_address %}
+            <div class="az-pay-row">
+              <span class="az-pay-label"><i class="fab fa-ethereum" aria-hidden="true"></i> Ethereum</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-eth">{{ vault.ethereum_address }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-eth" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+            </div>
+            {% endif %}
+            {% if vault.usdt_address %}
+            <div class="az-pay-row">
+              <span class="az-pay-label"><i class="fas fa-coins" aria-hidden="true"></i> USDT</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-usdt">{{ vault.usdt_address }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-usdt" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+            </div>
+            {% endif %}
+          </div>
+          {% endif %}
+
+          {% if vault.paypal_business_email %}
+          <div class="az-pay-details">
+            <div class="az-pay-title"><i class="fab fa-paypal" aria-hidden="true"></i> PayPal</div>
+            <div class="az-pay-row">
+              <span class="az-pay-label">Email</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-paypal">{{ vault.paypal_business_email }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-paypal" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+            </div>
           </div>
           {% endif %}
 
@@ -108,5 +206,40 @@
     </div>
     <div class="az-tatreez-top"></div>
   </div>
+  <script nonce="{{ csp_nonce() }}">
+    document.querySelectorAll('.az-copy-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var target = document.getElementById(btn.dataset.copyTarget || '');
+        if (!target) { return; }
+        var text = (target.textContent || '').trim();
+        var label = btn.querySelector('.az-copy-text');
+        var original = label ? label.textContent : '';
+        var done = function () {
+          btn.classList.add('copied');
+          if (label) { label.textContent = btn.dataset.copiedLabel || original; }
+          window.setTimeout(function () {
+            btn.classList.remove('copied');
+            if (label) { label.textContent = original; }
+          }, 1600);
+        };
+        var fallback = function () {
+          var area = document.createElement('textarea');
+          area.value = text;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          try { document.execCommand('copy'); done(); } catch (e) { /* selection stays for manual copy */ }
+          document.body.removeChild(area);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, fallback);
+        } else {
+          fallback();
+        }
+      });
+    });
+  </script>
 </body>
 </html>

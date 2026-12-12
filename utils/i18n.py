@@ -6104,6 +6104,14 @@ TRANSLATIONS = {
         "ar": "حوّل المبلغ إلى الحساب البنكي الموضح",
         "en": "Transfer the amount to the bank account shown",
     },
+    "Send only the matching coin and network.": {
+        "ar": "أرسل فقط العملة والشبكة المطابقة للعنوان المذكور.",
+        "en": "Send only the matching coin and network.",
+    },
+    "Add the transfer reference in the notes.": {
+        "ar": "أضف رقم المرجع أو اسمك في ملاحظات الحوالة.",
+        "en": "Add the transfer reference in the notes.",
+    },
     "Base_Currency": {"ar": "العملة الأساسية", "en": "Base Currency"},
     "Basic": {"ar": "أساسية", "en": "Basic"},
     "Basic_Data": {"ar": "البيانات الأساسية", "en": "Basic Data"},
