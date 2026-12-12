@@ -105,12 +105,12 @@ All plans include: GL, inventory, invoices, multi-currency, cheque management, r
 
 | Document | Purpose |
 |----------|---------|
-| [`docs/architecture.md`](docs/architecture.md) | System design, tenant model, security compliance |
-| [`docs/user-guide.md`](docs/user-guide.md) | Module workflows for tenant users |
-| [`docs/api.md`](docs/api.md) | REST & GraphQL integration specifications |
-| [`SECURITY.md`](SECURITY.md) | Security policies and vulnerability disclosure |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development standards and contribution guidelines |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Product roadmap and upcoming features |
+| [`docs/GRIMOIRE.md`](docs/GRIMOIRE.md) | Engineering standards |
+| [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) | Module workflows for tenant users |
+| [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) | API endpoints (generated from the live URL map) |
+| [`docs/DEPLOYMENT_GUIDE.md`](docs/DEPLOYMENT_GUIDE.md) | Deployment guide |
+| [`docs/RUN.md`](docs/RUN.md) | Operator runbook |
+| [`dev/docs/ARCHITECTURE_BLUEPRINT.md`](dev/docs/ARCHITECTURE_BLUEPRINT.md) | System design, tenant model, security compliance |
 
 ---
 
