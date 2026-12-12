@@ -22,6 +22,8 @@ depends_on = None
 
 
 def upgrade():
+    # JSONB is PostgreSQL-only; SQLite stores the same payloads as JSON.
+    json_type = sa.JSON() if op.get_bind().dialect.name == "sqlite" else JSONB()
     op.create_table(
         "dashboard_widgets",
         sa.Column("id", sa.Integer(), nullable=False),
@@ -44,7 +46,7 @@ def upgrade():
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("tenant_id", sa.Integer(), nullable=False),
         sa.Column("user_id", sa.Integer(), nullable=False),
-        sa.Column("layout_json", JSONB(), nullable=False),
+        sa.Column("layout_json", json_type, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="CASCADE"),

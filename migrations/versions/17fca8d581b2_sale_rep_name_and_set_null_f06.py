@@ -43,7 +43,38 @@ def _fk_exists(table: str, fk_name: str) -> bool:
         return False
 
 
+def _sqlite_view_guard(fn):
+    """Run fn with reconciliation views temporarily dropped on SQLite.
+
+    Batch table recreation renames the old table away momentarily, which
+    SQLite validates against dependent views and rejects ("error in view
+    ... no such table"). Dropping and recreating the views around the
+    recreation avoids the dangling reference. PostgreSQL is unaffected.
+    """
+    if op.get_bind().dialect.name != "sqlite":
+        fn()
+        return
+    views = op.get_bind().execute(
+        sa.text(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' "
+            "AND name IN ('v_product_stock_reconciliation', 'v_customer_balance_reconciliation')"
+        )
+    ).fetchall()
+    for name, _sql in views:
+        op.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"'))
+    try:
+        fn()
+    finally:
+        for _name, sql in views:
+            if sql:
+                op.execute(sa.text(sql))
+
+
 def upgrade():
+    _sqlite_view_guard(_upgrade_impl)
+
+
+def _upgrade_impl():
     # Add sales_rep_name
     if not _column_exists("sales", "sales_rep_name"):
         with op.batch_alter_table("sales", schema=None) as batch_op:
@@ -79,6 +110,10 @@ def upgrade():
 
 
 def downgrade():
+    _sqlite_view_guard(_downgrade_impl)
+
+
+def _downgrade_impl():
     if _column_exists("sales", "sales_rep_name"):
         with op.batch_alter_table("sales", schema=None) as batch_op:
             batch_op.drop_column("sales_rep_name")

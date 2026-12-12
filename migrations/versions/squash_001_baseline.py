@@ -4580,3191 +4580,1819 @@ def upgrade():
         batch_op.create_index(batch_op.f("ix_timesheets_tenant_id"), ["tenant_id"], unique=False)
         batch_op.create_index(batch_op.f("ix_timesheets_user_id"), ["user_id"], unique=False)
 
-    with op.batch_alter_table("branches"):
-        op.create_foreign_key(
-            "fk_branches_tenant_id",
-            "branches",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_branch_id", "cheques", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_customer_id", "cheques", "customers", ["customer_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_expense_id", "cheques", "expenses", ["expense_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_payment_id", "cheques", "payments", ["payment_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_purchase_id", "cheques", "purchases", ["purchase_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_receipt_id", "cheques", "receipts", ["receipt_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_sale_id", "cheques", "sales", ["sale_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_supplier_id", "cheques", "suppliers", ["supplier_id"], ["id"])
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key(
-            "fk_cheques_tenant_id",
-            "cheques",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("cheques"):
-        op.create_foreign_key("fk_cheques_user_id", "cheques", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key("fk_payments_branch_id", "payments", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key("fk_payments_cheque_id", "payments", "cheques", ["cheque_id"], ["id"])
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key("fk_payments_customer_id", "payments", "customers", ["customer_id"], ["id"])
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key("fk_payments_purchase_id", "payments", "purchases", ["purchase_id"], ["id"])
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key("fk_payments_sale_id", "payments", "sales", ["sale_id"], ["id"])
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key("fk_payments_supplier_id", "payments", "suppliers", ["supplier_id"], ["id"])
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key(
-            "fk_payments_tenant_id",
-            "payments",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("payments"):
-        op.create_foreign_key("fk_payments_user_id", "payments", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("receipts"):
-        op.create_foreign_key("fk_receipts_branch_id", "receipts", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("receipts"):
-        op.create_foreign_key("fk_receipts_cheque_id", "receipts", "cheques", ["cheque_id"], ["id"])
-    with op.batch_alter_table("receipts"):
-        op.create_foreign_key("fk_receipts_customer_id", "receipts", "customers", ["customer_id"], ["id"])
-    with op.batch_alter_table("receipts"):
-        op.create_foreign_key(
-            "fk_receipts_tenant_id",
-            "receipts",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("receipts"):
-        op.create_foreign_key("fk_receipts_user_id", "receipts", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("tenants"):
-        op.create_foreign_key("fk_tenants_created_by", "tenants", "users", ["created_by"], ["id"])
-    with op.batch_alter_table("users"):
-        op.create_foreign_key("fk_users_branch_id", "users", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("users"):
-        op.create_foreign_key("fk_users_role_id", "users", "roles", ["role_id"], ["id"])
-    with op.batch_alter_table("users"):
-        op.create_foreign_key(
-            "fk_users_tenant_id",
-            "users",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("ai_expertise"):
-        op.create_foreign_key(
-            "fk_ai_expertise_tenant_id",
-            "ai_expertise",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("ai_interactions"):
-        op.create_foreign_key(
-            "fk_ai_interactions_tenant_id",
-            "ai_interactions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("ai_interactions"):
-        op.create_foreign_key(
-            "fk_ai_interactions_user_id",
-            "ai_interactions",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("ai_memories"):
-        op.create_foreign_key(
-            "fk_ai_memories_tenant_id",
-            "ai_memories",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("api_keys"):
-        op.create_foreign_key("fk_api_keys_created_by", "api_keys", "users", ["created_by"], ["id"])
-    with op.batch_alter_table("archived_records"):
-        op.create_foreign_key(
-            "fk_archived_records_archived_by",
-            "archived_records",
-            "users",
-            ["archived_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("archived_records"):
-        op.create_foreign_key(
-            "fk_archived_records_tenant_id",
-            "archived_records",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("attendances"):
-        op.create_foreign_key(
-            "fk_attendances_branch_id",
-            "attendances",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("attendances"):
-        op.create_foreign_key(
-            "fk_attendances_tenant_id",
-            "attendances",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("attendances"):
-        op.create_foreign_key(
-            "fk_attendances_user_id",
-            "attendances",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("audit_logs"):
-        op.create_foreign_key(
-            "fk_audit_logs_tenant_id",
-            "audit_logs",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("audit_logs"):
-        op.create_foreign_key("fk_audit_logs_user_id", "audit_logs", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("azad_subscription_fees"):
-        op.create_foreign_key(
-            "fk_azad_subscription_fees_tenant_id",
-            "azad_subscription_fees",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("budgets"):
-        op.create_foreign_key("fk_budgets_approved_by", "budgets", "users", ["approved_by"], ["id"])
-    with op.batch_alter_table("budgets"):
-        op.create_foreign_key("fk_budgets_branch_id", "budgets", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("budgets"):
-        op.create_foreign_key("fk_budgets_created_by", "budgets", "users", ["created_by"], ["id"])
-    with op.batch_alter_table("budgets"):
-        op.create_foreign_key(
-            "fk_budgets_tenant_id",
-            "budgets",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("campaigns"):
-        op.create_foreign_key(
-            "fk_campaigns_tenant_id",
-            "campaigns",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("card_payments"):
-        op.create_foreign_key(
-            "fk_card_payments_tenant_id",
-            "card_payments",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("cost_centers"):
-        op.create_foreign_key(
-            "fk_cost_centers_manager_id",
-            "cost_centers",
-            "users",
-            ["manager_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("cost_centers"):
-        op.create_foreign_key(
-            "fk_cost_centers_parent_id",
-            "cost_centers",
-            "cost_centers",
-            ["parent_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("cost_centers"):
-        op.create_foreign_key(
-            "fk_cost_centers_tenant_id",
-            "cost_centers",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_stages"):
-        op.create_foreign_key(
-            "fk_crm_stages_tenant_id",
-            "crm_stages",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_teams"):
-        op.create_foreign_key(
-            "fk_crm_teams_leader_id",
-            "crm_teams",
-            "users",
-            ["leader_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("crm_teams"):
-        op.create_foreign_key(
-            "fk_crm_teams_tenant_id",
-            "crm_teams",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("departments"):
-        op.create_foreign_key(
-            "fk_departments_manager_id",
-            "departments",
-            "users",
-            ["manager_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("departments"):
-        op.create_foreign_key(
-            "fk_departments_parent_id",
-            "departments",
-            "departments",
-            ["parent_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("departments"):
-        op.create_foreign_key(
-            "fk_departments_tenant_id",
-            "departments",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("document_sequences"):
-        op.create_foreign_key(
-            "fk_document_sequences_tenant_id",
-            "document_sequences",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("document_snapshots"):
-        op.create_foreign_key(
-            "fk_document_snapshots_created_by",
-            "document_snapshots",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("document_snapshots"):
-        op.create_foreign_key(
-            "fk_document_snapshots_tenant_id",
-            "document_snapshots",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("document_verifications"):
-        op.create_foreign_key(
-            "fk_document_verifications_created_by",
-            "document_verifications",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("document_verifications"):
-        op.create_foreign_key(
-            "fk_document_verifications_tenant_id",
-            "document_verifications",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("donations"):
-        op.create_foreign_key(
-            "fk_donations_tenant_id",
-            "donations",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("email_lists"):
-        op.create_foreign_key(
-            "fk_email_lists_tenant_id",
-            "email_lists",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("email_templates"):
-        op.create_foreign_key(
-            "fk_email_templates_tenant_id",
-            "email_templates",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("employees"):
-        op.create_foreign_key("fk_employees_branch_id", "employees", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("employees"):
-        op.create_foreign_key(
-            "fk_employees_tenant_id",
-            "employees",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("error_audit_logs"):
-        op.create_foreign_key(
-            "fk_error_audit_logs_resolved_by",
-            "error_audit_logs",
-            "users",
-            ["resolved_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("error_audit_logs"):
-        op.create_foreign_key(
-            "fk_error_audit_logs_tenant_id",
-            "error_audit_logs",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("error_audit_logs"):
-        op.create_foreign_key(
-            "fk_error_audit_logs_user_id",
-            "error_audit_logs",
-            "users",
-            ["user_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("exchange_rate_records"):
-        op.create_foreign_key(
-            "fk_exchange_rate_records_created_by",
-            "exchange_rate_records",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("exchange_rate_records"):
-        op.create_foreign_key(
-            "fk_exchange_rate_records_tenant_id",
-            "exchange_rate_records",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("exchange_rates"):
-        op.create_foreign_key(
-            "fk_exchange_rates_created_by",
-            "exchange_rates",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("exchange_rates"):
-        op.create_foreign_key(
-            "fk_exchange_rates_currency_id",
-            "exchange_rates",
-            "currencies",
-            ["currency_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("expense_categories"):
-        op.create_foreign_key(
-            "fk_expense_categories_tenant_id",
-            "expense_categories",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("fiscal_positions"):
-        op.create_foreign_key(
-            "fk_fiscal_positions_tenant_id",
-            "fiscal_positions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("gl_accounts"):
-        op.create_foreign_key("fk_gl_accounts_branch_id", "gl_accounts", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("gl_accounts"):
-        op.create_foreign_key(
-            "fk_gl_accounts_parent_id",
-            "gl_accounts",
-            "gl_accounts",
-            ["parent_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_accounts"):
-        op.create_foreign_key(
-            "fk_gl_accounts_tenant_id",
-            "gl_accounts",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("gl_journal_entries"):
-        op.create_foreign_key(
-            "fk_gl_journal_entries_branch_id",
-            "gl_journal_entries",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_entries"):
-        op.create_foreign_key(
-            "fk_gl_journal_entries_created_by",
-            "gl_journal_entries",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_entries"):
-        op.create_foreign_key(
-            "fk_gl_journal_entries_reversed_entry_id",
-            "gl_journal_entries",
-            "gl_journal_entries",
-            ["reversed_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_entries"):
-        op.create_foreign_key(
-            "fk_gl_journal_entries_tenant_id",
-            "gl_journal_entries",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("gl_journal_entries"):
-        op.create_foreign_key(
-            "fk_gl_journal_entries_validated_by",
-            "gl_journal_entries",
-            "users",
-            ["validated_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_periods"):
-        op.create_foreign_key("fk_gl_periods_closed_by", "gl_periods", "users", ["closed_by"], ["id"])
-    with op.batch_alter_table("gl_periods"):
-        op.create_foreign_key(
-            "fk_gl_periods_tenant_id",
-            "gl_periods",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("integration_settings"):
-        op.create_foreign_key(
-            "fk_integration_settings_tenant_id",
-            "integration_settings",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("integration_settings"):
-        op.create_foreign_key(
-            "fk_integration_settings_updated_by",
-            "integration_settings",
-            "users",
-            ["updated_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("invoice_settings"):
-        op.create_foreign_key(
-            "fk_invoice_settings_tenant_id",
-            "invoice_settings",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("invoice_settings"):
-        op.create_foreign_key(
-            "fk_invoice_settings_updated_by",
-            "invoice_settings",
-            "users",
-            ["updated_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("leave_types"):
-        op.create_foreign_key(
-            "fk_leave_types_tenant_id",
-            "leave_types",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("login_history"):
-        op.create_foreign_key("fk_login_history_user_id", "login_history", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("package_purchases"):
-        op.create_foreign_key(
-            "fk_package_purchases_package_id",
-            "package_purchases",
-            "packages",
-            ["package_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partners"):
-        op.create_foreign_key(
-            "fk_partners_tenant_id",
-            "partners",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("payment_vault"):
-        op.create_foreign_key(
-            "fk_payment_vault_tenant_id",
-            "payment_vault",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("payroll_settings"):
-        op.create_foreign_key(
-            "fk_payroll_settings_tenant_id",
-            "payroll_settings",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("pos_floors"):
-        op.create_foreign_key(
-            "fk_pos_floors_tenant_id",
-            "pos_floors",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("pos_sessions"):
-        op.create_foreign_key(
-            "fk_pos_sessions_branch_id",
-            "pos_sessions",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("pos_sessions"):
-        op.create_foreign_key(
-            "fk_pos_sessions_tenant_id",
-            "pos_sessions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("pos_sessions"):
-        op.create_foreign_key("fk_pos_sessions_user_id", "pos_sessions", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("print_history"):
-        op.create_foreign_key(
-            "fk_print_history_tenant_id",
-            "print_history",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("print_history"):
-        op.create_foreign_key("fk_print_history_user_id", "print_history", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("product_categories"):
-        op.create_foreign_key(
-            "fk_product_categories_parent_id",
-            "product_categories",
-            "product_categories",
-            ["parent_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_categories"):
-        op.create_foreign_key(
-            "fk_product_categories_tenant_id",
-            "product_categories",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("profit_centers"):
-        op.create_foreign_key(
-            "fk_profit_centers_manager_id",
-            "profit_centers",
-            "users",
-            ["manager_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("profit_centers"):
-        op.create_foreign_key(
-            "fk_profit_centers_parent_id",
-            "profit_centers",
-            "profit_centers",
-            ["parent_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("profit_centers"):
-        op.create_foreign_key(
-            "fk_profit_centers_tenant_id",
-            "profit_centers",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("role_permissions"):
-        op.create_foreign_key(
-            "fk_role_permissions_permission_id",
-            "role_permissions",
-            "permissions",
-            ["permission_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("role_permissions"):
-        op.create_foreign_key(
-            "fk_role_permissions_role_id",
-            "role_permissions",
-            "roles",
-            ["role_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("security_alerts"):
-        op.create_foreign_key(
-            "fk_security_alerts_resolved_by",
-            "security_alerts",
-            "users",
-            ["resolved_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("security_alerts"):
-        op.create_foreign_key(
-            "fk_security_alerts_user_id",
-            "security_alerts",
-            "users",
-            ["user_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("shipments"):
-        op.create_foreign_key(
-            "fk_shipments_tenant_id",
-            "shipments",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_newsletters"):
-        op.create_foreign_key(
-            "fk_shop_newsletters_tenant_id",
-            "shop_newsletters",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("store_coupons"):
-        op.create_foreign_key(
-            "fk_store_coupons_tenant_id",
-            "store_coupons",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("suppliers"):
-        op.create_foreign_key("fk_suppliers_created_by", "suppliers", "users", ["created_by"], ["id"])
-    with op.batch_alter_table("suppliers"):
-        op.create_foreign_key(
-            "fk_suppliers_tenant_id",
-            "suppliers",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("system_settings"):
-        op.create_foreign_key(
-            "fk_system_settings_updated_by",
-            "system_settings",
-            "users",
-            ["updated_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("ticket_categories"):
-        op.create_foreign_key(
-            "fk_ticket_categories_auto_assign_user_id",
-            "ticket_categories",
-            "users",
-            ["auto_assign_user_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("ticket_categories"):
-        op.create_foreign_key(
-            "fk_ticket_categories_tenant_id",
-            "ticket_categories",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("ticket_priorities"):
-        op.create_foreign_key(
-            "fk_ticket_priorities_tenant_id",
-            "ticket_priorities",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("warehouses"):
-        op.create_foreign_key("fk_warehouses_branch_id", "warehouses", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("warehouses"):
-        op.create_foreign_key("fk_warehouses_manager_id", "warehouses", "users", ["manager_id"], ["id"])
-    with op.batch_alter_table("warehouses"):
-        op.create_foreign_key("fk_warehouses_parent_id", "warehouses", "warehouses", ["parent_id"], ["id"])
-    with op.batch_alter_table("warehouses"):
-        op.create_foreign_key(
-            "fk_warehouses_tenant_id",
-            "warehouses",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_approved_by",
-            "advanced_expenses",
-            "users",
-            ["approved_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_branch_id",
-            "advanced_expenses",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_category_id",
-            "advanced_expenses",
-            "expense_categories",
-            ["category_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_created_by",
-            "advanced_expenses",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_gl_journal_entry_id",
-            "advanced_expenses",
-            "gl_journal_entries",
-            ["gl_journal_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_reversed_by",
-            "advanced_expenses",
-            "users",
-            ["reversed_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_supplier_id",
-            "advanced_expenses",
-            "suppliers",
-            ["supplier_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("advanced_expenses"):
-        op.create_foreign_key(
-            "fk_advanced_expenses_tenant_id",
-            "advanced_expenses",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("bank_reconciliations"):
-        op.create_foreign_key(
-            "fk_bank_reconciliations_approved_by",
-            "bank_reconciliations",
-            "users",
-            ["approved_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_reconciliations"):
-        op.create_foreign_key(
-            "fk_bank_reconciliations_bank_account_id",
-            "bank_reconciliations",
-            "gl_accounts",
-            ["bank_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_reconciliations"):
-        op.create_foreign_key(
-            "fk_bank_reconciliations_created_by",
-            "bank_reconciliations",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_reconciliations"):
-        op.create_foreign_key(
-            "fk_bank_reconciliations_tenant_id",
-            "bank_reconciliations",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("budget_lines"):
-        op.create_foreign_key(
-            "fk_budget_lines_account_id",
-            "budget_lines",
-            "gl_accounts",
-            ["account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("budget_lines"):
-        op.create_foreign_key(
-            "fk_budget_lines_budget_id",
-            "budget_lines",
-            "budgets",
-            ["budget_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("budget_lines"):
-        op.create_foreign_key(
-            "fk_budget_lines_tenant_id",
-            "budget_lines",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("cash_boxes"):
-        op.create_foreign_key("fk_cash_boxes_branch_id", "cash_boxes", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("cash_boxes"):
-        op.create_foreign_key(
-            "fk_cash_boxes_gl_account_id",
-            "cash_boxes",
-            "gl_accounts",
-            ["gl_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("cash_boxes"):
-        op.create_foreign_key(
-            "fk_cash_boxes_tenant_id",
-            "cash_boxes",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_team_members"):
-        op.create_foreign_key(
-            "fk_crm_team_members_team_id",
-            "crm_team_members",
-            "crm_teams",
-            ["team_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_team_members"):
-        op.create_foreign_key(
-            "fk_crm_team_members_tenant_id",
-            "crm_team_members",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_team_members"):
-        op.create_foreign_key(
-            "fk_crm_team_members_user_id",
-            "crm_team_members",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("customers"):
-        op.create_foreign_key(
-            "fk_customers_fiscal_position_id",
-            "customers",
-            "fiscal_positions",
-            ["fiscal_position_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("customers"):
-        op.create_foreign_key(
-            "fk_customers_tenant_id",
-            "customers",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("customs_taxes"):
-        op.create_foreign_key(
-            "fk_customs_taxes_gl_account_id",
-            "customs_taxes",
-            "gl_accounts",
-            ["gl_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("customs_taxes"):
-        op.create_foreign_key(
-            "fk_customs_taxes_tenant_id",
-            "customs_taxes",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("email_campaigns"):
-        op.create_foreign_key(
-            "fk_email_campaigns_list_id",
-            "email_campaigns",
-            "email_lists",
-            ["list_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("email_campaigns"):
-        op.create_foreign_key(
-            "fk_email_campaigns_template_id",
-            "email_campaigns",
-            "email_templates",
-            ["template_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("email_campaigns"):
-        op.create_foreign_key(
-            "fk_email_campaigns_tenant_id",
-            "email_campaigns",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("employee_leaves"):
-        op.create_foreign_key(
-            "fk_employee_leaves_employee_id",
-            "employee_leaves",
-            "employees",
-            ["employee_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("employee_leaves"):
-        op.create_foreign_key(
-            "fk_employee_leaves_tenant_id",
-            "employee_leaves",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("expenses"):
-        op.create_foreign_key("fk_expenses_branch_id", "expenses", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("expenses"):
-        op.create_foreign_key(
-            "fk_expenses_category_id",
-            "expenses",
-            "expense_categories",
-            ["category_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("expenses"):
-        op.create_foreign_key(
-            "fk_expenses_tenant_id",
-            "expenses",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("expenses"):
-        op.create_foreign_key("fk_expenses_user_id", "expenses", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("fixed_assets"):
-        op.create_foreign_key(
-            "fk_fixed_assets_asset_account_id",
-            "fixed_assets",
-            "gl_accounts",
-            ["asset_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fixed_assets"):
-        op.create_foreign_key(
-            "fk_fixed_assets_branch_id",
-            "fixed_assets",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fixed_assets"):
-        op.create_foreign_key(
-            "fk_fixed_assets_cost_center_id",
-            "fixed_assets",
-            "cost_centers",
-            ["cost_center_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fixed_assets"):
-        op.create_foreign_key(
-            "fk_fixed_assets_created_by",
-            "fixed_assets",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("fixed_assets"):
-        op.create_foreign_key(
-            "fk_fixed_assets_depreciation_account_id",
-            "fixed_assets",
-            "gl_accounts",
-            ["depreciation_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fixed_assets"):
-        op.create_foreign_key(
-            "fk_fixed_assets_expense_account_id",
-            "fixed_assets",
-            "gl_accounts",
-            ["expense_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fixed_assets"):
-        op.create_foreign_key(
-            "fk_fixed_assets_tenant_id",
-            "fixed_assets",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("gl_account_mappings"):
-        op.create_foreign_key(
-            "fk_gl_account_mappings_branch_id",
-            "gl_account_mappings",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="RESTRICT",
-        )
-    with op.batch_alter_table("gl_account_mappings"):
-        op.create_foreign_key(
-            "fk_gl_account_mappings_gl_account_id",
-            "gl_account_mappings",
-            "gl_accounts",
-            ["gl_account_id"],
-            ["id"],
-            ondelete="RESTRICT",
-        )
-    with op.batch_alter_table("gl_account_mappings"):
-        op.create_foreign_key(
-            "fk_gl_account_mappings_tenant_id",
-            "gl_account_mappings",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_account_id",
-            "gl_journal_lines",
-            "gl_accounts",
-            ["account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_branch_id",
-            "gl_journal_lines",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_cost_center_id",
-            "gl_journal_lines",
-            "cost_centers",
-            ["cost_center_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_entry_id",
-            "gl_journal_lines",
-            "gl_journal_entries",
-            ["entry_id"],
-            ["id"],
-            ondelete="RESTRICT",
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_partner_id",
-            "gl_journal_lines",
-            "partners",
-            ["partner_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_profit_center_id",
-            "gl_journal_lines",
-            "profit_centers",
-            ["profit_center_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_tenant_id",
-            "gl_journal_lines",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("gl_journal_lines"):
-        op.create_foreign_key(
-            "fk_gl_journal_lines_warehouse_id",
-            "gl_journal_lines",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("job_positions"):
-        op.create_foreign_key(
-            "fk_job_positions_department_id",
-            "job_positions",
-            "departments",
-            ["department_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("job_positions"):
-        op.create_foreign_key(
-            "fk_job_positions_tenant_id",
-            "job_positions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("journal_entry_audits"):
-        op.create_foreign_key(
-            "fk_journal_entry_audits_journal_entry_id",
-            "journal_entry_audits",
-            "gl_journal_entries",
-            ["journal_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("journal_entry_audits"):
-        op.create_foreign_key(
-            "fk_journal_entry_audits_performed_by",
-            "journal_entry_audits",
-            "users",
-            ["performed_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("journal_entry_audits"):
-        op.create_foreign_key(
-            "fk_journal_entry_audits_tenant_id",
-            "journal_entry_audits",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("leave_requests"):
-        op.create_foreign_key(
-            "fk_leave_requests_branch_id",
-            "leave_requests",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("leave_requests"):
-        op.create_foreign_key(
-            "fk_leave_requests_leave_type_id",
-            "leave_requests",
-            "leave_types",
-            ["leave_type_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("leave_requests"):
-        op.create_foreign_key(
-            "fk_leave_requests_manager_id",
-            "leave_requests",
-            "users",
-            ["manager_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("leave_requests"):
-        op.create_foreign_key(
-            "fk_leave_requests_tenant_id",
-            "leave_requests",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("leave_requests"):
-        op.create_foreign_key(
-            "fk_leave_requests_user_id",
-            "leave_requests",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("partner_profit_distributions"):
-        op.create_foreign_key(
-            "fk_partner_profit_distributions_approved_by",
-            "partner_profit_distributions",
-            "users",
-            ["approved_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_profit_distributions"):
-        op.create_foreign_key(
-            "fk_partner_profit_distributions_created_by",
-            "partner_profit_distributions",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_profit_distributions"):
-        op.create_foreign_key(
-            "fk_partner_profit_distributions_partner_id",
-            "partner_profit_distributions",
-            "partners",
-            ["partner_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_profit_distributions"):
-        op.create_foreign_key(
-            "fk_partner_profit_distributions_tenant_id",
-            "partner_profit_distributions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("payment_logs"):
-        op.create_foreign_key(
-            "fk_payment_logs_tenant_id",
-            "payment_logs",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("payment_logs"):
-        op.create_foreign_key(
-            "fk_payment_logs_vault_id",
-            "payment_logs",
-            "payment_vault",
-            ["vault_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("payment_transactions"):
-        op.create_foreign_key(
-            "fk_payment_transactions_tenant_id",
-            "payment_transactions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("payment_transactions"):
-        op.create_foreign_key(
-            "fk_payment_transactions_vault_id",
-            "payment_transactions",
-            "payment_vault",
-            ["vault_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("payroll_transactions"):
-        op.create_foreign_key(
-            "fk_payroll_transactions_branch_id",
-            "payroll_transactions",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("payroll_transactions"):
-        op.create_foreign_key(
-            "fk_payroll_transactions_created_by",
-            "payroll_transactions",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("payroll_transactions"):
-        op.create_foreign_key(
-            "fk_payroll_transactions_employee_id",
-            "payroll_transactions",
-            "employees",
-            ["employee_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("payroll_transactions"):
-        op.create_foreign_key(
-            "fk_payroll_transactions_gl_entry_id",
-            "payroll_transactions",
-            "gl_journal_entries",
-            ["gl_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("payroll_transactions"):
-        op.create_foreign_key(
-            "fk_payroll_transactions_tenant_id",
-            "payroll_transactions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("pos_tables"):
-        op.create_foreign_key("fk_pos_tables_floor_id", "pos_tables", "pos_floors", ["floor_id"], ["id"])
-    with op.batch_alter_table("pos_tables"):
-        op.create_foreign_key(
-            "fk_pos_tables_tenant_id",
-            "pos_tables",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("purchases"):
-        op.create_foreign_key("fk_purchases_branch_id", "purchases", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("purchases"):
-        op.create_foreign_key(
-            "fk_purchases_supplier_id",
-            "purchases",
-            "suppliers",
-            ["supplier_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchases"):
-        op.create_foreign_key(
-            "fk_purchases_tenant_id",
-            "purchases",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("purchases"):
-        op.create_foreign_key("fk_purchases_user_id", "purchases", "users", ["user_id"], ["id"])
-    with op.batch_alter_table("purchases"):
-        op.create_foreign_key(
-            "fk_purchases_warehouse_id",
-            "purchases",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("salary_advances"):
-        op.create_foreign_key(
-            "fk_salary_advances_created_by",
-            "salary_advances",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("salary_advances"):
-        op.create_foreign_key(
-            "fk_salary_advances_employee_id",
-            "salary_advances",
-            "employees",
-            ["employee_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("salary_advances"):
-        op.create_foreign_key(
-            "fk_salary_advances_gl_entry_id",
-            "salary_advances",
-            "gl_journal_entries",
-            ["gl_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("salary_advances"):
-        op.create_foreign_key(
-            "fk_salary_advances_tenant_id",
-            "salary_advances",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("tenant_stores"):
-        op.create_foreign_key(
-            "fk_tenant_stores_tenant_id",
-            "tenant_stores",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("tenant_stores"):
-        op.create_foreign_key(
-            "fk_tenant_stores_warehouse_id",
-            "tenant_stores",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_reconciliation_items"):
-        op.create_foreign_key(
-            "fk_bank_reconciliation_items_cheque_id",
-            "bank_reconciliation_items",
-            "cheques",
-            ["cheque_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_reconciliation_items"):
-        op.create_foreign_key(
-            "fk_bank_reconciliation_items_journal_entry_id",
-            "bank_reconciliation_items",
-            "gl_journal_entries",
-            ["journal_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_reconciliation_items"):
-        op.create_foreign_key(
-            "fk_bank_reconciliation_items_reconciliation_id",
-            "bank_reconciliation_items",
-            "bank_reconciliations",
-            ["reconciliation_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_reconciliation_items"):
-        op.create_foreign_key(
-            "fk_bank_reconciliation_items_tenant_id",
-            "bank_reconciliation_items",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("card_vault"):
-        op.create_foreign_key("fk_card_vault_created_by", "card_vault", "users", ["created_by"], ["id"])
-    with op.batch_alter_table("card_vault"):
-        op.create_foreign_key(
-            "fk_card_vault_customer_id",
-            "card_vault",
-            "customers",
-            ["customer_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("card_vault"):
-        op.create_foreign_key(
-            "fk_card_vault_tenant_id",
-            "card_vault",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_leads"):
-        op.create_foreign_key(
-            "fk_crm_leads_assigned_user_id",
-            "crm_leads",
-            "users",
-            ["assigned_user_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("crm_leads"):
-        op.create_foreign_key(
-            "fk_crm_leads_branch_id",
-            "crm_leads",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("crm_leads"):
-        op.create_foreign_key(
-            "fk_crm_leads_customer_id",
-            "crm_leads",
-            "customers",
-            ["customer_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("crm_leads"):
-        op.create_foreign_key(
-            "fk_crm_leads_stage_id",
-            "crm_leads",
-            "crm_stages",
-            ["stage_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("crm_leads"):
-        op.create_foreign_key(
-            "fk_crm_leads_team_id",
-            "crm_leads",
-            "crm_teams",
-            ["team_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("crm_leads"):
-        op.create_foreign_key(
-            "fk_crm_leads_tenant_id",
-            "crm_leads",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("depreciation_schedules"):
-        op.create_foreign_key(
-            "fk_depreciation_schedules_asset_id",
-            "depreciation_schedules",
-            "fixed_assets",
-            ["asset_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("depreciation_schedules"):
-        op.create_foreign_key(
-            "fk_depreciation_schedules_journal_entry_id",
-            "depreciation_schedules",
-            "gl_journal_entries",
-            ["journal_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("depreciation_schedules"):
-        op.create_foreign_key(
-            "fk_depreciation_schedules_tenant_id",
-            "depreciation_schedules",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("email_subscribers"):
-        op.create_foreign_key(
-            "fk_email_subscribers_customer_id",
-            "email_subscribers",
-            "customers",
-            ["customer_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("email_subscribers"):
-        op.create_foreign_key(
-            "fk_email_subscribers_list_id",
-            "email_subscribers",
-            "email_lists",
-            ["list_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("email_subscribers"):
-        op.create_foreign_key(
-            "fk_email_subscribers_tenant_id",
-            "email_subscribers",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("hr_contracts"):
-        op.create_foreign_key(
-            "fk_hr_contracts_branch_id",
-            "hr_contracts",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("hr_contracts"):
-        op.create_foreign_key(
-            "fk_hr_contracts_department_id",
-            "hr_contracts",
-            "departments",
-            ["department_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("hr_contracts"):
-        op.create_foreign_key(
-            "fk_hr_contracts_job_id",
-            "hr_contracts",
-            "job_positions",
-            ["job_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("hr_contracts"):
-        op.create_foreign_key(
-            "fk_hr_contracts_tenant_id",
-            "hr_contracts",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("hr_contracts"):
-        op.create_foreign_key(
-            "fk_hr_contracts_user_id",
-            "hr_contracts",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("partner_transactions"):
-        op.create_foreign_key(
-            "fk_partner_transactions_created_by",
-            "partner_transactions",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_transactions"):
-        op.create_foreign_key(
-            "fk_partner_transactions_distribution_id",
-            "partner_transactions",
-            "partner_profit_distributions",
-            ["distribution_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_transactions"):
-        op.create_foreign_key(
-            "fk_partner_transactions_partner_id",
-            "partner_transactions",
-            "partners",
-            ["partner_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_transactions"):
-        op.create_foreign_key(
-            "fk_partner_transactions_tenant_id",
-            "partner_transactions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("products"):
-        op.create_foreign_key(
-            "fk_products_category_id",
-            "products",
-            "product_categories",
-            ["category_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("products"):
-        op.create_foreign_key(
-            "fk_products_merchant_customer_id",
-            "products",
-            "customers",
-            ["merchant_customer_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("products"):
-        op.create_foreign_key(
-            "fk_products_tenant_id",
-            "products",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("projects"):
-        op.create_foreign_key(
-            "fk_projects_branch_id",
-            "projects",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("projects"):
-        op.create_foreign_key(
-            "fk_projects_customer_id",
-            "projects",
-            "customers",
-            ["customer_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("projects"):
-        op.create_foreign_key(
-            "fk_projects_tenant_id",
-            "projects",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("purchase_returns"):
-        op.create_foreign_key(
-            "fk_purchase_returns_branch_id",
-            "purchase_returns",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_returns"):
-        op.create_foreign_key(
-            "fk_purchase_returns_processed_by",
-            "purchase_returns",
-            "users",
-            ["processed_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_returns"):
-        op.create_foreign_key(
-            "fk_purchase_returns_purchase_id",
-            "purchase_returns",
-            "purchases",
-            ["purchase_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_returns"):
-        op.create_foreign_key(
-            "fk_purchase_returns_supplier_id",
-            "purchase_returns",
-            "suppliers",
-            ["supplier_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_returns"):
-        op.create_foreign_key(
-            "fk_purchase_returns_tenant_id",
-            "purchase_returns",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("purchase_returns"):
-        op.create_foreign_key(
-            "fk_purchase_returns_warehouse_id",
-            "purchase_returns",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key("fk_sales_branch_id", "sales", "branches", ["branch_id"], ["id"])
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key("fk_sales_customer_id", "sales", "customers", ["customer_id"], ["id"])
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key(
-            "fk_sales_pos_session_id",
-            "sales",
-            "pos_sessions",
-            ["pos_session_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key("fk_sales_sales_rep_id", "sales", "users", ["sales_rep_id"], ["id"])
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key("fk_sales_seller_id", "sales", "users", ["seller_id"], ["id"])
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key("fk_sales_table_id", "sales", "pos_tables", ["table_id"], ["id"])
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key(
-            "fk_sales_tenant_id",
-            "sales",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("sales"):
-        op.create_foreign_key("fk_sales_warehouse_id", "sales", "warehouses", ["warehouse_id"], ["id"])
-    with op.batch_alter_table("shop_customer_accounts"):
-        op.create_foreign_key(
-            "fk_shop_customer_accounts_customer_id",
-            "shop_customer_accounts",
-            "customers",
-            ["customer_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("shop_customer_accounts"):
-        op.create_foreign_key(
-            "fk_shop_customer_accounts_tenant_id",
-            "shop_customer_accounts",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("tax_calculation_rules"):
-        op.create_foreign_key(
-            "fk_tax_calculation_rules_tax_id",
-            "tax_calculation_rules",
-            "customs_taxes",
-            ["tax_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("tax_calculation_rules"):
-        op.create_foreign_key(
-            "fk_tax_calculation_rules_tenant_id",
-            "tax_calculation_rules",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("tickets"):
-        op.create_foreign_key(
-            "fk_tickets_assigned_user_id",
-            "tickets",
-            "users",
-            ["assigned_user_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tickets"):
-        op.create_foreign_key(
-            "fk_tickets_branch_id",
-            "tickets",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tickets"):
-        op.create_foreign_key(
-            "fk_tickets_category_id",
-            "tickets",
-            "ticket_categories",
-            ["category_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tickets"):
-        op.create_foreign_key(
-            "fk_tickets_customer_id",
-            "tickets",
-            "customers",
-            ["customer_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tickets"):
-        op.create_foreign_key(
-            "fk_tickets_priority_id",
-            "tickets",
-            "ticket_priorities",
-            ["priority_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tickets"):
-        op.create_foreign_key(
-            "fk_tickets_tenant_id",
-            "tickets",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("azad_platform_fees"):
-        op.create_foreign_key(
-            "fk_azad_platform_fees_payment_id",
-            "azad_platform_fees",
-            "payments",
-            ["payment_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("azad_platform_fees"):
-        op.create_foreign_key(
-            "fk_azad_platform_fees_sale_id",
-            "azad_platform_fees",
-            "sales",
-            ["sale_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("azad_platform_fees"):
-        op.create_foreign_key(
-            "fk_azad_platform_fees_tenant_id",
-            "azad_platform_fees",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("azad_platform_fees"):
-        op.create_foreign_key(
-            "fk_azad_platform_fees_vault_id",
-            "azad_platform_fees",
-            "payment_vault",
-            ["vault_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_statement_lines"):
-        op.create_foreign_key(
-            "fk_bank_statement_lines_bank_account_id",
-            "bank_statement_lines",
-            "gl_accounts",
-            ["bank_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_statement_lines"):
-        op.create_foreign_key(
-            "fk_bank_statement_lines_created_by",
-            "bank_statement_lines",
-            "users",
-            ["created_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_statement_lines"):
-        op.create_foreign_key(
-            "fk_bank_statement_lines_matched_by",
-            "bank_statement_lines",
-            "users",
-            ["matched_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_statement_lines"):
-        op.create_foreign_key(
-            "fk_bank_statement_lines_matched_cheque_id",
-            "bank_statement_lines",
-            "cheques",
-            ["matched_cheque_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_statement_lines"):
-        op.create_foreign_key(
-            "fk_bank_statement_lines_matched_journal_entry_id",
-            "bank_statement_lines",
-            "gl_journal_entries",
-            ["matched_journal_entry_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_statement_lines"):
-        op.create_foreign_key(
-            "fk_bank_statement_lines_reconciliation_item_id",
-            "bank_statement_lines",
-            "bank_reconciliation_items",
-            ["reconciliation_item_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("bank_statement_lines"):
-        op.create_foreign_key(
-            "fk_bank_statement_lines_tenant_id",
-            "bank_statement_lines",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("campaign_logs"):
-        op.create_foreign_key(
-            "fk_campaign_logs_campaign_id",
-            "campaign_logs",
-            "email_campaigns",
-            ["campaign_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("campaign_logs"):
-        op.create_foreign_key(
-            "fk_campaign_logs_subscriber_id",
-            "campaign_logs",
-            "email_subscribers",
-            ["subscriber_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("campaign_logs"):
-        op.create_foreign_key(
-            "fk_campaign_logs_tenant_id",
-            "campaign_logs",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_activities"):
-        op.create_foreign_key(
-            "fk_crm_activities_lead_id",
-            "crm_activities",
-            "crm_leads",
-            ["lead_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_activities"):
-        op.create_foreign_key(
-            "fk_crm_activities_tenant_id",
-            "crm_activities",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("crm_activities"):
-        op.create_foreign_key(
-            "fk_crm_activities_user_id",
-            "crm_activities",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("fiscal_position_tax_rules"):
-        op.create_foreign_key(
-            "fk_fiscal_position_tax_rules_destination_account_id",
-            "fiscal_position_tax_rules",
-            "gl_accounts",
-            ["destination_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fiscal_position_tax_rules"):
-        op.create_foreign_key(
-            "fk_fiscal_position_tax_rules_destination_tax_id",
-            "fiscal_position_tax_rules",
-            "tax_calculation_rules",
-            ["destination_tax_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fiscal_position_tax_rules"):
-        op.create_foreign_key(
-            "fk_fiscal_position_tax_rules_fiscal_position_id",
-            "fiscal_position_tax_rules",
-            "fiscal_positions",
-            ["fiscal_position_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fiscal_position_tax_rules"):
-        op.create_foreign_key(
-            "fk_fiscal_position_tax_rules_source_account_id",
-            "fiscal_position_tax_rules",
-            "gl_accounts",
-            ["source_account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fiscal_position_tax_rules"):
-        op.create_foreign_key(
-            "fk_fiscal_position_tax_rules_source_tax_id",
-            "fiscal_position_tax_rules",
-            "tax_calculation_rules",
-            ["source_tax_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("fiscal_position_tax_rules"):
-        op.create_foreign_key(
-            "fk_fiscal_position_tax_rules_tenant_id",
-            "fiscal_position_tax_rules",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("pos_kds_orders"):
-        op.create_foreign_key(
-            "fk_pos_kds_orders_branch_id",
-            "pos_kds_orders",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("pos_kds_orders"):
-        op.create_foreign_key("fk_pos_kds_orders_sale_id", "pos_kds_orders", "sales", ["sale_id"], ["id"])
-    with op.batch_alter_table("pos_kds_orders"):
-        op.create_foreign_key(
-            "fk_pos_kds_orders_session_id",
-            "pos_kds_orders",
-            "pos_sessions",
-            ["session_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("pos_kds_orders"):
-        op.create_foreign_key(
-            "fk_pos_kds_orders_tenant_id",
-            "pos_kds_orders",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("pos_table_orders"):
-        op.create_foreign_key(
-            "fk_pos_table_orders_sale_id",
-            "pos_table_orders",
-            "sales",
-            ["sale_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("pos_table_orders"):
-        op.create_foreign_key(
-            "fk_pos_table_orders_table_id",
-            "pos_table_orders",
-            "pos_tables",
-            ["table_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("pos_table_orders"):
-        op.create_foreign_key(
-            "fk_pos_table_orders_tenant_id",
-            "pos_table_orders",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_cost_history"):
-        op.create_foreign_key(
-            "fk_product_cost_history_product_id",
-            "product_cost_history",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_cost_history"):
-        op.create_foreign_key(
-            "fk_product_cost_history_tenant_id",
-            "product_cost_history",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_cost_history"):
-        op.create_foreign_key(
-            "fk_product_cost_history_warehouse_id",
-            "product_cost_history",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_images"):
-        op.create_foreign_key(
-            "fk_product_images_product_id",
-            "product_images",
-            "products",
-            ["product_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_images"):
-        op.create_foreign_key(
-            "fk_product_images_tenant_id",
-            "product_images",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_partners"):
-        op.create_foreign_key(
-            "fk_product_partners_partner_customer_id",
-            "product_partners",
-            "customers",
-            ["partner_customer_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_partners"):
-        op.create_foreign_key(
-            "fk_product_partners_product_id",
-            "product_partners",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_partners"):
-        op.create_foreign_key(
-            "fk_product_partners_tenant_id",
-            "product_partners",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_price_tiers"):
-        op.create_foreign_key(
-            "fk_product_price_tiers_product_id",
-            "product_price_tiers",
-            "products",
-            ["product_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_price_tiers"):
-        op.create_foreign_key(
-            "fk_product_price_tiers_tenant_id",
-            "product_price_tiers",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_returns"):
-        op.create_foreign_key(
-            "fk_product_returns_branch_id",
-            "product_returns",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_returns"):
-        op.create_foreign_key(
-            "fk_product_returns_customer_id",
-            "product_returns",
-            "customers",
-            ["customer_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_returns"):
-        op.create_foreign_key(
-            "fk_product_returns_processed_by",
-            "product_returns",
-            "users",
-            ["processed_by"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_returns"):
-        op.create_foreign_key(
-            "fk_product_returns_reverses_invoice_id",
-            "product_returns",
-            "sales",
-            ["reverses_invoice_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_returns"):
-        op.create_foreign_key(
-            "fk_product_returns_sale_id",
-            "product_returns",
-            "sales",
-            ["sale_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_returns"):
-        op.create_foreign_key(
-            "fk_product_returns_tenant_id",
-            "product_returns",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_warehouse_stock"):
-        op.create_foreign_key(
-            "fk_product_warehouse_stock_product_id",
-            "product_warehouse_stock",
-            "products",
-            ["product_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_warehouse_stock"):
-        op.create_foreign_key(
-            "fk_product_warehouse_stock_tenant_id",
-            "product_warehouse_stock",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_warehouse_stock"):
-        op.create_foreign_key(
-            "fk_product_warehouse_stock_warehouse_id",
-            "product_warehouse_stock",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("project_members"):
-        op.create_foreign_key(
-            "fk_project_members_project_id",
-            "project_members",
-            "projects",
-            ["project_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("project_members"):
-        op.create_foreign_key(
-            "fk_project_members_tenant_id",
-            "project_members",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("project_members"):
-        op.create_foreign_key(
-            "fk_project_members_user_id",
-            "project_members",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("purchase_lines"):
-        op.create_foreign_key(
-            "fk_purchase_lines_product_id",
-            "purchase_lines",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_lines"):
-        op.create_foreign_key(
-            "fk_purchase_lines_purchase_id",
-            "purchase_lines",
-            "purchases",
-            ["purchase_id"],
-            ["id"],
-            ondelete="RESTRICT",
-        )
-    with op.batch_alter_table("purchase_lines"):
-        op.create_foreign_key(
-            "fk_purchase_lines_tenant_id",
-            "purchase_lines",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("sale_campaigns"):
-        op.create_foreign_key(
-            "fk_sale_campaigns_campaign_id",
-            "sale_campaigns",
-            "campaigns",
-            ["campaign_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("sale_campaigns"):
-        op.create_foreign_key(
-            "fk_sale_campaigns_sale_id",
-            "sale_campaigns",
-            "sales",
-            ["sale_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("sale_campaigns"):
-        op.create_foreign_key(
-            "fk_sale_campaigns_tenant_id",
-            "sale_campaigns",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("sale_lines"):
-        op.create_foreign_key("fk_sale_lines_product_id", "sale_lines", "products", ["product_id"], ["id"])
-    with op.batch_alter_table("sale_lines"):
-        op.create_foreign_key(
-            "fk_sale_lines_sale_id",
-            "sale_lines",
-            "sales",
-            ["sale_id"],
-            ["id"],
-            ondelete="RESTRICT",
-        )
-    with op.batch_alter_table("sale_lines"):
-        op.create_foreign_key(
-            "fk_sale_lines_tenant_id",
-            "sale_lines",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_abandoned_carts"):
-        op.create_foreign_key(
-            "fk_shop_abandoned_carts_account_id",
-            "shop_abandoned_carts",
-            "shop_customer_accounts",
-            ["account_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_abandoned_carts"):
-        op.create_foreign_key(
-            "fk_shop_abandoned_carts_tenant_id",
-            "shop_abandoned_carts",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_loyalty"):
-        op.create_foreign_key(
-            "fk_shop_loyalty_account_id",
-            "shop_loyalty",
-            "shop_customer_accounts",
-            ["account_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_loyalty"):
-        op.create_foreign_key(
-            "fk_shop_loyalty_tenant_id",
-            "shop_loyalty",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_loyalty_transactions"):
-        op.create_foreign_key(
-            "fk_shop_loyalty_transactions_account_id",
-            "shop_loyalty_transactions",
-            "shop_customer_accounts",
-            ["account_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_loyalty_transactions"):
-        op.create_foreign_key(
-            "fk_shop_loyalty_transactions_sale_id",
-            "shop_loyalty_transactions",
-            "sales",
-            ["sale_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("shop_loyalty_transactions"):
-        op.create_foreign_key(
-            "fk_shop_loyalty_transactions_tenant_id",
-            "shop_loyalty_transactions",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_product_variants"):
-        op.create_foreign_key(
-            "fk_shop_product_variants_product_id",
-            "shop_product_variants",
-            "products",
-            ["product_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_product_variants"):
-        op.create_foreign_key(
-            "fk_shop_product_variants_tenant_id",
-            "shop_product_variants",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_reviews"):
-        op.create_foreign_key(
-            "fk_shop_reviews_account_id",
-            "shop_reviews",
-            "shop_customer_accounts",
-            ["account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("shop_reviews"):
-        op.create_foreign_key(
-            "fk_shop_reviews_product_id",
-            "shop_reviews",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("shop_reviews"):
-        op.create_foreign_key(
-            "fk_shop_reviews_tenant_id",
-            "shop_reviews",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_saved_payments"):
-        op.create_foreign_key(
-            "fk_shop_saved_payments_account_id",
-            "shop_saved_payments",
-            "shop_customer_accounts",
-            ["account_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_saved_payments"):
-        op.create_foreign_key(
-            "fk_shop_saved_payments_tenant_id",
-            "shop_saved_payments",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_stock_alerts"):
-        op.create_foreign_key(
-            "fk_shop_stock_alerts_product_id",
-            "shop_stock_alerts",
-            "products",
-            ["product_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_stock_alerts"):
-        op.create_foreign_key(
-            "fk_shop_stock_alerts_tenant_id",
-            "shop_stock_alerts",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("shop_wishlist"):
-        op.create_foreign_key(
-            "fk_shop_wishlist_account_id",
-            "shop_wishlist",
-            "shop_customer_accounts",
-            ["account_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("shop_wishlist"):
-        op.create_foreign_key(
-            "fk_shop_wishlist_product_id",
-            "shop_wishlist",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("shop_wishlist"):
-        op.create_foreign_key(
-            "fk_shop_wishlist_tenant_id",
-            "shop_wishlist",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("stock_movements"):
-        op.create_foreign_key(
-            "fk_stock_movements_product_id",
-            "stock_movements",
-            "products",
-            ["product_id"],
-            ["id"],
-            ondelete="RESTRICT",
-        )
-    with op.batch_alter_table("stock_movements"):
-        op.create_foreign_key(
-            "fk_stock_movements_tenant_id",
-            "stock_movements",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("stock_movements"):
-        op.create_foreign_key(
-            "fk_stock_movements_user_id",
-            "stock_movements",
-            "users",
-            ["user_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("stock_movements"):
-        op.create_foreign_key(
-            "fk_stock_movements_warehouse_id",
-            "stock_movements",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("task_stages"):
-        op.create_foreign_key(
-            "fk_task_stages_project_id",
-            "task_stages",
-            "projects",
-            ["project_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("task_stages"):
-        op.create_foreign_key(
-            "fk_task_stages_tenant_id",
-            "task_stages",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("ticket_comments"):
-        op.create_foreign_key(
-            "fk_ticket_comments_tenant_id",
-            "ticket_comments",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("ticket_comments"):
-        op.create_foreign_key(
-            "fk_ticket_comments_ticket_id",
-            "ticket_comments",
-            "tickets",
-            ["ticket_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("ticket_comments"):
-        op.create_foreign_key(
-            "fk_ticket_comments_user_id",
-            "ticket_comments",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("partner_commission_entries"):
-        op.create_foreign_key(
-            "fk_partner_commission_entries_branch_id",
-            "partner_commission_entries",
-            "branches",
-            ["branch_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_commission_entries"):
-        op.create_foreign_key(
-            "fk_partner_commission_entries_partner_customer_id",
-            "partner_commission_entries",
-            "customers",
-            ["partner_customer_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_commission_entries"):
-        op.create_foreign_key(
-            "fk_partner_commission_entries_product_id",
-            "partner_commission_entries",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_commission_entries"):
-        op.create_foreign_key(
-            "fk_partner_commission_entries_sale_id",
-            "partner_commission_entries",
-            "sales",
-            ["sale_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_commission_entries"):
-        op.create_foreign_key(
-            "fk_partner_commission_entries_sale_line_id",
-            "partner_commission_entries",
-            "sale_lines",
-            ["sale_line_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("partner_commission_entries"):
-        op.create_foreign_key(
-            "fk_partner_commission_entries_tenant_id",
-            "partner_commission_entries",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("partner_commission_entries"):
-        op.create_foreign_key(
-            "fk_partner_commission_entries_warehouse_id",
-            "partner_commission_entries",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_return_lines"):
-        op.create_foreign_key(
-            "fk_product_return_lines_product_id",
-            "product_return_lines",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_return_lines"):
-        op.create_foreign_key(
-            "fk_product_return_lines_return_id",
-            "product_return_lines",
-            "product_returns",
-            ["return_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_return_lines"):
-        op.create_foreign_key(
-            "fk_product_return_lines_sale_line_id",
-            "product_return_lines",
-            "sale_lines",
-            ["sale_line_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_return_lines"):
-        op.create_foreign_key(
-            "fk_product_return_lines_tenant_id",
-            "product_return_lines",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_serials"):
-        op.create_foreign_key(
-            "fk_product_serials_product_id",
-            "product_serials",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_serials"):
-        op.create_foreign_key(
-            "fk_product_serials_purchase_line_id",
-            "product_serials",
-            "purchase_lines",
-            ["purchase_line_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_serials"):
-        op.create_foreign_key(
-            "fk_product_serials_sale_line_id",
-            "product_serials",
-            "sale_lines",
-            ["sale_line_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_serials"):
-        op.create_foreign_key(
-            "fk_product_serials_tenant_id",
-            "product_serials",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_serials"):
-        op.create_foreign_key(
-            "fk_product_serials_warehouse_id",
-            "product_serials",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_warehouse_costs"):
-        op.create_foreign_key(
-            "fk_product_warehouse_costs_product_id",
-            "product_warehouse_costs",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_warehouse_costs"):
-        op.create_foreign_key(
-            "fk_product_warehouse_costs_tenant_id",
-            "product_warehouse_costs",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("product_warehouse_costs"):
-        op.create_foreign_key(
-            "fk_product_warehouse_costs_updated_by_movement_id",
-            "product_warehouse_costs",
-            "stock_movements",
-            ["updated_by_movement_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("product_warehouse_costs"):
-        op.create_foreign_key(
-            "fk_product_warehouse_costs_warehouse_id",
-            "product_warehouse_costs",
-            "warehouses",
-            ["warehouse_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_return_lines"):
-        op.create_foreign_key(
-            "fk_purchase_return_lines_product_id",
-            "purchase_return_lines",
-            "products",
-            ["product_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_return_lines"):
-        op.create_foreign_key(
-            "fk_purchase_return_lines_purchase_line_id",
-            "purchase_return_lines",
-            "purchase_lines",
-            ["purchase_line_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_return_lines"):
-        op.create_foreign_key(
-            "fk_purchase_return_lines_return_id",
-            "purchase_return_lines",
-            "purchase_returns",
-            ["return_id"],
-            ["id"],
-        )
-    with op.batch_alter_table("purchase_return_lines"):
-        op.create_foreign_key(
-            "fk_purchase_return_lines_tenant_id",
-            "purchase_return_lines",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("tasks"):
-        op.create_foreign_key(
-            "fk_tasks_assigned_user_id",
-            "tasks",
-            "users",
-            ["assigned_user_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tasks"):
-        op.create_foreign_key(
-            "fk_tasks_branch_id",
-            "tasks",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tasks"):
-        op.create_foreign_key(
-            "fk_tasks_parent_id",
-            "tasks",
-            "tasks",
-            ["parent_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tasks"):
-        op.create_foreign_key(
-            "fk_tasks_project_id",
-            "tasks",
-            "projects",
-            ["project_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("tasks"):
-        op.create_foreign_key(
-            "fk_tasks_stage_id",
-            "tasks",
-            "task_stages",
-            ["stage_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("tasks"):
-        op.create_foreign_key(
-            "fk_tasks_tenant_id",
-            "tasks",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("warranty_claims"):
-        op.create_foreign_key(
-            "fk_warranty_claims_product_id",
-            "warranty_claims",
-            "products",
-            ["product_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("warranty_claims"):
-        op.create_foreign_key(
-            "fk_warranty_claims_sale_id",
-            "warranty_claims",
-            "sales",
-            ["sale_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("warranty_claims"):
-        op.create_foreign_key(
-            "fk_warranty_claims_sale_line_id",
-            "warranty_claims",
-            "sale_lines",
-            ["sale_line_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("warranty_claims"):
-        op.create_foreign_key(
-            "fk_warranty_claims_tenant_id",
-            "warranty_claims",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("timesheets"):
-        op.create_foreign_key(
-            "fk_timesheets_branch_id",
-            "timesheets",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-    with op.batch_alter_table("timesheets"):
-        op.create_foreign_key(
-            "fk_timesheets_task_id",
-            "timesheets",
-            "tasks",
-            ["task_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("timesheets"):
-        op.create_foreign_key(
-            "fk_timesheets_tenant_id",
-            "timesheets",
-            "tenants",
-            ["tenant_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
-    with op.batch_alter_table("timesheets"):
-        op.create_foreign_key(
-            "fk_timesheets_user_id",
-            "timesheets",
-            "users",
-            ["user_id"],
-            ["id"],
-            ondelete="CASCADE",
-        )
+        with op.batch_alter_table("branches", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_branches_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("cheques", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_cheques_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_customer_id", "customers", ["customer_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_expense_id", "expenses", ["expense_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_payment_id", "payments", ["payment_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_purchase_id", "purchases", ["purchase_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_receipt_id", "receipts", ["receipt_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_supplier_id", "suppliers", ["supplier_id"], ["id"])
+            batch_op.create_foreign_key("fk_cheques_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key("fk_cheques_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("payments", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_payments_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_payments_cheque_id", "cheques", ["cheque_id"], ["id"])
+            batch_op.create_foreign_key("fk_payments_customer_id", "customers", ["customer_id"], ["id"])
+            batch_op.create_foreign_key("fk_payments_purchase_id", "purchases", ["purchase_id"], ["id"])
+            batch_op.create_foreign_key("fk_payments_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key("fk_payments_supplier_id", "suppliers", ["supplier_id"], ["id"])
+            batch_op.create_foreign_key("fk_payments_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key("fk_payments_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("receipts", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_receipts_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_receipts_cheque_id", "cheques", ["cheque_id"], ["id"])
+            batch_op.create_foreign_key("fk_receipts_customer_id", "customers", ["customer_id"], ["id"])
+            batch_op.create_foreign_key("fk_receipts_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key("fk_receipts_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("tenants", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_tenants_created_by", "users", ["created_by"], ["id"])
+        with op.batch_alter_table("users", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_users_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_users_role_id", "roles", ["role_id"], ["id"])
+            batch_op.create_foreign_key("fk_users_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("ai_expertise", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_ai_expertise_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("ai_interactions", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_ai_interactions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_ai_interactions_user_id",
+                "users",
+                ["user_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+        with op.batch_alter_table("ai_memories", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_ai_memories_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("api_keys", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_api_keys_created_by", "users", ["created_by"], ["id"])
+        with op.batch_alter_table("archived_records", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_archived_records_archived_by", "users", ["archived_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_archived_records_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("attendances", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_attendances_branch_id",
+                "branches",
+                ["branch_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_attendances_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_attendances_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("audit_logs", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_audit_logs_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_audit_logs_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("azad_subscription_fees", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_azad_subscription_fees_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("budgets", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_budgets_approved_by", "users", ["approved_by"], ["id"])
+            batch_op.create_foreign_key("fk_budgets_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_budgets_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_budgets_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("campaigns", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_campaigns_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("card_payments", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_card_payments_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("cost_centers", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_cost_centers_manager_id", "users", ["manager_id"], ["id"])
+            batch_op.create_foreign_key("fk_cost_centers_parent_id", "cost_centers", ["parent_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_cost_centers_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("crm_stages", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_crm_stages_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("crm_teams", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_crm_teams_leader_id", "users", ["leader_id"], ["id"], ondelete="SET NULL")
+            batch_op.create_foreign_key("fk_crm_teams_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("departments", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_departments_manager_id",
+                "users",
+                ["manager_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_departments_parent_id",
+                "departments",
+                ["parent_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_departments_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("document_sequences", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_document_sequences_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("document_snapshots", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_document_snapshots_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_document_snapshots_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("document_verifications", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_document_verifications_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_document_verifications_tenant_id", "tenants", ["tenant_id"], ["id"])
+        with op.batch_alter_table("donations", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_donations_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("email_lists", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_email_lists_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("email_templates", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_email_templates_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("employees", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_employees_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_employees_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("error_audit_logs", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_error_audit_logs_resolved_by", "users", ["resolved_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_error_audit_logs_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_error_audit_logs_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("exchange_rate_records", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_exchange_rate_records_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_exchange_rate_records_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("exchange_rates", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_exchange_rates_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_exchange_rates_currency_id", "currencies", ["currency_id"], ["id"])
+        with op.batch_alter_table("expense_categories", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_expense_categories_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("fiscal_positions", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_fiscal_positions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("gl_accounts", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_gl_accounts_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_gl_accounts_parent_id", "gl_accounts", ["parent_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_gl_accounts_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("gl_journal_entries", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_gl_journal_entries_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_gl_journal_entries_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_gl_journal_entries_reversed_entry_id",
+                "gl_journal_entries",
+                ["reversed_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_gl_journal_entries_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_gl_journal_entries_validated_by", "users", ["validated_by"], ["id"])
+        with op.batch_alter_table("gl_periods", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_gl_periods_closed_by", "users", ["closed_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_gl_periods_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("integration_settings", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_integration_settings_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_integration_settings_updated_by", "users", ["updated_by"], ["id"])
+        with op.batch_alter_table("invoice_settings", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_invoice_settings_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_invoice_settings_updated_by", "users", ["updated_by"], ["id"])
+        with op.batch_alter_table("leave_types", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_leave_types_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("login_history", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_login_history_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("package_purchases", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_package_purchases_package_id", "packages", ["package_id"], ["id"])
+        with op.batch_alter_table("partners", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_partners_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("payment_vault", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_payment_vault_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("payroll_settings", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_payroll_settings_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("pos_floors", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_pos_floors_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("pos_sessions", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_pos_sessions_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_pos_sessions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_pos_sessions_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("print_history", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_print_history_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_print_history_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("product_categories", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_product_categories_parent_id", "product_categories", ["parent_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_categories_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("profit_centers", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_profit_centers_manager_id", "users", ["manager_id"], ["id"])
+            batch_op.create_foreign_key("fk_profit_centers_parent_id", "profit_centers", ["parent_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_profit_centers_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("role_permissions", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_role_permissions_permission_id", "permissions", ["permission_id"], ["id"])
+            batch_op.create_foreign_key("fk_role_permissions_role_id", "roles", ["role_id"], ["id"])
+        with op.batch_alter_table("security_alerts", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_security_alerts_resolved_by", "users", ["resolved_by"], ["id"])
+            batch_op.create_foreign_key("fk_security_alerts_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("shipments", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_shipments_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("shop_newsletters", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_newsletters_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("store_coupons", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_store_coupons_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("suppliers", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_suppliers_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_suppliers_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("system_settings", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_system_settings_updated_by", "users", ["updated_by"], ["id"])
+        with op.batch_alter_table("ticket_categories", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_ticket_categories_auto_assign_user_id",
+                "users",
+                ["auto_assign_user_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_ticket_categories_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("ticket_priorities", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_ticket_priorities_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("warehouses", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_warehouses_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_warehouses_manager_id", "users", ["manager_id"], ["id"])
+            batch_op.create_foreign_key("fk_warehouses_parent_id", "warehouses", ["parent_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_warehouses_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("advanced_expenses", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_advanced_expenses_approved_by", "users", ["approved_by"], ["id"])
+            batch_op.create_foreign_key("fk_advanced_expenses_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_advanced_expenses_category_id",
+                "expense_categories",
+                ["category_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_advanced_expenses_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_advanced_expenses_gl_journal_entry_id",
+                "gl_journal_entries",
+                ["gl_journal_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_advanced_expenses_reversed_by", "users", ["reversed_by"], ["id"])
+            batch_op.create_foreign_key("fk_advanced_expenses_supplier_id", "suppliers", ["supplier_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_advanced_expenses_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("bank_reconciliations", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_bank_reconciliations_approved_by", "users", ["approved_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_bank_reconciliations_bank_account_id",
+                "gl_accounts",
+                ["bank_account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_bank_reconciliations_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_bank_reconciliations_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("budget_lines", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_budget_lines_account_id", "gl_accounts", ["account_id"], ["id"])
+            batch_op.create_foreign_key("fk_budget_lines_budget_id", "budgets", ["budget_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_budget_lines_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("cash_boxes", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_cash_boxes_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_cash_boxes_gl_account_id", "gl_accounts", ["gl_account_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_cash_boxes_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("crm_team_members", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_crm_team_members_team_id",
+                "crm_teams",
+                ["team_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_crm_team_members_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_crm_team_members_user_id",
+                "users",
+                ["user_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("customers", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_customers_fiscal_position_id",
+                "fiscal_positions",
+                ["fiscal_position_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_customers_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("customs_taxes", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_customs_taxes_gl_account_id", "gl_accounts", ["gl_account_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_customs_taxes_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("email_campaigns", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_email_campaigns_list_id",
+                "email_lists",
+                ["list_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_email_campaigns_template_id",
+                "email_templates",
+                ["template_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_email_campaigns_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("employee_leaves", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_employee_leaves_employee_id", "employees", ["employee_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_employee_leaves_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("expenses", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_expenses_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_expenses_category_id", "expense_categories", ["category_id"], ["id"])
+            batch_op.create_foreign_key("fk_expenses_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key("fk_expenses_user_id", "users", ["user_id"], ["id"])
+        with op.batch_alter_table("fixed_assets", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_fixed_assets_asset_account_id",
+                "gl_accounts",
+                ["asset_account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_fixed_assets_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_fixed_assets_cost_center_id", "cost_centers", ["cost_center_id"], ["id"])
+            batch_op.create_foreign_key("fk_fixed_assets_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_fixed_assets_depreciation_account_id",
+                "gl_accounts",
+                ["depreciation_account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_fixed_assets_expense_account_id",
+                "gl_accounts",
+                ["expense_account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_fixed_assets_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("gl_account_mappings", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_gl_account_mappings_branch_id",
+                "branches",
+                ["branch_id"],
+                ["id"],
+                ondelete="RESTRICT",
+            )
+            batch_op.create_foreign_key(
+                "fk_gl_account_mappings_gl_account_id",
+                "gl_accounts",
+                ["gl_account_id"],
+                ["id"],
+                ondelete="RESTRICT",
+            )
+            batch_op.create_foreign_key(
+                "fk_gl_account_mappings_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("gl_journal_lines", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_gl_journal_lines_account_id", "gl_accounts", ["account_id"], ["id"])
+            batch_op.create_foreign_key("fk_gl_journal_lines_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_gl_journal_lines_cost_center_id",
+                "cost_centers",
+                ["cost_center_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_gl_journal_lines_entry_id",
+                "gl_journal_entries",
+                ["entry_id"],
+                ["id"],
+                ondelete="RESTRICT",
+            )
+            batch_op.create_foreign_key("fk_gl_journal_lines_partner_id", "partners", ["partner_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_gl_journal_lines_profit_center_id",
+                "profit_centers",
+                ["profit_center_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_gl_journal_lines_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_gl_journal_lines_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("job_positions", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_job_positions_department_id",
+                "departments",
+                ["department_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_job_positions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("journal_entry_audits", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_journal_entry_audits_journal_entry_id",
+                "gl_journal_entries",
+                ["journal_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_journal_entry_audits_performed_by", "users", ["performed_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_journal_entry_audits_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("leave_requests", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_leave_requests_branch_id",
+                "branches",
+                ["branch_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_leave_requests_leave_type_id",
+                "leave_types",
+                ["leave_type_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_leave_requests_manager_id",
+                "users",
+                ["manager_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_leave_requests_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_leave_requests_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("partner_profit_distributions", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_partner_profit_distributions_approved_by",
+                "users",
+                ["approved_by"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_partner_profit_distributions_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_partner_profit_distributions_partner_id",
+                "partners",
+                ["partner_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_partner_profit_distributions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("payment_logs", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_payment_logs_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_payment_logs_vault_id", "payment_vault", ["vault_id"], ["id"])
+        with op.batch_alter_table("payment_transactions", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_payment_transactions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_payment_transactions_vault_id", "payment_vault", ["vault_id"], ["id"])
+        with op.batch_alter_table("payroll_transactions", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_payroll_transactions_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_payroll_transactions_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_payroll_transactions_employee_id", "employees", ["employee_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_payroll_transactions_gl_entry_id",
+                "gl_journal_entries",
+                ["gl_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_payroll_transactions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("pos_tables", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_pos_tables_floor_id", "pos_floors", ["floor_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_pos_tables_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("purchases", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_purchases_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_purchases_supplier_id", "suppliers", ["supplier_id"], ["id"])
+            batch_op.create_foreign_key("fk_purchases_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key("fk_purchases_user_id", "users", ["user_id"], ["id"])
+            batch_op.create_foreign_key("fk_purchases_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("salary_advances", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_salary_advances_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_salary_advances_employee_id", "employees", ["employee_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_salary_advances_gl_entry_id",
+                "gl_journal_entries",
+                ["gl_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_salary_advances_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("tenant_stores", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_tenant_stores_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_tenant_stores_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("bank_reconciliation_items", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_bank_reconciliation_items_cheque_id", "cheques", ["cheque_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_bank_reconciliation_items_journal_entry_id",
+                "gl_journal_entries",
+                ["journal_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_bank_reconciliation_items_reconciliation_id",
+                "bank_reconciliations",
+                ["reconciliation_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_bank_reconciliation_items_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("card_vault", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_card_vault_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_card_vault_customer_id", "customers", ["customer_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_card_vault_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("crm_leads", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_crm_leads_assigned_user_id",
+                "users",
+                ["assigned_user_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_crm_leads_branch_id",
+                "branches",
+                ["branch_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_crm_leads_customer_id",
+                "customers",
+                ["customer_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_crm_leads_stage_id",
+                "crm_stages",
+                ["stage_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key("fk_crm_leads_team_id", "crm_teams", ["team_id"], ["id"], ondelete="SET NULL")
+            batch_op.create_foreign_key("fk_crm_leads_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("depreciation_schedules", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_depreciation_schedules_asset_id", "fixed_assets", ["asset_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_depreciation_schedules_journal_entry_id",
+                "gl_journal_entries",
+                ["journal_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_depreciation_schedules_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("email_subscribers", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_email_subscribers_customer_id",
+                "customers",
+                ["customer_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_email_subscribers_list_id",
+                "email_lists",
+                ["list_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_email_subscribers_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("hr_contracts", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_hr_contracts_branch_id",
+                "branches",
+                ["branch_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_hr_contracts_department_id",
+                "departments",
+                ["department_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_hr_contracts_job_id",
+                "job_positions",
+                ["job_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_hr_contracts_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_hr_contracts_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("partner_transactions", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_partner_transactions_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_partner_transactions_distribution_id",
+                "partner_profit_distributions",
+                ["distribution_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_partner_transactions_partner_id", "partners", ["partner_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_partner_transactions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("products", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_products_category_id", "product_categories", ["category_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_products_merchant_customer_id",
+                "customers",
+                ["merchant_customer_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_products_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("projects", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_projects_branch_id",
+                "branches",
+                ["branch_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_projects_customer_id",
+                "customers",
+                ["customer_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key("fk_projects_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("purchase_returns", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_purchase_returns_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_purchase_returns_processed_by", "users", ["processed_by"], ["id"])
+            batch_op.create_foreign_key("fk_purchase_returns_purchase_id", "purchases", ["purchase_id"], ["id"])
+            batch_op.create_foreign_key("fk_purchase_returns_supplier_id", "suppliers", ["supplier_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_purchase_returns_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_purchase_returns_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("sales", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_sales_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_sales_customer_id", "customers", ["customer_id"], ["id"])
+            batch_op.create_foreign_key("fk_sales_pos_session_id", "pos_sessions", ["pos_session_id"], ["id"])
+            batch_op.create_foreign_key("fk_sales_sales_rep_id", "users", ["sales_rep_id"], ["id"])
+            batch_op.create_foreign_key("fk_sales_seller_id", "users", ["seller_id"], ["id"])
+            batch_op.create_foreign_key("fk_sales_table_id", "pos_tables", ["table_id"], ["id"])
+            batch_op.create_foreign_key("fk_sales_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key("fk_sales_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("shop_customer_accounts", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_shop_customer_accounts_customer_id", "customers", ["customer_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_shop_customer_accounts_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("tax_calculation_rules", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_tax_calculation_rules_tax_id", "customs_taxes", ["tax_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_tax_calculation_rules_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("tickets", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_tickets_assigned_user_id",
+                "users",
+                ["assigned_user_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key("fk_tickets_branch_id", "branches", ["branch_id"], ["id"], ondelete="SET NULL")
+            batch_op.create_foreign_key(
+                "fk_tickets_category_id",
+                "ticket_categories",
+                ["category_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_tickets_customer_id",
+                "customers",
+                ["customer_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key(
+                "fk_tickets_priority_id",
+                "ticket_priorities",
+                ["priority_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key("fk_tickets_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("azad_platform_fees", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_azad_platform_fees_payment_id", "payments", ["payment_id"], ["id"])
+            batch_op.create_foreign_key("fk_azad_platform_fees_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_azad_platform_fees_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_azad_platform_fees_vault_id", "payment_vault", ["vault_id"], ["id"])
+        with op.batch_alter_table("bank_statement_lines", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_bank_statement_lines_bank_account_id",
+                "gl_accounts",
+                ["bank_account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_bank_statement_lines_created_by", "users", ["created_by"], ["id"])
+            batch_op.create_foreign_key("fk_bank_statement_lines_matched_by", "users", ["matched_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_bank_statement_lines_matched_cheque_id",
+                "cheques",
+                ["matched_cheque_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_bank_statement_lines_matched_journal_entry_id",
+                "gl_journal_entries",
+                ["matched_journal_entry_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_bank_statement_lines_reconciliation_item_id",
+                "bank_reconciliation_items",
+                ["reconciliation_item_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_bank_statement_lines_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("campaign_logs", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_campaign_logs_campaign_id",
+                "email_campaigns",
+                ["campaign_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_campaign_logs_subscriber_id",
+                "email_subscribers",
+                ["subscriber_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_campaign_logs_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("crm_activities", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_crm_activities_lead_id",
+                "crm_leads",
+                ["lead_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_crm_activities_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_crm_activities_user_id", "users", ["user_id"], ["id"], ondelete="SET NULL")
+        with op.batch_alter_table("fiscal_position_tax_rules", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_fiscal_position_tax_rules_destination_account_id",
+                "gl_accounts",
+                ["destination_account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_fiscal_position_tax_rules_destination_tax_id",
+                "tax_calculation_rules",
+                ["destination_tax_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_fiscal_position_tax_rules_fiscal_position_id",
+                "fiscal_positions",
+                ["fiscal_position_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_fiscal_position_tax_rules_source_account_id",
+                "gl_accounts",
+                ["source_account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_fiscal_position_tax_rules_source_tax_id",
+                "tax_calculation_rules",
+                ["source_tax_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_fiscal_position_tax_rules_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("pos_kds_orders", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_pos_kds_orders_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_pos_kds_orders_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key("fk_pos_kds_orders_session_id", "pos_sessions", ["session_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_pos_kds_orders_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("pos_table_orders", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_pos_table_orders_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key("fk_pos_table_orders_table_id", "pos_tables", ["table_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_pos_table_orders_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("product_cost_history", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_product_cost_history_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_cost_history_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_product_cost_history_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("product_images", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_product_images_product_id",
+                "products",
+                ["product_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_product_images_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("product_partners", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_product_partners_partner_customer_id",
+                "customers",
+                ["partner_customer_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_product_partners_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_partners_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("product_price_tiers", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_product_price_tiers_product_id",
+                "products",
+                ["product_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_product_price_tiers_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("product_returns", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_product_returns_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key("fk_product_returns_customer_id", "customers", ["customer_id"], ["id"])
+            batch_op.create_foreign_key("fk_product_returns_processed_by", "users", ["processed_by"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_returns_reverses_invoice_id",
+                "sales",
+                ["reverses_invoice_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_product_returns_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_returns_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("product_warehouse_stock", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_product_warehouse_stock_product_id",
+                "products",
+                ["product_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_product_warehouse_stock_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_product_warehouse_stock_warehouse_id",
+                "warehouses",
+                ["warehouse_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("project_members", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_project_members_project_id",
+                "projects",
+                ["project_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_project_members_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_project_members_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("purchase_lines", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_purchase_lines_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_purchase_lines_purchase_id",
+                "purchases",
+                ["purchase_id"],
+                ["id"],
+                ondelete="RESTRICT",
+            )
+            batch_op.create_foreign_key(
+                "fk_purchase_lines_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("sale_campaigns", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_sale_campaigns_campaign_id",
+                "campaigns",
+                ["campaign_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_sale_campaigns_sale_id", "sales", ["sale_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key(
+                "fk_sale_campaigns_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("sale_lines", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_sale_lines_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key("fk_sale_lines_sale_id", "sales", ["sale_id"], ["id"], ondelete="RESTRICT")
+            batch_op.create_foreign_key(
+                "fk_sale_lines_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_abandoned_carts", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_abandoned_carts_account_id",
+                "shop_customer_accounts",
+                ["account_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_shop_abandoned_carts_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_loyalty", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_loyalty_account_id",
+                "shop_customer_accounts",
+                ["account_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_shop_loyalty_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_loyalty_transactions", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_loyalty_transactions_account_id",
+                "shop_customer_accounts",
+                ["account_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_shop_loyalty_transactions_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_shop_loyalty_transactions_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_product_variants", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_product_variants_product_id",
+                "products",
+                ["product_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_shop_product_variants_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_reviews", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_shop_reviews_account_id", "shop_customer_accounts", ["account_id"], ["id"])
+            batch_op.create_foreign_key("fk_shop_reviews_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_shop_reviews_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_saved_payments", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_saved_payments_account_id",
+                "shop_customer_accounts",
+                ["account_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_shop_saved_payments_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_stock_alerts", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_stock_alerts_product_id",
+                "products",
+                ["product_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_shop_stock_alerts_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("shop_wishlist", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_shop_wishlist_account_id",
+                "shop_customer_accounts",
+                ["account_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_shop_wishlist_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_shop_wishlist_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("stock_movements", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_stock_movements_product_id",
+                "products",
+                ["product_id"],
+                ["id"],
+                ondelete="RESTRICT",
+            )
+            batch_op.create_foreign_key(
+                "fk_stock_movements_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_stock_movements_user_id", "users", ["user_id"], ["id"])
+            batch_op.create_foreign_key("fk_stock_movements_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("task_stages", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_task_stages_project_id",
+                "projects",
+                ["project_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_task_stages_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("ticket_comments", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_ticket_comments_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_ticket_comments_ticket_id",
+                "tickets",
+                ["ticket_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_ticket_comments_user_id",
+                "users",
+                ["user_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+        with op.batch_alter_table("partner_commission_entries", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_partner_commission_entries_branch_id", "branches", ["branch_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_partner_commission_entries_partner_customer_id",
+                "customers",
+                ["partner_customer_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_partner_commission_entries_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key("fk_partner_commission_entries_sale_id", "sales", ["sale_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_partner_commission_entries_sale_line_id",
+                "sale_lines",
+                ["sale_line_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_partner_commission_entries_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_partner_commission_entries_warehouse_id",
+                "warehouses",
+                ["warehouse_id"],
+                ["id"],
+            )
+        with op.batch_alter_table("product_return_lines", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_product_return_lines_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key("fk_product_return_lines_return_id", "product_returns", ["return_id"], ["id"])
+            batch_op.create_foreign_key("fk_product_return_lines_sale_line_id", "sale_lines", ["sale_line_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_return_lines_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("product_serials", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_product_serials_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_serials_purchase_line_id",
+                "purchase_lines",
+                ["purchase_line_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key("fk_product_serials_sale_line_id", "sale_lines", ["sale_line_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_serials_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_product_serials_warehouse_id", "warehouses", ["warehouse_id"], ["id"])
+        with op.batch_alter_table("product_warehouse_costs", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_product_warehouse_costs_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_product_warehouse_costs_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_product_warehouse_costs_updated_by_movement_id",
+                "stock_movements",
+                ["updated_by_movement_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_product_warehouse_costs_warehouse_id",
+                "warehouses",
+                ["warehouse_id"],
+                ["id"],
+            )
+        with op.batch_alter_table("purchase_return_lines", schema=None) as batch_op:
+            batch_op.create_foreign_key("fk_purchase_return_lines_product_id", "products", ["product_id"], ["id"])
+            batch_op.create_foreign_key(
+                "fk_purchase_return_lines_purchase_line_id",
+                "purchase_lines",
+                ["purchase_line_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_purchase_return_lines_return_id",
+                "purchase_returns",
+                ["return_id"],
+                ["id"],
+            )
+            batch_op.create_foreign_key(
+                "fk_purchase_return_lines_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("tasks", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_tasks_assigned_user_id",
+                "users",
+                ["assigned_user_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key("fk_tasks_branch_id", "branches", ["branch_id"], ["id"], ondelete="SET NULL")
+            batch_op.create_foreign_key("fk_tasks_parent_id", "tasks", ["parent_id"], ["id"], ondelete="SET NULL")
+            batch_op.create_foreign_key("fk_tasks_project_id", "projects", ["project_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key("fk_tasks_stage_id", "task_stages", ["stage_id"], ["id"], ondelete="SET NULL")
+            batch_op.create_foreign_key("fk_tasks_tenant_id", "tenants", ["tenant_id"], ["id"], ondelete="CASCADE")
+        with op.batch_alter_table("warranty_claims", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_warranty_claims_product_id",
+                "products",
+                ["product_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_warranty_claims_sale_id", "sales", ["sale_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key(
+                "fk_warranty_claims_sale_line_id",
+                "sale_lines",
+                ["sale_line_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key(
+                "fk_warranty_claims_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        with op.batch_alter_table("timesheets", schema=None) as batch_op:
+            batch_op.create_foreign_key(
+                "fk_timesheets_branch_id",
+                "branches",
+                ["branch_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
+            batch_op.create_foreign_key("fk_timesheets_task_id", "tasks", ["task_id"], ["id"], ondelete="CASCADE")
+            batch_op.create_foreign_key(
+                "fk_timesheets_tenant_id",
+                "tenants",
+                ["tenant_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+            batch_op.create_foreign_key("fk_timesheets_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
 
 
 def downgrade():
-    op.execute(text("DROP TABLE IF EXISTS timesheets CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS warranty_claims CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS tasks CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS purchase_return_lines CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_warehouse_costs CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_serials CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_return_lines CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS partner_commission_entries CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS ticket_comments CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS task_stages CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS stock_movements CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_wishlist CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_stock_alerts CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_saved_payments CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_reviews CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_product_variants CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_loyalty_transactions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_loyalty CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_abandoned_carts CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS sale_lines CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS sale_campaigns CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS purchase_lines CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS project_members CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_warehouse_stock CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_returns CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_price_tiers CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_partners CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_images CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_cost_history CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS pos_table_orders CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS pos_kds_orders CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS fiscal_position_tax_rules CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS crm_activities CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS campaign_logs CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS bank_statement_lines CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS azad_platform_fees CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS tickets CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS tax_calculation_rules CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_customer_accounts CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS sales CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS purchase_returns CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS projects CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS products CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS partner_transactions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS hr_contracts CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS email_subscribers CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS depreciation_schedules CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS crm_leads CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS card_vault CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS bank_reconciliation_items CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS tenant_stores CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS salary_advances CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS purchases CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS pos_tables CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS payroll_transactions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS payment_transactions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS payment_logs CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS partner_profit_distributions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS leave_requests CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS journal_entry_audits CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS job_positions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS gl_journal_lines CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS gl_account_mappings CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS fixed_assets CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS expenses CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS employee_leaves CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS email_campaigns CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS customs_taxes CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS customers CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS crm_team_members CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS cash_boxes CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS budget_lines CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS bank_reconciliations CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS advanced_expenses CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS warehouses CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS ticket_priorities CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS ticket_categories CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS system_settings CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS suppliers CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS store_coupons CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shop_newsletters CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS shipments CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS security_alerts CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS role_permissions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS profit_centers CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS product_categories CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS print_history CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS pos_sessions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS pos_floors CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS payroll_settings CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS payment_vault CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS partners CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS package_purchases CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS login_history CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS leave_types CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS invoice_settings CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS integration_settings CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS gl_periods CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS gl_journal_entries CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS gl_accounts CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS fiscal_positions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS expense_categories CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS exchange_rates CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS exchange_rate_records CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS error_audit_logs CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS employees CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS email_templates CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS email_lists CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS donations CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS document_verifications CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS document_snapshots CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS document_sequences CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS departments CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS crm_teams CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS crm_stages CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS cost_centers CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS card_payments CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS campaigns CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS budgets CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS azad_subscription_fees CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS audit_logs CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS attendances CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS archived_records CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS api_keys CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS ai_memories CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS ai_interactions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS ai_expertise CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS users CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS tenants CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS store_payment_methods CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS roles CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS receipts CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS permissions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS payments CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS packages CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS industry_field_definitions CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS currencies CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS cheques CASCADE"))
-    op.execute(text("DROP TABLE IF EXISTS branches CASCADE"))
+    # CASCADE is PostgreSQL syntax; SQLite DROP TABLE has no such clause
+    # (FK enforcement is off there, so plain drops are equivalent).
+    cascade = "" if op.get_bind().dialect.name == "sqlite" else " CASCADE"
+    op.execute(text(f"DROP TABLE IF EXISTS timesheets{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS warranty_claims{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS tasks{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS purchase_return_lines{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_warehouse_costs{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_serials{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_return_lines{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS partner_commission_entries{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS ticket_comments{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS task_stages{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS stock_movements{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_wishlist{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_stock_alerts{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_saved_payments{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_reviews{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_product_variants{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_loyalty_transactions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_loyalty{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_abandoned_carts{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS sale_lines{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS sale_campaigns{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS purchase_lines{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS project_members{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_warehouse_stock{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_returns{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_price_tiers{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_partners{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_images{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_cost_history{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS pos_table_orders{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS pos_kds_orders{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS fiscal_position_tax_rules{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS crm_activities{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS campaign_logs{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS bank_statement_lines{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS azad_platform_fees{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS tickets{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS tax_calculation_rules{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_customer_accounts{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS sales{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS purchase_returns{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS projects{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS products{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS partner_transactions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS hr_contracts{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS email_subscribers{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS depreciation_schedules{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS crm_leads{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS card_vault{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS bank_reconciliation_items{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS tenant_stores{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS salary_advances{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS purchases{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS pos_tables{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS payroll_transactions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS payment_transactions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS payment_logs{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS partner_profit_distributions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS leave_requests{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS journal_entry_audits{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS job_positions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS gl_journal_lines{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS gl_account_mappings{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS fixed_assets{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS expenses{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS employee_leaves{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS email_campaigns{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS customs_taxes{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS customers{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS crm_team_members{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS cash_boxes{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS budget_lines{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS bank_reconciliations{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS advanced_expenses{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS warehouses{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS ticket_priorities{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS ticket_categories{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS system_settings{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS suppliers{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS store_coupons{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shop_newsletters{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS shipments{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS security_alerts{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS role_permissions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS profit_centers{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS product_categories{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS print_history{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS pos_sessions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS pos_floors{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS payroll_settings{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS payment_vault{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS partners{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS package_purchases{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS login_history{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS leave_types{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS invoice_settings{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS integration_settings{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS gl_periods{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS gl_journal_entries{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS gl_accounts{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS fiscal_positions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS expense_categories{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS exchange_rates{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS exchange_rate_records{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS error_audit_logs{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS employees{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS email_templates{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS email_lists{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS donations{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS document_verifications{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS document_snapshots{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS document_sequences{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS departments{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS crm_teams{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS crm_stages{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS cost_centers{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS card_payments{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS campaigns{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS budgets{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS azad_subscription_fees{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS audit_logs{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS attendances{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS archived_records{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS api_keys{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS ai_memories{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS ai_interactions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS ai_expertise{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS users{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS tenants{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS store_payment_methods{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS roles{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS receipts{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS permissions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS payments{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS packages{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS industry_field_definitions{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS currencies{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS cheques{cascade}"))
+    op.execute(text(f"DROP TABLE IF EXISTS branches{cascade}"))

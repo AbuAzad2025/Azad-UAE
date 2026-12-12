@@ -43,7 +43,38 @@ def _rebuild_concept_check() -> None:
         batch_op.create_check_constraint("ck_gl_account_mappings_concept_code", expression)
 
 
+def _sqlite_view_guard(fn):
+    """Run fn with reconciliation views temporarily dropped on SQLite.
+
+    Batch table recreation renames the old table away momentarily, which
+    SQLite validates against dependent views and rejects ("error in view
+    ... no such table"). Dropping and recreating the views around the
+    recreation avoids the dangling reference. PostgreSQL is unaffected.
+    """
+    if op.get_bind().dialect.name != "sqlite":
+        fn()
+        return
+    views = op.get_bind().execute(
+        sa.text(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' "
+            "AND name IN ('v_product_stock_reconciliation', 'v_customer_balance_reconciliation')"
+        )
+    ).fetchall()
+    for name, _sql in views:
+        op.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"'))
+    try:
+        fn()
+    finally:
+        for _name, sql in views:
+            if sql:
+                op.execute(sa.text(sql))
+
+
 def upgrade():
+    _sqlite_view_guard(_upgrade_impl)
+
+
+def _upgrade_impl():
     # products.is_visible_on_store
     with op.batch_alter_table("products") as batch_op:
         batch_op.add_column(
@@ -61,8 +92,14 @@ def upgrade():
 
 
 def downgrade():
-    # Remove is_visible_on_store
+    _sqlite_view_guard(_downgrade_impl)
+
+
+def _downgrade_impl():
+    # Remove is_visible_on_store (drop its index first: batch recreate on
+    # SQLite otherwise tries to recreate the index on the dropped column)
     with op.batch_alter_table("products") as batch_op:
+        batch_op.drop_index(batch_op.f("ix_products_is_visible_on_store"))
         batch_op.drop_column("is_visible_on_store")
 
     # Rebuild concept check without SHOP_COGS

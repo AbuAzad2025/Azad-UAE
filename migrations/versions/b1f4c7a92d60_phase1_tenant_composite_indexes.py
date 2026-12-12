@@ -85,7 +85,11 @@ def _index_name(table: str, column: str) -> str:
 
 
 def _existing() -> set[str]:
-    rows = op.get_bind().execute(sa.text("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()"))
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        rows = bind.execute(sa.text("SELECT name FROM sqlite_master WHERE type='index'"))
+        return {row[0] for row in rows}
+    rows = bind.execute(sa.text("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()"))
     return {row[0] for row in rows}
 
 
@@ -98,7 +102,17 @@ def _resolvable() -> set[tuple[str, str]]:
     on a table that is not shaped the way the models describe it today. Anything
     that cannot be verified is skipped instead of failing the deployment.
     """
-    rows = op.get_bind().execute(
+    bind = op.get_bind()
+    columns: dict[str, set[str]] = {}
+    if bind.dialect.name == "sqlite":
+        insp = sa.inspect(bind)
+        for table_name in {table for table, _column in INDEXES}:
+            if not insp.has_table(table_name):
+                continue
+            rows = bind.execute(sa.text(f'PRAGMA table_info("{table_name}")'))
+            columns[table_name] = {row[1] for row in rows}
+        return {(table, column) for table, column in INDEXES if {"tenant_id", column} <= columns.get(table, set())}
+    rows = bind.execute(
         sa.text(
             """
             SELECT table_name, column_name
@@ -107,13 +121,21 @@ def _resolvable() -> set[tuple[str, str]]:
             """
         )
     )
-    columns: dict[str, set[str]] = {}
     for table_name, column_name in rows:
         columns.setdefault(table_name, set()).add(column_name)
     return {(table, column) for table, column in INDEXES if {"tenant_id", column} <= columns.get(table, set())}
 
 
 def upgrade() -> None:
+    if op.get_bind().dialect.name == "sqlite":
+        # No CONCURRENTLY on SQLite; plain CREATE INDEX inside the
+        # transaction is sufficient for a fresh-install database.
+        existing = _existing()
+        for table, column in _resolvable():
+            name = _index_name(table, column)
+            if name not in existing:
+                op.create_index(name, table, ["tenant_id", column], unique=False)
+        return
     # CREATE INDEX CONCURRENTLY is not allowed inside a transaction
     with op.get_context().autocommit_block():
         existing = _existing()
@@ -125,6 +147,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if op.get_bind().dialect.name == "sqlite":
+        existing = _existing()
+        for table, column in INDEXES:
+            name = _index_name(table, column)
+            if name in existing:
+                op.drop_index(name, table_name=table)
+        return
     with op.get_context().autocommit_block():
         existing = _existing()
         for table, column in INDEXES:

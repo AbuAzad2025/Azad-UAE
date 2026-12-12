@@ -30,10 +30,22 @@ COLUMNS = [
 
 
 def upgrade() -> None:
+    if op.get_bind().dialect.name == "sqlite":
+        # ALTER COLUMN TYPE is unsupported on SQLite; batch mode recreates
+        # the (small) tables with the widened type instead.
+        for table, column in COLUMNS:
+            with op.batch_alter_table(table, schema=None) as batch_op:
+                batch_op.alter_column(column, type_=sa.Numeric(15, 3))
+        return
     for table, column in COLUMNS:
         op.alter_column(table, column, type_=sa.Numeric(15, 3))
 
 
 def downgrade() -> None:
+    if op.get_bind().dialect.name == "sqlite":
+        for table, column in COLUMNS:
+            with op.batch_alter_table(table, schema=None) as batch_op:
+                batch_op.alter_column(column, type_=sa.Numeric(10, 2))
+        return
     for table, column in COLUMNS:
         op.alter_column(table, column, type_=sa.Numeric(10, 2))

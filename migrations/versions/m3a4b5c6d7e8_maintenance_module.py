@@ -157,7 +157,9 @@ def _add_serial_tracking_columns() -> None:
                 sa.Column(
                     "maintenance_order_line_id",
                     sa.Integer(),
-                    sa.ForeignKey("maintenance_order_lines.id", ondelete="SET NULL"),
+                    sa.ForeignKey(
+                        "maintenance_order_lines.id", ondelete="SET NULL", name="fk_product_serials_maintenance_order_line_id"
+                    ),
                     nullable=True,
                 )
             )
@@ -192,7 +194,9 @@ def _add_maintenance_einvoice_link() -> None:
             sa.Column(
                 "maintenance_invoice_id",
                 sa.Integer(),
-                sa.ForeignKey("maintenance_invoices.id", ondelete="CASCADE"),
+                sa.ForeignKey(
+                    "maintenance_invoices.id", ondelete="CASCADE", name="fk_e_invoices_maintenance_invoice_id"
+                ),
                 nullable=True,
             )
         )

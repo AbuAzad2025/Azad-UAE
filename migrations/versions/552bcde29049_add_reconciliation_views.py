@@ -19,7 +19,16 @@ depends_on = None
 def _table_exists(name: str) -> bool:
     bind = op.get_bind()
     insp = sa.inspect(bind)
-    return name in insp.get_table_names()
+    return name in insp.get_table_names() or name in insp.get_view_names()
+
+
+def _create_view(name: str, body: str) -> None:
+    # CREATE OR REPLACE VIEW is PostgreSQL syntax; SQLite needs DROP+CREATE.
+    if op.get_bind().dialect.name == "sqlite":
+        op.execute(sa.text(f"DROP VIEW IF EXISTS {name}"))
+        op.execute(sa.text(f"CREATE VIEW {name} AS {body}"))
+    else:
+        op.execute(sa.text(f"CREATE OR REPLACE VIEW {name} AS {body}"))
 
 
 def _has_column(table: str, column: str) -> bool:
@@ -33,10 +42,9 @@ def upgrade():
     # They expose drift between stored aggregates and computed transaction totals.
 
     if _table_exists("products") and _table_exists("product_warehouse_stock"):
-        op.execute(
-            sa.text(
-                """
-                CREATE OR REPLACE VIEW v_product_stock_reconciliation AS
+        _create_view(
+            "v_product_stock_reconciliation",
+            """
                 SELECT
                     p.id,
                     p.tenant_id,
@@ -46,8 +54,7 @@ def upgrade():
                 FROM products p
                 LEFT JOIN product_warehouse_stock pws ON pws.product_id = p.id
                 GROUP BY p.id, p.tenant_id, p.current_stock;
-                """
-            )
+                """,
         )
 
     if (
@@ -60,10 +67,9 @@ def upgrade():
         sales_filter = "WHERE is_active = true" if _has_column("sales", "is_active") else ""
         receipts_filter = "WHERE is_active = true" if _has_column("receipts", "is_active") else ""
 
-        op.execute(
-            sa.text(
-                f"""
-                CREATE OR REPLACE VIEW v_customer_balance_reconciliation AS
+        _create_view(
+            "v_customer_balance_reconciliation",
+            f"""
                 SELECT
                     c.id,
                     c.tenant_id,
@@ -94,8 +100,7 @@ def upgrade():
                     WHERE status IN ('approved', 'completed')
                     GROUP BY customer_id
                 ) ret ON ret.customer_id = c.id;
-                """
-            )
+                """,
         )
 
 

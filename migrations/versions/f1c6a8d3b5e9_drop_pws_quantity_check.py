@@ -61,6 +61,13 @@ _PREDICATE = "quantity >= 0"
 
 
 def _has_constraint(bind) -> bool:
+    if bind.dialect.name == "sqlite":
+        # No pg_constraint on SQLite: the named CHECK lives in the table DDL.
+        row = bind.execute(
+            sa.text("SELECT sql FROM sqlite_master WHERE type='table' AND name = :t"),
+            {"t": _TABLE},
+        ).fetchone()
+        return bool(row and row[0] and _CONSTRAINT in row[0])
     return bool(
         bind.execute(
             sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"),
@@ -77,7 +84,38 @@ def _negative_rows(bind) -> int:
     )
 
 
-def upgrade() -> None:
+def _sqlite_view_guard(fn):
+    """Run fn with reconciliation views temporarily dropped on SQLite.
+
+    Batch table recreation renames the old table away momentarily, which
+    SQLite validates against dependent views and rejects ("error in view
+    ... no such table"). Dropping and recreating the views around the
+    recreation avoids the dangling reference. PostgreSQL is unaffected.
+    """
+    if op.get_bind().dialect.name != "sqlite":
+        fn()
+        return
+    views = op.get_bind().execute(
+        sa.text(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' "
+            "AND name IN ('v_product_stock_reconciliation', 'v_customer_balance_reconciliation')"
+        )
+    ).fetchall()
+    for name, _sql in views:
+        op.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"'))
+    try:
+        fn()
+    finally:
+        for _name, sql in views:
+            if sql:
+                op.execute(sa.text(sql))
+
+
+def upgrade():
+    _sqlite_view_guard(_upgrade_impl)
+
+
+def _upgrade_impl() -> None:
     bind = op.get_bind()
     if _TABLE not in sa.inspect(bind).get_table_names():
         return
@@ -87,7 +125,11 @@ def upgrade() -> None:
         batch_op.drop_constraint(_CONSTRAINT, type_="check")
 
 
-def downgrade() -> None:
+def downgrade():
+    _sqlite_view_guard(_downgrade_impl)
+
+
+def _downgrade_impl() -> None:
     bind = op.get_bind()
     if _TABLE not in sa.inspect(bind).get_table_names():
         return

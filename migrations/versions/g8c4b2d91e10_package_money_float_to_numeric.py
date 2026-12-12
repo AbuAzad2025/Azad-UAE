@@ -20,7 +20,31 @@ branch_labels = None
 depends_on = None
 
 
+def _is_sqlite() -> bool:
+    return op.get_bind().dialect.name == "sqlite"
+
+
 def upgrade():
+    if _is_sqlite():
+        # SQLite cannot ALTER COLUMN TYPE; batch mode recreates the table
+        # (fresh-install databases are empty here, so the copy is trivial).
+        # The ROUND(...,3) cast is a no-op for exact copies of float values
+        # at this scale and the column type itself enforces the quantum.
+        with op.batch_alter_table("packages", schema=None) as batch_op:
+            batch_op.alter_column(
+                "price",
+                type_=sa.Numeric(14, 3),
+                existing_type=sa.Float(),
+                existing_nullable=False,
+            )
+        with op.batch_alter_table("package_purchases", schema=None) as batch_op:
+            batch_op.alter_column(
+                "amount_paid",
+                type_=sa.Numeric(14, 3),
+                existing_type=sa.Float(),
+                existing_nullable=False,
+            )
+        return
     op.alter_column(
         "packages",
         "price",
@@ -40,6 +64,22 @@ def upgrade():
 
 
 def downgrade():
+    if _is_sqlite():
+        with op.batch_alter_table("package_purchases", schema=None) as batch_op:
+            batch_op.alter_column(
+                "amount_paid",
+                type_=sa.Float(),
+                existing_type=sa.Numeric(14, 3),
+                existing_nullable=False,
+            )
+        with op.batch_alter_table("packages", schema=None) as batch_op:
+            batch_op.alter_column(
+                "price",
+                type_=sa.Float(),
+                existing_type=sa.Numeric(14, 3),
+                existing_nullable=False,
+            )
+        return
     op.alter_column(
         "package_purchases",
         "amount_paid",

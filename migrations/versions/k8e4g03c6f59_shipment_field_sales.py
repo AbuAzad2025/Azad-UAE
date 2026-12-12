@@ -16,7 +16,38 @@ branch_labels = None
 depends_on = None
 
 
+def _sqlite_view_guard(fn):
+    """Run fn with reconciliation views temporarily dropped on SQLite.
+
+    Batch table recreation renames the old table away momentarily, which
+    SQLite validates against dependent views and rejects ("error in view
+    ... no such table"). Dropping and recreating the views around the
+    recreation avoids the dangling reference. PostgreSQL is unaffected.
+    """
+    if op.get_bind().dialect.name != "sqlite":
+        fn()
+        return
+    views = op.get_bind().execute(
+        sa.text(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' "
+            "AND name IN ('v_product_stock_reconciliation', 'v_customer_balance_reconciliation')"
+        )
+    ).fetchall()
+    for name, _sql in views:
+        op.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"'))
+    try:
+        fn()
+    finally:
+        for _name, sql in views:
+            if sql:
+                op.execute(sa.text(sql))
+
+
 def upgrade():
+    _sqlite_view_guard(_upgrade_impl)
+
+
+def _upgrade_impl():
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     has_shipments = inspector.has_table("shipments")
@@ -150,6 +181,10 @@ def upgrade():
 
 
 def downgrade():
+    _sqlite_view_guard(_downgrade_impl)
+
+
+def _downgrade_impl():
     op.drop_table("shipment_lines")
     with op.batch_alter_table("sales") as batch:
         batch.drop_constraint("fk_sales_shipment", type_="foreignkey")

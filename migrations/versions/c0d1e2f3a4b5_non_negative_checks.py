@@ -102,10 +102,21 @@ def _constraint_name(table: str, column: str) -> str:
 
 
 def _existing(conn) -> set[str]:
+    if conn.dialect.name == "sqlite":
+        # No pg_constraint on SQLite: named CHECKs live in the table DDL.
+        import re as _re
+
+        found: set[str] = set()
+        for (sql,) in conn.execute(sa.text("SELECT sql FROM sqlite_master WHERE type='table'")):
+            found.update(_re.findall(r'CONSTRAINT\s+"?(\w+)"?\s+CHECK', sql or "", flags=_re.I))
+        return found
     return {r[0] for r in conn.execute(sa.text("SELECT conname FROM pg_constraint WHERE contype = 'c'"))}
 
 
 def _columns_present(conn, table: str, column: str) -> bool:
+    if conn.dialect.name == "sqlite":
+        rows = conn.execute(sa.text(f'PRAGMA table_info("{table}")')).fetchall()
+        return column in {row[1] for row in rows}
     return bool(
         conn.execute(
             sa.text(
@@ -121,8 +132,56 @@ def _violations(conn, table: str, column: str) -> int:
     return int(conn.execute(sa.text(f'SELECT count(*) FROM "{table}" WHERE "{column}" < 0')).scalar() or 0)
 
 
-def upgrade() -> None:
+def _sqlite_view_guard(fn):
+    """Run fn with reconciliation views temporarily dropped on SQLite.
+
+    Batch table recreation renames the old table away momentarily, which
+    SQLite validates against dependent views and rejects ("error in view
+    ... no such table"). Dropping and recreating the views around the
+    recreation avoids the dangling reference. PostgreSQL is unaffected.
+    """
+    if op.get_bind().dialect.name != "sqlite":
+        fn()
+        return
+    views = op.get_bind().execute(
+        sa.text(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' "
+            "AND name IN ('v_product_stock_reconciliation', 'v_customer_balance_reconciliation')"
+        )
+    ).fetchall()
+    for name, _sql in views:
+        op.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"'))
+    try:
+        fn()
+    finally:
+        for _name, sql in views:
+            if sql:
+                op.execute(sa.text(sql))
+
+
+def upgrade():
+    _sqlite_view_guard(_upgrade_impl)
+
+
+def _upgrade_impl() -> None:
     bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        # No NOT VALID/VALIDATE two-phase on SQLite; batch-recreate each
+        # table with its missing CHECKs (fresh-install databases are empty
+        # at this point in the chain, so no violation scan is needed).
+        existing = _existing(bind)
+        by_table: dict[str, list[str]] = {}
+        for table, column in CHECKS:
+            if _columns_present(bind, table, column) and _constraint_name(table, column) not in existing:
+                by_table.setdefault(table, []).append(column)
+        for table, columns in by_table.items():
+            with op.batch_alter_table(table, schema=None) as batch_op:
+                for column in columns:
+                    batch_op.create_check_constraint(
+                        _constraint_name(table, column),
+                        sa.text(f'"{column}" >= 0'),
+                    )
+        return
     existing = _existing(bind)
     # 1. Attach without scanning: brief lock, no table scan.
     for table, column in CHECKS:
@@ -154,8 +213,24 @@ def upgrade() -> None:
             op.execute(f'ALTER TABLE "{table}" VALIDATE CONSTRAINT "{name}"')
 
 
-def downgrade() -> None:
+def downgrade():
+    _sqlite_view_guard(_downgrade_impl)
+
+
+def _downgrade_impl() -> None:
     bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        existing = _existing(bind)
+        by_table: dict[str, list[str]] = {}
+        for table, column in CHECKS:
+            name = _constraint_name(table, column)
+            if name in existing and _columns_present(bind, table, column):
+                by_table.setdefault(table, []).append(name)
+        for table, names in by_table.items():
+            with op.batch_alter_table(table, schema=None) as batch_op:
+                for name in names:
+                    batch_op.drop_constraint(name, type_="check")
+        return
     existing = _existing(bind)
     for table, column in CHECKS:
         name = _constraint_name(table, column)

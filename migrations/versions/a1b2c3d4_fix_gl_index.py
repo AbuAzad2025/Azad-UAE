@@ -20,7 +20,21 @@ branch_labels = None
 depends_on = None
 
 
+def _is_sqlite() -> bool:
+    return op.get_bind().dialect.name == "sqlite"
+
+
 def _index_exists(conn, name: str) -> bool:
+    if _is_sqlite():
+        row = (
+            op.get_bind()
+            .execute(
+                sa.text("SELECT 1 FROM sqlite_master WHERE type='index' AND name = :n"),
+                {"n": name},
+            )
+            .scalar()
+        )
+        return bool(row)
     row = (
         op.get_bind()
         .execute(
@@ -33,6 +47,9 @@ def _index_exists(conn, name: str) -> bool:
 
 
 def _table_has_column(conn, table: str, column: str) -> bool:
+    if _is_sqlite():
+        rows = op.get_bind().execute(sa.text(f'PRAGMA table_info("{table}")')).fetchall()
+        return column in {row[1] for row in rows}
     row = (
         op.get_bind()
         .execute(
@@ -48,6 +65,29 @@ def _table_has_column(conn, table: str, column: str) -> bool:
 
 
 def upgrade() -> None:
+    if _is_sqlite():
+        # Plain index management inside the transaction (no CONCURRENTLY,
+        # no ANALYZE on SQLite).
+        conn = op.get_bind()
+        if _index_exists(conn, "ix_gl_journal_entries_tenant_status"):
+            op.drop_index("ix_gl_journal_entries_tenant_status", table_name="gl_journal_entries")
+        if not _index_exists(conn, "ix_gl_journal_entries_tenant_status_entry_date_desc") and _table_has_column(
+            conn, "gl_journal_entries", "status"
+        ):
+            op.create_index(
+                "ix_gl_journal_entries_tenant_status_entry_date_desc",
+                "gl_journal_entries",
+                ["tenant_id", "status", sa.text("entry_date DESC")],
+                unique=False,
+            )
+        if not _index_exists(conn, "idx_gl_entries_tenant_date"):
+            op.create_index(
+                "idx_gl_entries_tenant_date",
+                "gl_journal_entries",
+                ["tenant_id", sa.text("entry_date DESC")],
+                unique=False,
+            )
+        return
     # 1) Drop the simple (tenant_id, status) index that cannot serve ORDER BY
     if _index_exists(op.get_bind(), "ix_gl_journal_entries_tenant_status"):
         with op.get_context().autocommit_block():
@@ -88,6 +128,20 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if _is_sqlite():
+        conn = op.get_bind()
+        if not _index_exists(conn, "ix_gl_journal_entries_tenant_status"):
+            op.create_index(
+                "ix_gl_journal_entries_tenant_status",
+                "gl_journal_entries",
+                ["tenant_id", "status"],
+                unique=False,
+            )
+        if _index_exists(conn, "ix_gl_journal_entries_tenant_status_entry_date_desc"):
+            op.drop_index(
+                "ix_gl_journal_entries_tenant_status_entry_date_desc", table_name="gl_journal_entries"
+            )
+        return
     # Restore the simple (tenant_id, status) index
     if not _index_exists(op.get_bind(), "ix_gl_journal_entries_tenant_status"):
         with op.get_context().autocommit_block():

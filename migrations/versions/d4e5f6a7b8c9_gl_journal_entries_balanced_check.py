@@ -72,6 +72,13 @@ EXPRESSION = "abs(total_debit - total_credit) <= 0.001"
 
 
 def _constraint_exists(conn) -> bool:
+    if conn.dialect.name == "sqlite":
+        # No pg_constraint on SQLite: the named CHECK lives in the table DDL.
+        row = conn.execute(
+            sa.text("SELECT sql FROM sqlite_master WHERE type='table' AND name = :t"),
+            {"t": TABLE},
+        ).fetchone()
+        return bool(row and row[0] and CONSTRAINT in row[0])
     return bool(
         conn.execute(
             sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"),
@@ -81,6 +88,12 @@ def _constraint_exists(conn) -> bool:
 
 
 def _table_exists(conn) -> bool:
+    if conn.dialect.name == "sqlite":
+        row = conn.execute(
+            sa.text("SELECT 1 FROM sqlite_master WHERE type='table' AND name = :t"),
+            {"t": TABLE},
+        ).fetchone()
+        return bool(row)
     return bool(
         conn.execute(
             sa.text("SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = :t"),
@@ -98,6 +111,17 @@ def _unbalanced_rows(conn) -> int:
 
 def upgrade() -> None:
     bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        # No NOT VALID/VALIDATE dance on SQLite; batch-recreate with the
+        # CHECK (fresh-install databases are empty at this point).
+        if not _table_exists(bind) or _constraint_exists(bind):
+            return
+        if _unbalanced_rows(bind):
+            warnings.warn(f"{CONSTRAINT} skipped: unbalanced rows exist", stacklevel=2)
+            return
+        with op.batch_alter_table(TABLE, schema=None) as batch_op:
+            batch_op.create_check_constraint(CONSTRAINT, sa.text(EXPRESSION))
+        return
     if not _table_exists(bind) or _constraint_exists(bind):
         return
 
@@ -122,5 +146,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        if _table_exists(bind) and _constraint_exists(bind):
+            with op.batch_alter_table(TABLE, schema=None) as batch_op:
+                batch_op.drop_constraint(CONSTRAINT, type_="check")
+        return
     if _table_exists(bind) and _constraint_exists(bind):
         op.execute(f'ALTER TABLE "{TABLE}" DROP CONSTRAINT "{CONSTRAINT}"')

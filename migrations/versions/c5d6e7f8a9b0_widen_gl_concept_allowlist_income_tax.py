@@ -113,19 +113,21 @@ def _previous_check_expression() -> str:
     return "concept_code IN ({})".format(", ".join(f"'{code}'" for code in _PREVIOUS_CONCEPTS))
 
 
-def upgrade():
+def _replace_concept_check(expression: str) -> None:
+    if op.get_bind().dialect.name == "sqlite":
+        # ALTER of constraints is unsupported on SQLite; batch mode
+        # recreates the (small) mapping table with the new CHECK instead.
+        with op.batch_alter_table(TABLE_NAME, schema=None) as batch_op:
+            batch_op.drop_constraint(CONSTRAINT_NAME, type_="check")
+            batch_op.create_check_constraint(CONSTRAINT_NAME, expression)
+        return
     op.drop_constraint(CONSTRAINT_NAME, TABLE_NAME, type_="check")
-    op.create_check_constraint(
-        CONSTRAINT_NAME,
-        TABLE_NAME,
-        _concept_check_expression(),
-    )
+    op.create_check_constraint(CONSTRAINT_NAME, TABLE_NAME, expression)
+
+
+def upgrade():
+    _replace_concept_check(_concept_check_expression())
 
 
 def downgrade():
-    op.drop_constraint(CONSTRAINT_NAME, TABLE_NAME, type_="check")
-    op.create_check_constraint(
-        CONSTRAINT_NAME,
-        TABLE_NAME,
-        _previous_check_expression(),
-    )
+    _replace_concept_check(_previous_check_expression())

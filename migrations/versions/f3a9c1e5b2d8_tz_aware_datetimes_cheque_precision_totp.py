@@ -23,6 +23,13 @@ def upgrade():
         batch_op.add_column(sa.Column("two_factor_enabled", sa.Boolean(), nullable=False, server_default=sa.false()))
         batch_op.create_index(batch_op.f("ix_users_two_factor_enabled"), ["two_factor_enabled"], unique=False)
 
+    if op.get_bind().dialect.name == "sqlite":
+        # The remaining conversions (timestamptz, cheque Numeric precision)
+        # are PostgreSQL type-system concerns: SQLite affinity stores the
+        # same values under either declaration, and ALTER COLUMN TYPE is
+        # unsupported there (postgresql_using clauses included).
+        return
+
     # Cheques: widen money precision to 3 decimal places
     op.alter_column(
         "cheques",
@@ -2497,6 +2504,13 @@ def upgrade():
 
 
 def downgrade():
+    if op.get_bind().dialect.name == "sqlite":
+        # Mirror of the upgrade skip: only the portable users batch applies.
+        with op.batch_alter_table("users", schema=None) as batch_op:
+            batch_op.drop_index(batch_op.f("ix_users_two_factor_enabled"))
+            batch_op.drop_column("two_factor_enabled")
+            batch_op.drop_column("totp_secret")
+        return
     # timestamptz -> naive timestamps (UTC wall clock)
     op.alter_column(
         "advanced_expenses",

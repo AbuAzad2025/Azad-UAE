@@ -47,20 +47,24 @@ def _concept_check_expression() -> str:
     return "concept_code IN ({})".format(", ".join(f"'{code}'" for code in GL_CONCEPT_CODES))
 
 
-def upgrade():
+def _replace_concept_check(expression: str) -> None:
+    if op.get_bind().dialect.name == "sqlite":
+        # ALTER of constraints is unsupported on SQLite; batch mode
+        # recreates the (small) mapping table with the new CHECK instead.
+        with op.batch_alter_table(TABLE_NAME, schema=None) as batch_op:
+            batch_op.drop_constraint(CONSTRAINT_NAME, type_="check")
+            batch_op.create_check_constraint(CONSTRAINT_NAME, expression)
+        return
     op.drop_constraint(CONSTRAINT_NAME, TABLE_NAME, type_="check")
-    op.create_check_constraint(
-        CONSTRAINT_NAME,
-        TABLE_NAME,
-        _concept_check_expression(),
-    )
+    op.create_check_constraint(CONSTRAINT_NAME, TABLE_NAME, expression)
+
+
+def upgrade():
+    _replace_concept_check(_concept_check_expression())
 
 
 def downgrade():
-    op.drop_constraint(CONSTRAINT_NAME, TABLE_NAME, type_="check")
-    op.create_check_constraint(
-        CONSTRAINT_NAME,
-        TABLE_NAME,
+    _replace_concept_check(
         "concept_code IN ('AR', 'AP', 'CASH', 'BANK', 'INVENTORY_ASSET', 'COGS', 'COGS_REVERSAL', "
         "'SALES_REVENUE', 'SALES_RETURNS', 'SALES_DISCOUNT', 'VAT_INPUT', 'VAT_OUTPUT', 'FX_GAIN', "
         "'FX_LOSS', 'CHEQUES_UNDER_COLLECTION', 'INVENTORY_ADJUSTMENT_GAIN', 'INVENTORY_ADJUSTMENT_LOSS', "

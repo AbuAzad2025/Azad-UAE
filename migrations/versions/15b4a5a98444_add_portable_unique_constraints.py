@@ -6,8 +6,6 @@ Create Date: 2026-08-21 01:06:59.782223
 
 """
 
-from typing import Any
-
 import sqlalchemy as sa
 from alembic import op
 
@@ -119,8 +117,9 @@ def downgrade():
     if _table_exists("card_payments"):
         with op.batch_alter_table("card_payments", schema=None) as batch_op:
             batch_op.drop_constraint("uq_card_payments_tenant_transaction", type_="unique")
-            constraint_name: Any = None
-            batch_op.create_unique_constraint(constraint_name, ["transaction_id"])
+            # Explicit name (the PostgreSQL auto-name for this column unique):
+            # batch mode on SQLite rejects unnamed constraints.
+            batch_op.create_unique_constraint("card_payments_transaction_id_key", ["transaction_id"])
 
     # ── Restore suppliers/customer tenant-scoped email unique ───────────────
     if _table_exists("suppliers"):

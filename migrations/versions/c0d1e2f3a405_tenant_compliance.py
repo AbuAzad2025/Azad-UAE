@@ -77,7 +77,38 @@ def _new_check_expression() -> str:
     return "concept_code IN ({})".format(", ".join(f"'{code}'" for code in GL_CONCEPT_CODES))
 
 
+def _sqlite_view_guard(fn):
+    """Run fn with reconciliation views temporarily dropped on SQLite.
+
+    Batch table recreation renames the old table away momentarily, which
+    SQLite validates against dependent views and rejects ("error in view
+    ... no such table"). Dropping and recreating the views around the
+    recreation avoids the dangling reference. PostgreSQL is unaffected.
+    """
+    if op.get_bind().dialect.name != "sqlite":
+        fn()
+        return
+    views = op.get_bind().execute(
+        sa.text(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' "
+            "AND name IN ('v_product_stock_reconciliation', 'v_customer_balance_reconciliation')"
+        )
+    ).fetchall()
+    for name, _sql in views:
+        op.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"'))
+    try:
+        fn()
+    finally:
+        for _name, sql in views:
+            if sql:
+                op.execute(sa.text(sql))
+
+
 def upgrade():
+    _sqlite_view_guard(_upgrade_impl)
+
+
+def _upgrade_impl():
     bind = op.get_bind()
     inspector = sa.inspect(bind)
 
@@ -171,7 +202,7 @@ def upgrade():
                 sa.Column(
                     "return_id",
                     sa.Integer(),
-                    sa.ForeignKey("product_returns.id", ondelete="CASCADE"),
+                    sa.ForeignKey("product_returns.id", ondelete="CASCADE", name="fk_e_invoices_return_id"),
                     nullable=True,
                 )
             )
@@ -262,6 +293,10 @@ def upgrade():
 
 
 def downgrade():
+    _sqlite_view_guard(_downgrade_impl)
+
+
+def _downgrade_impl():
     with op.batch_alter_table(_TABLE) as batch_op:
         batch_op.drop_constraint(_CONSTRAINT_NAME, type_="check")
         batch_op.create_check_constraint(

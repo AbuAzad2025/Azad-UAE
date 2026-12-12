@@ -27,7 +27,38 @@ branch_labels = None
 depends_on = None
 
 
-def upgrade() -> None:
+def _sqlite_view_guard(fn):
+    """Run fn with reconciliation views temporarily dropped on SQLite.
+
+    Batch table recreation renames the old table away momentarily, which
+    SQLite validates against dependent views and rejects ("error in view
+    ... no such table"). Dropping and recreating the views around the
+    recreation avoids the dangling reference. PostgreSQL is unaffected.
+    """
+    if op.get_bind().dialect.name != "sqlite":
+        fn()
+        return
+    views = op.get_bind().execute(
+        sa.text(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' "
+            "AND name IN ('v_product_stock_reconciliation', 'v_customer_balance_reconciliation')"
+        )
+    ).fetchall()
+    for name, _sql in views:
+        op.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"'))
+    try:
+        fn()
+    finally:
+        for _name, sql in views:
+            if sql:
+                op.execute(sa.text(sql))
+
+
+def upgrade():
+    _sqlite_view_guard(_upgrade_impl)
+
+
+def _upgrade_impl() -> None:
     inspector = sa.inspect(op.get_bind())
     customer_cols = {c["name"] for c in inspector.get_columns("customers")}
     if "partner_id" not in customer_cols:
@@ -55,7 +86,11 @@ def upgrade() -> None:
             )
 
 
-def downgrade() -> None:
+def downgrade():
+    _sqlite_view_guard(_downgrade_impl)
+
+
+def _downgrade_impl() -> None:
     inspector = sa.inspect(op.get_bind())
     dist_cols = {c["name"] for c in inspector.get_columns("partner_profit_distributions")}
     if "total_commissions" in dist_cols:

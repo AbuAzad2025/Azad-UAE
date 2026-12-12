@@ -70,15 +70,18 @@ def _constraint_sql(allowed: tuple[str, ...]) -> str:
     return f"{_COLUMN} IN ({listed})"
 
 
+def _text_column(bind) -> str:
+    # ::text casts are PostgreSQL syntax; SQLite stores the values natively.
+    return f"{_COLUMN}::text" if bind.dialect.name == "postgresql" else _COLUMN
+
+
 def _unexpected_values(bind) -> list[str]:
     """Live values that the widened constraint would reject."""
+    col = _text_column(bind)
     return [
         row[0]
         for row in bind.execute(
-            sa.text(
-                f"SELECT DISTINCT {_COLUMN}::text FROM {_TABLE} "
-                f"WHERE {_COLUMN} IS NOT NULL AND {_COLUMN}::text NOT IN {_values()}"
-            )
+            sa.text(f"SELECT DISTINCT {col} FROM {_TABLE} " f"WHERE {_COLUMN} IS NOT NULL AND {col} NOT IN {_values()}")
         )
         if row[0]
     ]
@@ -109,7 +112,7 @@ def downgrade() -> None:
     if _TABLE not in inspector.get_table_names():
         return
 
-    live = {row[0] for row in bind.execute(sa.text(f"SELECT DISTINCT {_COLUMN}::text FROM {_TABLE}"))}
+    live = {row[0] for row in bind.execute(sa.text(f"SELECT DISTINCT {_text_column(bind)} FROM {_TABLE}"))}
     blocked = sorted(live - set(_PREVIOUS))
     if blocked:
         raise RuntimeError(
