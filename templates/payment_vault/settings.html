@@ -47,10 +47,10 @@
                                         </label>
                                         <input type="password" 
                                                class="form-control" 
-                                               id="nowpayments_api_key" 
-                                               name="nowpayments_api_key" 
-                                               value="{{ vault.nowpayments_api_key or '' }}"
-                                               placeholder="your-nowpayments-api-key">
+                                               id="nowpayments_api_key"
+                                               name="nowpayments_api_key"
+                                               placeholder="your-nowpayments-api-key" autocomplete="new-password">
+                                        {% if vault.nowpayments_api_key %}<small class="form-text text-muted">{{ t('Stored_Leave_Blank_To_Keep') }}</small>{% endif %}
                                     </div>
                                 </div>
                                 <div class="col-md-6">
@@ -60,10 +60,10 @@
                                         </label>
                                         <input type="password" 
                                                class="form-control" 
-                                               id="nowpayments_ipn_secret" 
-                                               name="nowpayments_ipn_secret" 
-                                               value="{{ vault.nowpayments_ipn_secret or '' }}"
-                                               placeholder="your-ipn-secret-here">
+                                               id="nowpayments_ipn_secret"
+                                               name="nowpayments_ipn_secret"
+                                               placeholder="your-ipn-secret-here" autocomplete="new-password">
+                                        {% if vault.nowpayments_ipn_secret %}<small class="form-text text-muted">{{ t('Stored_Leave_Blank_To_Keep') }}</small>{% endif %}
                                     </div>
                                 </div>
                             </div>
@@ -149,8 +149,8 @@
                                     <div class="form-group">
                                         <label for="paypal_client_secret"><i class="fas fa-lock mr-2" aria-hidden="true"></i>{{ _('PayPal Secret') }}</label>
                                         <input type="password" class="form-control" name="paypal_client_secret" id="paypal_client_secret"
-                                               value="{{ vault.paypal_client_secret or '' }}" 
-                                               placeholder="Secret Key">
+                                               placeholder="Secret Key" autocomplete="new-password">
+                                        {% if vault.paypal_client_secret %}<small class="form-text text-muted">{{ t('Stored_Leave_Blank_To_Keep') }}</small>{% endif %}
                                     </div>
                                 </div>
                             </div>
@@ -251,8 +251,8 @@
                                     <div class="form-group">
                                         <label for="stripe_secret_key"><i class="fas fa-lock mr-2" aria-hidden="true"></i>{{ _('Secret Key') }}</label>
                                         <input type="password" class="form-control" name="stripe_secret_key" id="stripe_secret_key"
-                                               value="{{ vault.stripe_secret_key or '' }}" 
-                                               placeholder="sk_test_...">
+                                               placeholder="sk_test_..." autocomplete="new-password">
+                                        {% if vault.stripe_secret_key %}<small class="form-text text-muted">{{ t('Stored_Leave_Blank_To_Keep') }}</small>{% endif %}
                                     </div>
                                 </div>
                             </div>

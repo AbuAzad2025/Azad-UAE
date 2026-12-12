@@ -195,7 +195,7 @@ class CurrencyService:
                 return rates.copy()
             except Exception as e:
                 # Log error if possible, or just continue to fallback
-                print(f"Forex API failed: {e}")
+                logger.warning("Forex API failed; continuing with fallback rates: %s", e)
 
         http_rates = CurrencyService._fetch_open_er_api_rates(base)
         if http_rates:

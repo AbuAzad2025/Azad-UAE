@@ -268,7 +268,7 @@
         {# Populated by JavaScript #}
       </div>
       <div class="modal-footer">
-        <form method="post" id="errorResolveForm" class="flex-grow-1 mr-2" style="display:none" data-resolve-url-template="{{ url_for('owner.resolve_error_log', log_id=0) }}">
+        <form method="post" id="errorResolveForm" class="flex-grow-1 mr-2 d-none" data-resolve-url-template="{{ url_for('owner.resolve_error_log', log_id=0) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
           <div class="input-group input-group-sm">
             <input type="text" name="note" id="errorResolveNote" class="form-control" maxlength="500" placeholder="{{ t('Resolution_Note') }}" aria-label="{{ t('Resolution_Note') }}">
@@ -452,9 +452,9 @@ const i18n = {{ {
       const resolveForm = document.getElementById('errorResolveForm');
       if (resolveForm) {
         if (data.is_resolved) {
-          resolveForm.style.display = 'none';
+          resolveForm.classList.add('d-none');
         } else {
-          resolveForm.style.display = '';
+          resolveForm.classList.remove('d-none');
           resolveForm.setAttribute('action', resolveForm.getAttribute('data-resolve-url-template').replace('/0/', '/' + data.id + '/'));
           document.getElementById('errorResolveNote').value = '';
         }

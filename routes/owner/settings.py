@@ -287,6 +287,8 @@ def update_integration(service):
                 "api_url": request.form.get("api_url", ""),
                 "update_frequency": request.form.get("update_frequency", "daily"),
             }
+            if not config_data.get("api_key"):
+                config_data.pop("api_key", None)
 
         elif service == "shipping":
             config_data = {}
@@ -296,9 +298,11 @@ def update_integration(service):
             if tid is None:
                 return error_response("select_a_tenant_first", gettext("يرجى اختيار تينانت قبل حفظ إعدادات الشحن"), 400)
 
-            ShippingConfigService.set_carrier_secret(
-                "dhl", "api_key", request.form.get("dhl_api_key", "").strip(), tenant_id=tid, user_id=current_user.id
-            )
+            _dhl_key = request.form.get("dhl_api_key", "").strip()
+            if _dhl_key:
+                ShippingConfigService.set_carrier_secret(
+                    "dhl", "api_key", _dhl_key, tenant_id=tid, user_id=current_user.id
+                )
             ShippingConfigService.set_carrier_secret(
                 "fedex",
                 "client_id",
@@ -306,13 +310,15 @@ def update_integration(service):
                 tenant_id=tid,
                 user_id=current_user.id,
             )
-            ShippingConfigService.set_carrier_secret(
-                "fedex",
-                "client_secret",
-                request.form.get("fedex_client_secret", "").strip(),
-                tenant_id=tid,
-                user_id=current_user.id,
-            )
+            _fedex_secret = request.form.get("fedex_client_secret", "").strip()
+            if _fedex_secret:
+                ShippingConfigService.set_carrier_secret(
+                    "fedex",
+                    "client_secret",
+                    _fedex_secret,
+                    tenant_id=tid,
+                    user_id=current_user.id,
+                )
             ShippingConfigService.set_carrier_secret(
                 "aramex",
                 "username",
@@ -320,13 +326,15 @@ def update_integration(service):
                 tenant_id=tid,
                 user_id=current_user.id,
             )
-            ShippingConfigService.set_carrier_secret(
-                "aramex",
-                "password",
-                request.form.get("aramex_password", "").strip(),
-                tenant_id=tid,
-                user_id=current_user.id,
-            )
+            _aramex_password = request.form.get("aramex_password", "").strip()
+            if _aramex_password:
+                ShippingConfigService.set_carrier_secret(
+                    "aramex",
+                    "password",
+                    _aramex_password,
+                    tenant_id=tid,
+                    user_id=current_user.id,
+                )
             ShippingConfigService.set_carrier_secret(
                 "aramex",
                 "account_number",
@@ -334,9 +342,11 @@ def update_integration(service):
                 tenant_id=tid,
                 user_id=current_user.id,
             )
-            ShippingConfigService.set_carrier_secret(
-                "aramex", "pin", request.form.get("aramex_pin", "").strip(), tenant_id=tid, user_id=current_user.id
-            )
+            _aramex_pin = request.form.get("aramex_pin", "").strip()
+            if _aramex_pin:
+                ShippingConfigService.set_carrier_secret(
+                    "aramex", "pin", _aramex_pin, tenant_id=tid, user_id=current_user.id
+                )
 
         elif service == "sms":
             config_data = {

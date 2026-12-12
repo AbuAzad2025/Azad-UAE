@@ -760,15 +760,19 @@ def settings():
             except (TypeError, ValueError, AttributeError):
                 return int(default)
 
-        vault.nowpayments_api_key = request.form.get("nowpayments_api_key", vault.nowpayments_api_key)
-        vault.nowpayments_ipn_secret = request.form.get("nowpayments_ipn_secret", vault.nowpayments_ipn_secret)
+        # Secret inputs are never rendered back; blank means keep stored.
+        if _new_secret := (request.form.get("nowpayments_api_key") or "").strip():
+            vault.nowpayments_api_key = _new_secret
+        if _new_secret := (request.form.get("nowpayments_ipn_secret") or "").strip():
+            vault.nowpayments_ipn_secret = _new_secret
         vault.bitcoin_address = request.form.get("bitcoin_address", vault.bitcoin_address)
         vault.ethereum_address = request.form.get("ethereum_address", vault.ethereum_address)
         vault.usdt_address = request.form.get("usdt_address", vault.usdt_address)
 
         vault.paypal_business_email = request.form.get("paypal_business_email", vault.paypal_business_email)
         vault.paypal_client_id = request.form.get("paypal_client_id", vault.paypal_client_id)
-        vault.paypal_client_secret = request.form.get("paypal_client_secret", vault.paypal_client_secret)
+        if _new_secret := (request.form.get("paypal_client_secret") or "").strip():
+            vault.paypal_client_secret = _new_secret
         vault.paypal_mode = request.form.get("paypal_mode", vault.paypal_mode)
 
         vault.bank_name = request.form.get("bank_name", vault.bank_name)
@@ -781,8 +785,10 @@ def settings():
         vault.bank_currency = request.form.get("bank_currency", vault.bank_currency)
 
         vault.stripe_publishable_key = request.form.get("stripe_publishable_key", vault.stripe_publishable_key)
-        vault.stripe_secret_key = request.form.get("stripe_secret_key", vault.stripe_secret_key)
-        vault.stripe_webhook_secret = request.form.get("stripe_webhook_secret", vault.stripe_webhook_secret)
+        if _new_secret := (request.form.get("stripe_secret_key") or "").strip():
+            vault.stripe_secret_key = _new_secret
+        if _new_secret := (request.form.get("stripe_webhook_secret") or "").strip():
+            vault.stripe_webhook_secret = _new_secret
 
         vault.min_donation_amount = _as_float(request.form.get("min_donation_amount"), vault.min_donation_amount)
         vault.max_donation_amount = _as_float(request.form.get("max_donation_amount"), vault.max_donation_amount)
