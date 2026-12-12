@@ -218,3 +218,6 @@ static/adminlte/**/*.map
 static/datatables/**/*.map
 
 audit_browser/
+
+# Local vault credentials (never commit)
+VAULT_CREDENTIALS.local

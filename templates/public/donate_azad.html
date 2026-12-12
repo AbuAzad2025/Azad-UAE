@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ vault.donation_title_ar if not is_en else vault.donation_title_en }} — {{ config.COMPANY_NAME }}</title>
+  <title>{{ (vault.donation_title_ar if not is_en else vault.donation_title_en) or vault.donation_title_ar or _('Support Azad') }} — {{ config.COMPANY_NAME }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='adminlte/plugins/fontawesome/css/all.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='fonts/amiri/amiri.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='fonts/rubik/rubik.css') }}">
@@ -31,8 +31,9 @@
     <div class="az-tatreez-top"></div>
     <div class="az-wrap">
       <div class="az-emblem"><i class="fas fa-hand-holding-heart" aria-hidden="true"></i></div>
-      <h1 class="az-title">{{ vault.donation_title_ar if not is_en else vault.donation_title_en }}</h1>
-      <p class="az-intro">{{ vault.donation_intro_ar if not is_en else vault.donation_intro_en }}</p>
+      <h1 class="az-title">{{ (vault.donation_title_ar if not is_en else vault.donation_title_en) or vault.donation_title_ar or _('Support Azad') }}</h1>
+      {% set _intro = (vault.donation_intro_ar if not is_en else vault.donation_intro_en) or '' %}
+    {% if _intro %}<p class="az-intro">{{ _intro }}</p>{% endif %}
 
       <div class="az-card">
         {% set _pm = _form.get('payment_method') if _form else '' %}
