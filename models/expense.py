@@ -9,7 +9,7 @@ from utils.currency_utils import context_aware_default_currency
 
 class ExpenseCategory(db.Model):
     __tablename__ = "expense_categories"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "name", name="uq_expense_categories_tenant_name"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "name", name="uq_expense_categories_tenant_name"), db.UniqueConstraint("tenant_id", "id", name="uq_expense_categories_tenant_id"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
@@ -32,7 +32,7 @@ class ExpenseCategory(db.Model):
 
 class Expense(db.Model):
     __tablename__ = "expenses"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "expense_number", name="uq_expenses_tenant_expense_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "expense_number", name="uq_expenses_tenant_expense_number"), db.Index("ix_expenses_tenant_status", "tenant_id", "status"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

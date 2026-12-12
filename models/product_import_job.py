@@ -223,6 +223,7 @@ class ProductImportTemplate(db.Model):
     __table_args__ = (
         db.UniqueConstraint("tenant_id", "name", name="uq_import_template_tenant_name"),
         db.Index("ix_import_templates_tenant_default", "tenant_id", "is_default"),
+        db.Index("ix_import_templates_tenant_created", "tenant_id", "created_at"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -331,19 +332,21 @@ class ProductImportRollbackLog(db.Model):
     """Log of rollback operations for audit trail."""
 
     __tablename__ = "product_import_rollback_logs"
+    __table_args__ = (
+        db.Index("ix_import_rollback_logs_rollback_job", "rollback_job_id"),
+        db.Index("ix_import_rollback_logs_original_job", "original_job_id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     original_job_id = db.Column(
         db.Integer,
         db.ForeignKey("product_import_jobs.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     rollback_job_id = db.Column(
         db.Integer,
         db.ForeignKey("product_import_jobs.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     user_id = db.Column(
         db.Integer,

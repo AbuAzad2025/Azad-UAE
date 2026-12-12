@@ -21,6 +21,7 @@ class BankReconciliation(db.Model):
             "reconciliation_number",
             name="uq_bank_reconciliations_tenant_number",
         ),
+        db.UniqueConstraint("tenant_id", "id", name="uq_bank_reconciliations_tenant_id"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

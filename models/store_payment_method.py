@@ -44,7 +44,7 @@ class StorePaymentMethod(db.Model):
         onupdate=lambda: datetime.now(UTC),
     )
 
-    __table_args__ = (db.UniqueConstraint("tenant_id", "code", name="uq_store_payment_method_tenant_code"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "code", name="uq_store_payment_method_tenant_code"), db.Index("ix_store_payment_methods_tenant_code", "tenant_id", "code"),)
 
     def get_config(self) -> dict:
         if not self.config_json:

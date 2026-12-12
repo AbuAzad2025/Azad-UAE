@@ -36,7 +36,7 @@ from utils.payment_utils import normalize_payment_method_code
 
 class Receipt(db.Model):
     __tablename__ = "receipts"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "receipt_number", name="uq_receipts_tenant_receipt_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "receipt_number", name="uq_receipts_tenant_receipt_number"), db.Index("ix_receipts_tenant_created_at", "tenant_id", "created_at"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

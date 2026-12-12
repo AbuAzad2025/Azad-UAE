@@ -16,6 +16,7 @@ class GLAccount(db.Model):
         # a line may never point at another tenant's account.
         db.UniqueConstraint("tenant_id", "id", name="uq_gl_accounts_tenant_id"),
         db.Index("idx_gl_accounts_tenant_active_code", "tenant_id", "is_active", "code"),
+        db.Index("ix_gl_accounts_tenant_code", "tenant_id", "code"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -240,6 +241,8 @@ class GLJournalEntry(db.Model):
             "total_credit >= 0",
             name="ck_gl_journal_entries_total_credit_nonneg",
         ),
+        db.Index("ix_gl_journal_entries_tenant_status_entry_date_desc", "tenant_id", "status", "entry_date"),
+        db.Index("idx_gl_entries_tenant_date_status", "tenant_id", "entry_date", "status"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -476,6 +479,7 @@ class GLJournalLine(db.Model):
             name="fk_gl_lines_tenant_account_composite",
             ondelete="RESTRICT",
         ),
+        db.Index("idx_gl_lines_tenant_account_entry", "tenant_id", "account_id", "entry_id"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

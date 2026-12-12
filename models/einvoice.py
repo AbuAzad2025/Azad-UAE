@@ -16,7 +16,7 @@ from extensions import db
 class EInvoice(db.Model):
     __tablename__ = "e_invoices"
 
-    __table_args__ = (db.Index("idx_einvoice_tenant_created", "tenant_id", "created_at"),)
+    __table_args__ = (db.Index("idx_einvoice_tenant_created", "tenant_id", "created_at"), db.UniqueConstraint("tenant_id", "return_id", name="uq_einvoice_tenant_return"), db.UniqueConstraint("tenant_id", "sale_id", name="uq_einvoice_tenant_invoice"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

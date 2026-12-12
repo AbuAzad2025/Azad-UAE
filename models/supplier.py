@@ -12,13 +12,18 @@ from utils.currency_utils import context_aware_default_currency
 
 class Supplier(db.Model):
     __tablename__ = "suppliers"
+    __table_args__ = (
+        db.UniqueConstraint("tenant_id", "id", name="uq_suppliers_tenant_id"),
+        db.UniqueConstraint("tenant_id", "email", name="uq_suppliers_tenant_email"),
+        db.UniqueConstraint("tenant_id", "customer_id", name="uq_suppliers_tenant_customer"),
+        db.Index("ix_suppliers_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     # معلومات أساسية

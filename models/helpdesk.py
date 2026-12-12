@@ -55,13 +55,16 @@ class TicketPriority(db.Model):
 
 class Ticket(db.Model):
     __tablename__ = "tickets"
+    __table_args__ = (
+        db.Index("ix_tickets_tenant_status", "tenant_id", "status"),
+        db.Index("ix_tickets_tenant_number", "tenant_id", "number"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     branch_id = db.Column(
         db.Integer,

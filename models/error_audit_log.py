@@ -27,6 +27,9 @@ from extensions import db
 
 class ErrorAuditLog(db.Model):
     __tablename__ = "error_audit_logs"
+    __table_args__ = (
+        db.Index("ix_error_audit_logs_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     # Categories whose events are platform-level: a NULL tenant_id is legal
     # only for these.  Everything else must name the tenant it belongs to.
@@ -81,7 +84,7 @@ class ErrorAuditLog(db.Model):
     # ── User / tenant context ──────────────────────────────────
     user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     username = db.Column(db.String(100), index=True)
-    tenant_id = db.Column(db.Integer, db.ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    tenant_id = db.Column(db.Integer, db.ForeignKey("tenants.id", ondelete="CASCADE"))
 
     # Sanitized request data (no passwords, tokens, secrets)
     request_data = db.Column(db.JSON)

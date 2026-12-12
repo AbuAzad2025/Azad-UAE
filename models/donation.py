@@ -14,6 +14,9 @@ class Donation(db.Model):
     """
 
     __tablename__ = "donations"
+    __table_args__ = (
+        db.Index("ix_donations_tenant_status", "tenant_id", "status"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
 
@@ -21,7 +24,6 @@ class Donation(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
     tenant = db.relationship("Tenant", backref="donations", foreign_keys=[tenant_id])
 

@@ -7,13 +7,15 @@ from utils.currency_utils import context_aware_default_currency
 
 class Employee(db.Model):
     __tablename__ = "employees"
+    __table_args__ = (
+        db.Index("ix_employees_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     name = db.Column(db.String(100), nullable=False)
     name_ar = db.Column(db.String(100))

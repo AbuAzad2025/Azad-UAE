@@ -112,13 +112,15 @@ class CRMTeamMember(db.Model):
 
 class CRMLead(db.Model):
     __tablename__ = "crm_leads"
+    __table_args__ = (
+        db.Index("ix_crm_leads_tenant_status", "tenant_id", "status"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     branch_id = db.Column(
         db.Integer,

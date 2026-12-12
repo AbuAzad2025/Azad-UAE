@@ -89,6 +89,8 @@ class Product(db.Model):
             unique=True,
             postgresql_where=text("(barcode IS NOT NULL) AND (TRIM(barcode::text) <> '')"),
         ),
+        db.UniqueConstraint("tenant_id", "id", name="uq_products_tenant_id"),
+        db.Index("ix_products_tenant_created_at", "tenant_id", "created_at"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

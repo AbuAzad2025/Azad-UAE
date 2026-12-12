@@ -5,13 +5,15 @@ from extensions import db
 
 class WarrantyClaim(db.Model):
     __tablename__ = "warranty_claims"
+    __table_args__ = (
+        db.Index("ix_warranty_claims_tenant_status", "tenant_id", "status"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     sale_id = db.Column(
         db.Integer,

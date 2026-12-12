@@ -12,13 +12,15 @@ from extensions import db
 
 class PartnerProfitDistribution(db.Model):
     __tablename__ = "partner_profit_distributions"
+    __table_args__ = (
+        db.Index("ix_partner_profit_distributions_tenant_status", "tenant_id", "status"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     partner_id = db.Column(db.Integer, db.ForeignKey("partners.id", ondelete="RESTRICT"), nullable=False, index=True)
 

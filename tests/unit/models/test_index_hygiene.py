@@ -27,11 +27,11 @@ def test_no_table_has_duplicate_indexes_on_the_same_columns():
 # A single-column index whose column leads a composite (index or unique
 # constraint) on the same table is dead weight: the planner answers equality
 # lookups on the leading column from the composite. Ninety-three such pairs
-# were dropped in b4c5d6e7f8a9. The one survivor is deliberate — its
-# composites are declared in the model but not yet migrated, so the single
-# is the only tenant index in migrated databases until the reconciliation
-# revision creates them.
-SHADOW_ALLOWLIST = {("maintenance_warranty_audit", "tenant_id")}
+# were dropped in b4c5d6e7f8a9; declaring the Phase-1 composites in the
+# models unmasked seventeen more, dropped in d9e8f7a6b5c4 together with the
+# maintenance_warranty_audit single its new composites shadow. No exception
+# remains.
+SHADOW_ALLOWLIST: frozenset[tuple[str, str]] = frozenset()
 
 
 def test_no_single_index_shadowed_by_composite_prefix():

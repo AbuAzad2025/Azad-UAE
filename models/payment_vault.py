@@ -21,6 +21,14 @@ class PaymentVault(db.Model):
     """
 
     __tablename__ = "payment_vault"
+    __table_args__ = (
+        db.UniqueConstraint("tenant_id", "id", name="uq_payment_vault_tenant_id"),
+        # The migrated database enforces one vault per tenant through a unique
+        # index named ix_payment_vault_tenant_id; the constraint carries that
+        # name so metadata and schema agree.
+        db.UniqueConstraint("tenant_id", name="ix_payment_vault_tenant_id"),
+        db.Index("ix_payment_vault_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
 
@@ -28,8 +36,6 @@ class PaymentVault(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
-        unique=True,
     )
 
     # Vault Security - أمان الخزينة
@@ -182,13 +188,15 @@ class PaymentTransaction(db.Model):
     """
 
     __tablename__ = "payment_transactions"
+    __table_args__ = (
+        db.Index("ix_payment_transactions_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
 
     transaction_id = db.Column(db.String(100), unique=True, nullable=False)  # معرف المعاملة

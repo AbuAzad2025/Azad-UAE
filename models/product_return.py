@@ -11,6 +11,8 @@ class ProductReturn(db.Model):
     __tablename__ = "product_returns"
     __table_args__ = (
         db.UniqueConstraint("tenant_id", "return_number", name="uq_product_returns_tenant_return_number"),
+        db.UniqueConstraint("tenant_id", "id", name="uq_product_returns_tenant_id"),
+        db.Index("ix_product_returns_tenant_status", "tenant_id", "status"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

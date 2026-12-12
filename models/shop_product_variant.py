@@ -40,4 +40,5 @@ class ShopProductVariant(db.Model):
     __table_args__ = (
         db.Index("ix_variant_tenant_sku", "tenant_id", "sku"),
         db.Index("ix_variant_product_sort", "product_id", "sort_order"),
+        db.UniqueConstraint("tenant_id", "sku", name="uq_shop_product_variants_tenant_sku"),
     )

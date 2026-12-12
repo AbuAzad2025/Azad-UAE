@@ -21,7 +21,7 @@ class AuditLog(db.Model):
     # Only these actions are platform-level; every other action names a tenant.
     PLATFORM_LEVEL_ACTIONS = frozenset({"system_init", "platform_maintenance"})
 
-    __table_args__ = (db.Index("idx_audit_logs_tenant_created", "tenant_id", "created_at"),)
+    __table_args__ = (db.Index("idx_audit_logs_tenant_created", "tenant_id", "created_at"), db.Index("idx_audit_logs_tenant_table_created", "tenant_id", "table_name", "created_at"), db.Index("idx_audit_logs_tenant_action_created", "tenant_id", "action", "created_at"),)
 
     id = db.Column(db.Integer, primary_key=True)
 

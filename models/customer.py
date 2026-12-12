@@ -11,6 +11,9 @@ class Customer(db.Model):
         db.Index("idx_customer_active_type", "tenant_id", "is_active", "customer_type"),
         db.Index("idx_customer_balance", "balance"),
         db.Index("idx_customers_tenant_name", "tenant_id", "name"),
+        db.UniqueConstraint("tenant_id", "id", name="uq_customers_tenant_id"),
+        db.UniqueConstraint("tenant_id", "email", name="uq_customers_tenant_email"),
+        db.Index("ix_customers_tenant_created_at", "tenant_id", "created_at"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

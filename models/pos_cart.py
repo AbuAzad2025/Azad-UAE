@@ -16,6 +16,7 @@ class PosCart(db.Model):
     __table_args__ = (
         db.Index("idx_pos_cart_user_session_status", "tenant_id", "user_id", "session_id", "status"),
         db.Index("idx_pos_cart_tenant_status", "tenant_id", "status"),
+        db.Index("ix_pos_carts_tenant_created_at", "tenant_id", "created_at"),
     )
 
     STATUS_PARKED = "parked"

@@ -170,13 +170,15 @@ class LeaveType(db.Model):
 
 class LeaveRequest(db.Model):
     __tablename__ = "leave_requests"
+    __table_args__ = (
+        db.Index("ix_leave_requests_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     branch_id = db.Column(
         db.Integer,
@@ -273,13 +275,15 @@ class LeaveBalance(db.Model):
 
 class OvertimeEntry(db.Model):
     __tablename__ = "overtime_entries"
+    __table_args__ = (
+        db.Index("ix_overtime_entries_tenant_status", "tenant_id", "status"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     user_id = db.Column(
         db.Integer,

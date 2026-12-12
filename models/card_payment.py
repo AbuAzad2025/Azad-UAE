@@ -35,13 +35,16 @@ class CardPayment(db.Model):
     """
 
     __tablename__ = "card_payments"
+    __table_args__ = (
+        db.UniqueConstraint("tenant_id", "transaction_id", name="uq_card_payments_tenant_transaction"),
+        db.Index("ix_card_payments_tenant_status", "tenant_id", "status"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     # معلومات العميل

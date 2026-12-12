@@ -16,7 +16,7 @@ class Budget(db.Model):
     """
 
     __tablename__ = "budgets"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "budget_number", name="uq_budgets_tenant_budget_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "budget_number", name="uq_budgets_tenant_budget_number"), db.Index("ix_budgets_tenant_status", "tenant_id", "status"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

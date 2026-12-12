@@ -9,7 +9,7 @@ from utils.currency_utils import context_aware_default_currency, convert_and_qua
 
 class Purchase(db.Model):
     __tablename__ = "purchases"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "purchase_number", name="uq_purchases_tenant_purchase_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "purchase_number", name="uq_purchases_tenant_purchase_number"), db.UniqueConstraint("tenant_id", "id", name="uq_purchases_tenant_id"), db.Index("idx_purchases_tenant_status_date", "tenant_id", "status", "purchase_date"), db.Index("idx_purchases_tenant_supplier_date", "tenant_id", "supplier_id", "purchase_date"), db.Index("ix_purchases_tenant_status", "tenant_id", "status"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
@@ -498,7 +498,7 @@ class PurchaseRequisitionLine(db.Model):
 
 class PurchaseOrder(db.Model):
     __tablename__ = "purchase_orders"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "po_number", name="uq_po_tenant_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "po_number", name="uq_po_tenant_number"), db.UniqueConstraint("tenant_id", "id", name="uq_purchase_orders_tenant_id"), db.Index("ix_purchase_orders_tenant_status", "tenant_id", "status"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
@@ -626,7 +626,7 @@ class PurchaseOrderLine(db.Model):
 
 class GoodsReceipt(db.Model):
     __tablename__ = "goods_receipts"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "grn_number", name="uq_grn_tenant_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "grn_number", name="uq_grn_tenant_number"), db.Index("ix_goods_receipts_tenant_status", "tenant_id", "status"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

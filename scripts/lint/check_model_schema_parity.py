@@ -53,14 +53,37 @@ def _column_drift(inspector, metadata) -> list[str]:
     return findings
 
 
+def _modelled_index_names(table) -> set[str]:
+    """Every index name the metadata implies, unique constraints included.
+
+    A UniqueConstraint materializes in PostgreSQL as a unique index named
+    after the constraint — or, when unnamed (including column-level
+    ``unique=True``), with PostgreSQL's automatic
+    ``<table>_<column>[_<column>...]_key`` name. Inspector reports those
+    backing indexes by name, so they belong in the modelled set; ignoring
+    them flagged every declared unique constraint as phantom drift.
+    """
+    modelled = {i.name for i in table.indexes if i.name is not None}
+    for constraint in table.constraints:
+        if constraint.__class__.__name__ != "UniqueConstraint":
+            continue
+        if constraint.name is not None:
+            modelled.add(constraint.name)
+        else:
+            modelled.add(f"{table.name}_{'_'.join(c.name for c in constraint.columns)}_key")
+    return modelled
+
+
 def _index_drift(inspector, metadata) -> list[str]:
     findings: list[str] = []
     shared = set(metadata.tables) & set(inspector.get_table_names())
     for table in sorted(shared):
         live = {i["name"] for i in inspector.get_indexes(table)}
-        modelled = {i.name for i in metadata.tables[table].indexes if i.name is not None}
+        modelled = _modelled_index_names(metadata.tables[table])
         for index in sorted(live - modelled):
             findings.append(f"index {table}.{index} is in the schema but not in the model")
+        for index in sorted(modelled - live):
+            findings.append(f"index {table}.{index} is in the model but not in the schema")
     return findings
 
 

@@ -51,6 +51,9 @@ class Sale(db.Model):
         db.Index("idx_sale_status_date", "tenant_id", "status", "sale_date"),
         db.Index("idx_sale_payment_status", "tenant_id", "payment_status", "customer_id"),
         db.Index("idx_sales_tenant_date", "tenant_id", "sale_date"),
+        db.UniqueConstraint("tenant_id", "id", name="uq_sales_tenant_id"),
+        db.Index("ix_sales_tenant_created_at", "tenant_id", "created_at"),
+        db.Index("idx_sales_tenant_pos_session", "tenant_id", "pos_session_id"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

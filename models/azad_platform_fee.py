@@ -10,6 +10,7 @@ class AzadPlatformFee(db.Model):
     __table_args__ = (
         db.UniqueConstraint("idempotency_key", name="uq_azad_platform_fees_idempotency_key"),
         db.Index("ix_azad_platform_fees_tenant_sale", "tenant_id", "sale_id"),
+        db.Index("ix_azad_platform_fees_tenant_status", "tenant_id", "status"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

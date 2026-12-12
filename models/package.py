@@ -212,6 +212,9 @@ class PackagePurchase(db.Model):
     """Model for package purchases"""
 
     __tablename__ = "package_purchases"
+    __table_args__ = (
+        db.Index("ix_package_purchases_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     package_id = db.Column(db.Integer, db.ForeignKey("packages.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -241,7 +244,7 @@ class PackagePurchase(db.Model):
     notes = db.Column(db.Text)
 
     # ربط العملية المالية بالمستأجر
-    tenant_id = db.Column(db.Integer, db.ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=True, index=True)
+    tenant_id = db.Column(db.Integer, db.ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=True)
 
     created_at = db.Column(db.DateTime(timezone=True), default=_utc_now, index=True)
     updated_at = db.Column(db.DateTime(timezone=True), default=_utc_now, onupdate=_utc_now)

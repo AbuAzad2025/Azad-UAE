@@ -22,6 +22,8 @@ class PosSession(db.Model):
             "branch_id",
             postgresql_where=text("status = 'open'"),
         ),
+        db.UniqueConstraint("tenant_id", "id", name="uq_pos_sessions_tenant_id"),
+        db.Index("ix_pos_sessions_tenant_status", "tenant_id", "status"),
     )
 
     STATUS_OPEN = "open"

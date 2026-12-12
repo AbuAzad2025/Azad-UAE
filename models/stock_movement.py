@@ -7,13 +7,16 @@ from extensions import db
 
 class StockMovement(db.Model):
     __tablename__ = "stock_movements"
+    __table_args__ = (
+        db.Index("ix_stock_movements_tenant_created_at", "tenant_id", "created_at"),
+        db.Index("idx_stock_movements_tenant_product_warehouse_date", "tenant_id", "product_id", "warehouse_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     product_id = db.Column(

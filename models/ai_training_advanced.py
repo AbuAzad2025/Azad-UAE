@@ -11,13 +11,15 @@ class AiTrainingBatch(db.Model):
     """Tracks imported training batches (JSON/Excel) with source and processing status."""
 
     __tablename__ = "ai_training_batches"
+    __table_args__ = (
+        db.Index("ix_ai_training_batches_tenant", "tenant_id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
     source_file = db.Column(db.String(255), nullable=False)
     file_type = db.Column(db.String(20), nullable=False)  # json or excel
@@ -55,7 +57,9 @@ class AiTrainingProgress(db.Model):
     """Tenant-level training progress and mastery metrics."""
 
     __tablename__ = "ai_training_progress"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "concept_name", name="uq_training_progress_tenant_concept"),)
+    __table_args__ = (
+        db.UniqueConstraint("tenant_id", "concept_name", name="uq_training_progress_tenant_concept"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
@@ -102,13 +106,15 @@ class AiKnowledgeGraph(db.Model):
     """Concept relationships for advanced reasoning and gap detection."""
 
     __tablename__ = "ai_knowledge_graph"
+    __table_args__ = (
+        db.Index("ix_ai_knowledge_graph_tenant", "tenant_id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
     source_concept = db.Column(db.String(200), nullable=False)
     target_concept = db.Column(db.String(200), nullable=False)

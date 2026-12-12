@@ -74,6 +74,7 @@ class MaintenanceOrder(db.Model):
         db.Index("idx_maintenance_orders_customer", "tenant_id", "customer_id"),
         db.Index("idx_maintenance_orders_engineer", "tenant_id", "engineer_id"),
         db.Index("idx_maintenance_orders_warranty", "tenant_id", "warranty_status"),
+        db.UniqueConstraint("tenant_id", "id", name="uq_maintenance_orders_tenant_id"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -599,7 +600,7 @@ class MaintenanceInvoice(db.Model):
     __table_args__ = (
         db.UniqueConstraint("tenant_id", "invoice_number", name="uq_maintenance_invoices_tenant_number"),
         db.UniqueConstraint("tenant_id", "order_id", name="uq_maintenance_invoices_tenant_order"),
-        db.Index("idx_maintenance_invoices_tenant_order", "tenant_id", "order_id"),
+        db.UniqueConstraint("tenant_id", "id", name="uq_maintenance_invoices_tenant_id"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -777,15 +778,18 @@ class MaintenanceSetting(db.Model):
     """إعدادات وحدة الصيانة لكل تينانت"""
 
     __tablename__ = "maintenance_settings"
-    __table_args__ = (db.UniqueConstraint("tenant_id", name="uq_maintenance_settings_tenant"),)
+    # The migrated database enforces this as a unique index named
+    # ix_maintenance_settings_tenant_id; the constraint carries that name so
+    # metadata and schema agree (the column previously declared index=True
+    # and unique=True on top of this constraint — three declarations of one
+    # index).
+    __table_args__ = (db.UniqueConstraint("tenant_id", name="ix_maintenance_settings_tenant_id"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
-        unique=True,
     )
 
     default_warehouse_id = db.Column(
@@ -988,7 +992,6 @@ class MaintenanceWarrantyAudit(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     maintenance_order_id = db.Column(
         db.Integer,

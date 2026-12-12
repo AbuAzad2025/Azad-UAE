@@ -14,7 +14,10 @@ from extensions import db
 class PosOverrideToken(db.Model):
     __tablename__ = "pos_override_tokens"
 
-    __table_args__ = (db.Index("idx_pos_override_token_cashier", "tenant_id", "cashier_user_id", "action"),)
+    __table_args__ = (
+        db.Index("idx_pos_override_token_cashier", "tenant_id", "cashier_user_id", "action"),
+        db.UniqueConstraint("nonce", name="uq_pos_override_tokens_nonce"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
@@ -29,7 +32,7 @@ class PosOverrideToken(db.Model):
     )
     session_id = db.Column(db.Integer, db.ForeignKey("pos_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
 
-    nonce = db.Column(db.String(64), nullable=False, unique=True)
+    nonce = db.Column(db.String(64), nullable=False)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
     used_at = db.Column(db.DateTime(timezone=True), nullable=True)
 

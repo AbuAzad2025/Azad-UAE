@@ -44,7 +44,7 @@ class Shipment(db.Model):
         db.Integer, db.ForeignKey("purchase_returns.id", ondelete="SET NULL"), index=True, nullable=True
     )
     # Field-sales expedition (pre-invoice) — nullable to keep legacy rows valid
-    shipment_number = db.Column(db.String(50), unique=True, index=True, nullable=True)
+    shipment_number = db.Column(db.String(50), nullable=True)
     from_warehouse_id = db.Column(
         db.Integer, db.ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=True
     )
@@ -92,6 +92,7 @@ class Shipment(db.Model):
             name="ck_shipments_status_valid_new",
         ),
         db.CheckConstraint("total_value >= 0", name="ck_shipments_total_non_negative_new"),
+        db.UniqueConstraint("shipment_number", name="uq_shipments_shipment_number"),
     )
 
     tenant = db.relationship("Tenant", foreign_keys=[tenant_id])

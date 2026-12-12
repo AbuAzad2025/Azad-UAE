@@ -13,6 +13,8 @@ class PosShift(db.Model):
         db.UniqueConstraint("tenant_id", "shift_number", name="uq_pos_shifts_tenant_shift_number"),
         db.Index("idx_pos_shift_session_status", "tenant_id", "session_id", "status"),
         db.Index("idx_pos_shift_user_status", "tenant_id", "user_id", "status"),
+        db.UniqueConstraint("tenant_id", "id", name="uq_pos_shifts_tenant_id"),
+        db.Index("ix_pos_shifts_tenant_status", "tenant_id", "status"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

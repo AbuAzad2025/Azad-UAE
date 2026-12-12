@@ -11,6 +11,9 @@ class DashboardWidget(db.Model):
     """
 
     __tablename__ = "dashboard_widgets"
+    __table_args__ = (
+        db.UniqueConstraint("widget_key", name="dashboard_widgets_widget_key_key"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     widget_key = db.Column(db.String(50), unique=True, nullable=False, index=True)

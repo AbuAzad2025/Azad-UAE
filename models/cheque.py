@@ -18,7 +18,7 @@ class Cheque(db.Model):
     """
 
     __tablename__ = "cheques"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "cheque_number", name="uq_cheques_tenant_cheque_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "cheque_number", name="uq_cheques_tenant_cheque_number"), db.Index("ix_cheques_tenant_status", "tenant_id", "status"), db.Index("idx_cheques_tenant_status_due_date", "tenant_id", "status", "due_date"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

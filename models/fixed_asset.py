@@ -19,7 +19,7 @@ class FixedAsset(db.Model):
     """
 
     __tablename__ = "fixed_assets"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "asset_number", name="uq_fixed_assets_tenant_asset_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "asset_number", name="uq_fixed_assets_tenant_asset_number"), db.Index("ix_fixed_assets_tenant_status", "tenant_id", "status"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

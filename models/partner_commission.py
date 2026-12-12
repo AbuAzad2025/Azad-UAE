@@ -6,13 +6,15 @@ from utils.currency_utils import context_aware_default_currency
 
 class PartnerCommissionEntry(db.Model):
     __tablename__ = "partner_commission_entries"
+    __table_args__ = (
+        db.Index("ix_partner_commission_entries_tenant_created_at", "tenant_id", "created_at"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True, index=True)
     warehouse_id = db.Column(db.Integer, db.ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=True, index=True)

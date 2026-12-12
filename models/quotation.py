@@ -6,7 +6,7 @@ from utils.currency_utils import context_aware_default_currency
 
 class Quotation(db.Model):
     __tablename__ = "quotations"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "quotation_number", name="uq_quotations_tenant_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "quotation_number", name="uq_quotations_tenant_number"), db.Index("ix_quotations_tenant_status", "tenant_id", "status"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

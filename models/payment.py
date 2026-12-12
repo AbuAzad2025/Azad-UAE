@@ -27,7 +27,7 @@ def payment_affects_balance(model):
 
 class Payment(db.Model):
     __tablename__ = "payments"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "payment_number", name="uq_payments_tenant_payment_number"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "payment_number", name="uq_payments_tenant_payment_number"), db.Index("ix_payments_tenant_created_at", "tenant_id", "created_at"), db.Index("idx_payments_tenant_customer_date", "tenant_id", "customer_id", "payment_date", "payment_confirmed"), db.Index("idx_payments_tenant_purchase_date", "tenant_id", "purchase_id", "payment_date"), db.Index("idx_payments_tenant_sale_date", "tenant_id", "sale_id", "payment_date"), db.Index("idx_payments_tenant_supplier_date", "tenant_id", "supplier_id", "payment_date", "payment_confirmed"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(

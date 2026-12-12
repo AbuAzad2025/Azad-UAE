@@ -5,13 +5,15 @@ from extensions import db
 
 class Campaign(db.Model):
     __tablename__ = "campaigns"
+    __table_args__ = (
+        db.UniqueConstraint("tenant_id", "id", name="uq_campaigns_tenant_id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     name = db.Column(db.String(200), nullable=False)
     name_ar = db.Column(db.String(200))

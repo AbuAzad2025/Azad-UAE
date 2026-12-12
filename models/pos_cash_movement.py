@@ -11,6 +11,7 @@ class PosCashMovement(db.Model):
     __table_args__ = (
         db.Index("idx_pos_cash_movement_session", "tenant_id", "session_id", "movement_type"),
         db.Index("idx_pos_cash_movement_shift", "shift_id"),
+        db.Index("idx_pos_cash_movements_tenant_shift_session", "tenant_id", "shift_id", "session_id"),
     )
 
     TYPE_PAY_IN = "pay_in"

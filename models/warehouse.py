@@ -12,6 +12,9 @@ class Warehouse(db.Model):
     __table_args__ = (
         db.UniqueConstraint("tenant_id", "name", name="uq_warehouses_tenant_name"),
         db.UniqueConstraint("tenant_id", "code", name="uq_warehouses_tenant_code"),
+        db.UniqueConstraint("tenant_id", "id", name="uq_warehouses_tenant_id"),
+        db.Index("ix_warehouses_tenant_created_at", "tenant_id", "created_at"),
+        db.Index("ix_warehouses_tenant_code", "tenant_id", "code"),
     )
 
     TYPE_PHYSICAL = "physical"

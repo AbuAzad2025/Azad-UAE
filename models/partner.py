@@ -21,7 +21,7 @@ from extensions import db
 
 class Partner(db.Model):
     __tablename__ = "partners"
-    __table_args__ = (db.UniqueConstraint("tenant_id", "code", name="uq_partners_tenant_code"),)
+    __table_args__ = (db.UniqueConstraint("tenant_id", "code", name="uq_partners_tenant_code"), db.UniqueConstraint("tenant_id", "id", name="uq_partners_tenant_id"), db.UniqueConstraint("tenant_id", "customer_id", name="uq_partners_tenant_customer"),)
 
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(
