@@ -223,6 +223,14 @@
                     {% endif %}
                     <a href="#pricing" class="btn-hero-secondary"><i class="fas fa-gem" aria-hidden="true"></i> {{ _('View Pricing') }}</a>
                 </div>
+                <p class="azad-hero-demo">
+                    <i class="fas fa-flask" aria-hidden="true"></i>
+                    {% if not is_en %}
+                    جرّب الديمو مباشرة — اسم المستخدم: <code dir="ltr">demo</code> · كلمة المرور: <code dir="ltr">AzadDemo2026!</code> · <a href="{{ url_for('auth.login') }}">دخول الديمو</a>
+                    {% else %}
+                    Try the live demo — Username: <code>demo</code> · Password: <code>AzadDemo2026!</code> · <a href="{{ url_for('auth.login') }}">Sign in to the demo</a>
+                    {% endif %}
+                </p>
                 <div class="azad-hero-trust">
                     <span><i class="fas fa-check-circle" aria-hidden="true"></i> {{ _('No credit card') }}</span>
                     <span><i class="fas fa-check-circle" aria-hidden="true"></i> {{ _('100% Cloud') }}</span>
