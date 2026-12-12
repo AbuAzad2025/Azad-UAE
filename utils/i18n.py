@@ -8573,6 +8573,11 @@ TRANSLATIONS = {
         "en": "Reach out via any channel below — we respond within hours",
     },
     "Chat on WhatsApp": {"ar": "تواصل عبر واتساب", "en": "Chat on WhatsApp"},
+    "Chat with us to arrange the donation and share the transfer reference.": {
+        "ar": "تواصل معنا لترتيب التبرع وإرسال رقم مرجع الحوالة.",
+        "en": "Chat with us to arrange the donation and share the transfer reference.",
+    },
+    "Donation inquiry": {"ar": "استفسار عن تبرع", "en": "Donation inquiry"},
     "Email Us": {"ar": "راسلنا", "en": "Email Us"},
     "Full cloud ERP — accounting, warehouses, AI, POS, e-commerce, HR & payroll.": {
         "ar": "منصة ERP سحابية متكاملة — محاسبة، مخازن، AI، نقاط بيع، متجر إلكتروني، موظفين ورواتب.",

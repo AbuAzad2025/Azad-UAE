@@ -96,6 +96,10 @@
               {% if vault.paypal_enabled or vault.paypal_business_email %}
               <label class="az-method" for="f_payment_method_3"><input type="radio" name="payment_method" value="paypal" {% if _pm == 'paypal' %}checked{% endif %} aria-label="payment method" id="f_payment_method_3"> <i class="fab fa-paypal" aria-hidden="true"></i> PayPal</label>
               {% endif %}
+              {% set _wa_number = (config.DEVELOPER_WHATSAPP or config.COMPANY_WHATSAPP or '') | replace('+', '') | replace(' ', '') | replace('-', '') %}
+              {% if _wa_number %}
+              <label class="az-method" for="f_payment_method_wa"><input type="radio" name="payment_method" value="whatsapp" {% if _pm == 'whatsapp' %}checked{% endif %} aria-label="payment method" id="f_payment_method_wa"> <i class="fab fa-whatsapp" aria-hidden="true"></i> WhatsApp</label>
+              {% endif %}
               {% if vault.stripe_enabled %}
               <label class="az-method" for="f_payment_method_4"><input type="radio" name="payment_method" value="stripe" {% if _pm == 'stripe' %}checked{% endif %} aria-label="payment method" id="f_payment_method_4"> <i class="fab fa-stripe" aria-hidden="true"></i> Stripe</label>
               {% endif %}
@@ -176,6 +180,23 @@
               <button type="button" class="az-copy-btn" data-copy-target="copy-paypal" data-copied-label="{{ t('Copied') }}">
                 <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
               </button>
+            </div>
+          </div>
+          {% endif %}
+
+          {% if _wa_number %}
+          <div class="az-pay-details" id="whatsapp-hint">
+            <div class="az-pay-title"><i class="fab fa-whatsapp" aria-hidden="true"></i> WhatsApp</div>
+            <p class="az-pay-note">{{ t('Chat with us to arrange the donation and share the transfer reference.') }}</p>
+            <div class="az-pay-row">
+              <span class="az-pay-label">Number</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-wa">+{{ _wa_number }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-wa" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+              <a class="az-copy-btn" href="https://wa.me/{{ _wa_number }}?text={{ t('Donation inquiry') | urlencode }}" target="_blank" rel="noopener">
+                <i class="fab fa-whatsapp" aria-hidden="true"></i> {{ t('Chat on WhatsApp') }}
+              </a>
             </div>
           </div>
           {% endif %}
