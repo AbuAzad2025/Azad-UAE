@@ -119,7 +119,6 @@ def activate_subscription():
                 tenant_id=tenant_id,
                 package_id=package_id,
                 duration_type=duration_type,
-                commit=False,
             )
         # Audit and user feedback happen only after the commit succeeded.
         label = _DURATION_LABELS.get(duration_type, duration_type)

@@ -460,7 +460,7 @@ def tenant_create():
             # optional package activation. A failure in any step rolls all of
             # them back, so a half-onboarded tenant can never survive. The
             # provisioning services are flush-only here and never close this
-            # boundary themselves (``commit=False`` where the flag exists).
+            # boundary themselves (they are flush-only).
             with atomic_transaction("tenant_create"):
                 db.session.add(tenant)
                 db.session.flush()
@@ -616,7 +616,7 @@ def tenant_create():
 
                 # Optional subscription scenario: activation happens inside
                 # this same boundary and the service only flushes
-                # (``commit=False``), so a failure here rolls back the tenant
+                # (flush-only), so a failure here rolls back the tenant
                 # row and every provisioning step instead of leaving a
                 # half-onboarded tenant behind.
                 if package_pk:
@@ -624,7 +624,6 @@ def tenant_create():
                         tenant_id=tenant.id,
                         package_id=package_pk,
                         duration_type=duration,
-                        commit=False,
                     )
                     explicit_end = (request.form.get("subscription_end") or "").strip()
                     if explicit_end:

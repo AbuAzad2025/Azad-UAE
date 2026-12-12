@@ -172,7 +172,6 @@ def stripe_webhook():
                         tenant_id=tenant_pk,
                         package_id=package_pk,
                         duration_type=duration_type,
-                        commit=False,
                         **purchase_kwargs,
                     )
                 logger.info(
@@ -296,7 +295,6 @@ def generic_webhook():
                 tenant_id=tenant_pk,
                 package_id=package_pk,
                 duration_type=duration_type,
-                commit=False,
                 **purchase_kwargs,
             )
 
