@@ -273,8 +273,8 @@ class AIService:
     ]
 
     # Active model defaults per provider (kept in sync with the request
-    # layer in chat_response; the old GROQ_MODELS/OPENAI_MODELS dicts with
-    # retired llama-3.1 / gpt-3.5 entries were removed as dead code).
+    # layer in chat_response; the old per-provider model dicts with retired
+    # entries were removed as dead code).
     ACTIVE_MODELS = {
         "groq": "llama-3.3-70b-versatile",
         "gemini": "gemini-2.0-flash",
@@ -1124,7 +1124,7 @@ class AIService:
             logger.debug("Action dispatcher failed for chat message", exc_info=True)
 
         # ========== المرحلة 3: مسار المعرفة المضمنة (للأسئلة المعرفية) ==========
-        # The enhanced fast path calls out to Groq/Gemini with the *raw*
+        # The enhanced fast path calls out to the external AI providers with the *raw*
         # question. Skip it entirely when the tenant opted out of external
         # sharing — otherwise the privacy gate would only cover the RAG tier.
         if sharing_allowed:
@@ -1270,8 +1270,8 @@ class AIService:
         # Layer 1 (Pre-LLM RBAC): build the tools payload dynamically from
         # the user's permissions via the central tool registry — unpermitted
         # tools never reach the model context. When the user has no actionable
-        # tools the model runs in conversational mode. Shared by the OpenAI
-        # and Gemini branches (Gemini uses functionDeclarations).
+        # tools the model runs in conversational mode. Shared by both
+        # provider branches (the native-schema branch uses functionDeclarations).
         try:
             from ai_knowledge.tool_registry import get_tools_for_user
 
@@ -1284,13 +1284,14 @@ class AIService:
             url = "https://api.groq.com/openai/v1/chat/completions"
             model = AIService.ACTIVE_MODELS["groq"]
         elif is_gemini:
-            # Native Gemini endpoint. The key travels in the x-goog-api-key
-            # header, never in a URL query string where it would leak into
-            # proxy logs, browser history and error traces. The payload uses
-            # the contents/parts schema, NOT the OpenAI chat schema.
+            # Native endpoint of that provider. The key travels in its
+            # API-key header, never in a URL query string where it would leak
+            # into proxy logs, browser history and error traces. The payload
+            # uses the contents/parts schema, NOT the chat-completions
+            # schema of the other branches.
             model = AIService.ACTIVE_MODELS["gemini"]
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        else:  # openai
+        else:  # default provider
             url = "https://api.openai.com/v1/chat/completions"
             model = AIService.ACTIVE_MODELS["openai"]
 
@@ -1438,8 +1439,8 @@ class AIService:
                 "generationConfig": {"temperature": 0.7, "maxOutputTokens": 2000},
             }
             if _tools:
-                # Gemini native function calling: OpenAI-style tool defs
-                # convert 1:1 into functionDeclarations.
+                # Native function calling: chat-style tool defs convert 1:1
+                # into functionDeclarations.
                 declarations = []
                 for tool in _tools:
                     fn = (tool or {}).get("function") or {}
@@ -1530,7 +1531,7 @@ class AIService:
                         }
                     )
             if gemini_calls:
-                # Gemini native function calls — validated + dispatched.
+                # Native function calls — validated + dispatched.
                 groq_response = AIService._execute_native_tool_calls(gemini_calls, pipe["user_id"])
                 AIService._record_telemetry(
                     pipe,
@@ -1596,7 +1597,7 @@ class AIService:
             yield ("final", AIService.chat_response(message, context))
             return
         if plan["is_gemini"]:
-            # Phase 4: unified SSE — Gemini streams via streamGenerateContent.
+            # Phase 4: unified SSE — the native-schema provider streams natively.
             yield from AIService._stream_gemini_response(plan, pipe)
             return
 

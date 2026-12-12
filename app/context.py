@@ -126,7 +126,7 @@ def register_context_processors(app):
 
     # ``_()`` and ``{% trans %}`` are Jinja2's own names, and they resolve
     # through ``environment.gettext``. Nothing in this app ever installed
-    # Babel's translator onto that hook, so the alias silently fell back to a
+    # the i18n translator onto that hook, so the alias silently fell back to a
     # null translator: ``{{ _('Save') }}`` returned "Save" unchanged, and
     # ``{% trans %}`` did the same. 2022 call sites across 82 templates - every
     # one of them a page that looks translated in the source and renders
@@ -140,7 +140,7 @@ def register_context_processors(app):
     app.jinja_env.globals["gettext"] = _t
     if not hasattr(app.jinja_env, "install_gettext_callables"):
         # The jinja2 i18n extension is not necessarily loaded - the Flask
-        # Jinja environment enables it only when flask-babel is initialised,
+        # Jinja environment enables it only when the i18n integration is initialised,
         # and this app translates through utils.i18n instead. install_* is an
         # attribute the extension *adds*, so calling it unguarded raised
         # AttributeError on any environment built without the extension.

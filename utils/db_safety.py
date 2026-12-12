@@ -278,7 +278,7 @@ def release_session(description: str = "unnamed") -> bool:
         # db.session is a scoped_session proxy, so the Session API is behind the
         # call: db.session() returns the underlying Session, which is what has
         # in_transaction()/rollback(). Reaching through the proxy instead is
-        # what mypy flagged here.
+        # what the type checker flagged here.
         session = db.session()
         if not session.in_transaction():
             return False

@@ -759,7 +759,7 @@ class ProductImportService:
             "summary": {},
         }
 
-        # Type hints for mypy
+        # Type hints for static type checking
         success_count: int = 0
         errors_count: int = 0
         errors_detail: list[dict[str, object]] = []
@@ -812,7 +812,7 @@ class ProductImportService:
                 continue
 
             if data:
-                # Type ignores needed because mypy can't infer exact types from dict[str, int | str]
+                # Type ignores needed because the type checker can't infer exact types from dict[str, int | str]
                 action: str = data["action"]  # type: ignore[assignment]
                 product_id: int = data["id"]  # type: ignore[assignment]
                 if action == "created":

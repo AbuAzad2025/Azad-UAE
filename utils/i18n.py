@@ -9039,7 +9039,7 @@ TRANSLATIONS = {
     },
     # Cheque lifecycle validation (Phase 3 error governance). The msgid is the
     # Arabic sentence, matching the Arabic msgids the .po catalogues also carry;
-    # gettext() resolves through Babel only, so an Arabic msgid needs an entry
+    # gettext() resolves through the i18n library only, so an Arabic msgid needs an entry
     # here to reach the English catalogue.
     'نوع الشيك غير صحيح. اختر "وارد" أو "صادر" فقط.': {
         "ar": 'نوع الشيك غير صحيح. اختر "وارد" أو "صادر" فقط.',

@@ -154,7 +154,7 @@ _get_logger().addHandler(logging.NullHandler())
 #     pending business data.
 #   * The bridge never raises into business flow (try/except) and never
 #     recurses (``_in_bridge`` guard).
-#   * Under pytest the bridge stays OFF unless a test opts in explicitly via
+#   * Under the test suite the bridge stays OFF unless a test opts in explicitly via
 #     :func:`enable_error_log_bridge` — mirroring the NullHandler testing
 #     guard, so suite runs never write error-log rows by accident.
 

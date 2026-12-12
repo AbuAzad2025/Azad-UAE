@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 DRILL_LOG_PATH = os.path.join("logs", "restore_drill.log")
 
-# Never allow these as scratch targets (live dev DB, shared pytest DB, system DBs).
+# Never allow these as scratch targets (live dev DB, shared test DB, system DBs).
 PROTECTED_DB_NAMES = frozenset({"postgres", "template0", "template1", "azad_uae", "azad_uae_test"})
 
 # Key tables sanity-checked after restore ("invoices" equivalent = sales).

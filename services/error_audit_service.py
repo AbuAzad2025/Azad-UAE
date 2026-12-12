@@ -872,8 +872,8 @@ class ErrorAuditService:
         r"xox[baprs]-[0-9]{11}-[0-9]{11}-[a-zA-Z0-9]{24}",  # Slack tokens
         r"xox[baprs]-[0-9]{12}-[0-9]{12}-[a-zA-Z0-9]{24}",  # Slack tokens (new)
         r"xapp-[0-9]{12}-[a-zA-Z0-9]{24}",  # Slack app tokens
-        r"sk-[a-zA-Z0-9]{48}",  # OpenAI API keys
-        r"sk-ant-[a-zA-Z0-9_-]{95,}",  # Anthropic API keys
+        r"sk-[a-zA-Z0-9]{48}",  # AI provider API keys
+        r"sk-ant-[a-zA-Z0-9_-]{95,}",  # AI provider API keys (long form)
         r"Bearer\s+[a-zA-Z0-9._-]{20,}",  # Bearer tokens
         r"Basic\s+[a-zA-Z0-9+/=]{20,}",  # Basic auth
         r"[a-zA-Z0-9+/]{20,}={0,2}",  # Base64 encoded secrets (generic)
