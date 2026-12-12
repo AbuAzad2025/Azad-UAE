@@ -35,7 +35,7 @@ class CashBox(db.Model):
 
     currency = db.Column(
         db.String(3), default=context_aware_default_currency, nullable=False
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
 
     # Balance tracking (denormalized for fast reads)
     current_balance = db.Column(db.Numeric(18, 3), default=0, nullable=False)

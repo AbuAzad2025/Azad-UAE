@@ -37,7 +37,7 @@ class GLAccount(db.Model):
     is_reconcile = db.Column(db.Boolean, default=False, nullable=False)  # هل الحساب قابل للتسوية
     currency = db.Column(
         db.String(3), default=context_aware_default_currency, nullable=False
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
     is_active = db.Column(db.Boolean, default=True, nullable=False, index=True)
     is_header = db.Column(db.Boolean, default=False)  # حساب رئيسي (لا يقبل قيود مباشرة)
     is_contra = db.Column(
@@ -269,7 +269,7 @@ class GLJournalEntry(db.Model):
     entry_type = db.Column(db.String(30), default="manual")  # manual, auto, adjustment, closing, reversing
     currency = db.Column(
         db.String(3), default=context_aware_default_currency, nullable=False
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
     exchange_rate = db.Column(db.Numeric(15, 6), default=1)
     total_debit = db.Column(db.Numeric(18, 3), default=0)
     total_credit = db.Column(db.Numeric(18, 3), default=0)

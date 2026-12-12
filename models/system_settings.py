@@ -52,10 +52,10 @@ class SystemSettings(db.Model):
 
     default_currency = db.Column(
         db.String(3), default=context_aware_default_currency
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
     currency_symbol = db.Column(
         db.String(10), default=context_aware_default_currency
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
     currency_position = db.Column(db.String(10), default="after")  # before, after
     decimal_places = db.Column(db.Integer, default=2)
 

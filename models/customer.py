@@ -50,7 +50,7 @@ class Customer(db.Model):
 
     preferred_currency = db.Column(
         db.String(3), default=context_aware_default_currency
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
 
     credit_limit = db.Column(db.Numeric(15, 3), default=0)
     total_purchases = db.Column(db.Numeric(15, 3), default=0)

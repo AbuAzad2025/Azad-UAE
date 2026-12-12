@@ -56,7 +56,7 @@ class Supplier(db.Model):
     payment_terms_days = db.Column(db.Integer, default=30)  # شروط الدفع بالأيام
     preferred_currency = db.Column(
         db.String(3), default=context_aware_default_currency
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
 
     # إحصائيات
     total_purchases_aed = db.Column(db.Numeric(15, 3), default=0)

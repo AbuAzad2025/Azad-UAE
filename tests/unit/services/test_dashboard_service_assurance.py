@@ -179,7 +179,7 @@ class TestLayoutPersistence:
 
 
 class TestWidgetCatalog:
-    """get_available_widgets — enabled registry (permission filter TODO)."""
+    """get_available_widgets — enabled registry filtered by required_permission."""
 
     def test_returns_only_enabled_widgets(self, mocker):
         from models.dashboard import DashboardWidget
@@ -199,3 +199,41 @@ class TestWidgetCatalog:
         result = DashboardService.get_available_widgets(MagicMock())
         assert len(result) == 2
         mock_q.filter_by.assert_called_once_with(is_enabled=True)
+
+    def _install_widgets(self, mocker, widgets):
+        from models.dashboard import DashboardWidget
+
+        mock_q = MagicMock()
+        mock_q.filter_by.return_value.all.return_value = widgets
+        mocker.patch.object(
+            DashboardWidget,
+            "query",
+            new_callable=mocker.PropertyMock,
+            return_value=mock_q,
+        )
+
+    def test_permission_gated_widgets_follow_user_permissions(self, mocker):
+        from types import SimpleNamespace
+
+        open_widget = SimpleNamespace(widget_key="open", required_permission=None)
+        sales_widget = SimpleNamespace(widget_key="sales", required_permission="sales.view")
+        hr_widget = SimpleNamespace(widget_key="hr", required_permission="hr.view")
+        self._install_widgets(mocker, [open_widget, sales_widget, hr_widget])
+
+        from services.dashboard_service import DashboardService
+
+        user = SimpleNamespace(has_permission=lambda code: code == "sales.view")
+        keys = [w.widget_key for w in DashboardService.get_available_widgets(user)]
+        assert keys == ["open", "sales"]
+
+    def test_anonymous_user_sees_only_open_widgets(self, mocker):
+        from types import SimpleNamespace
+
+        open_widget = SimpleNamespace(widget_key="open", required_permission=None)
+        gated = SimpleNamespace(widget_key="gated", required_permission="sales.view")
+        self._install_widgets(mocker, [open_widget, gated])
+
+        from services.dashboard_service import DashboardService
+
+        keys = [w.widget_key for w in DashboardService.get_available_widgets(None)]
+        assert keys == ["open"]

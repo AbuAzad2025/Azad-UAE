@@ -43,7 +43,7 @@ class ProductWarehouseCost(db.Model):
 
     currency = db.Column(
         db.String(3), default=context_aware_default_currency, nullable=False
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
 
     # Lock to prevent concurrent WAC updates
     last_updated = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)

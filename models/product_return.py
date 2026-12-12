@@ -45,7 +45,7 @@ class ProductReturn(db.Model):
 
     currency = db.Column(
         db.String(3), default=context_aware_default_currency, nullable=False
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
     exchange_rate = db.Column(db.Numeric(15, 6), default=1)
     base_currency = db.Column(db.String(3), default=context_aware_default_currency, nullable=False)
     amount_aed = db.Column(db.Numeric(15, 3), nullable=False)

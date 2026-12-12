@@ -11,8 +11,14 @@ class DashboardService:
         Get widgets available to the user based on permissions and roles
         """
         widgets = DashboardWidget.query.filter_by(is_enabled=True).all()
-        # TODO: Implement permission/role filtering
-        return widgets
+        # Widgets without a required permission are available to everyone;
+        # gated ones need the user's permission (retired-role and
+        # disabled-feature rules live in User.has_permission).
+        return [
+            widget
+            for widget in widgets
+            if not widget.required_permission or (user is not None and user.has_permission(widget.required_permission))
+        ]
 
     @staticmethod
     def get_user_layout(tenant_id, user_id):

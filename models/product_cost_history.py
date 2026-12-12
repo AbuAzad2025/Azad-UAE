@@ -47,7 +47,7 @@ class ProductCostHistory(db.Model):
 
     currency = db.Column(
         db.String(3), default=context_aware_default_currency, nullable=False
-    )  # TODO: use Config.DEFAULT_CURRENCY
+    )
 
     created_at = db.Column(
         db.DateTime(timezone=True),

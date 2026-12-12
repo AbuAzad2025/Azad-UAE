@@ -45,7 +45,7 @@ class PartnerTransaction(db.Model):
 
     amount = db.Column(db.Numeric(15, 3), nullable=False)
 
-    currency = db.Column(db.String(3), default=context_aware_default_currency)  # TODO: use Config.DEFAULT_CURRENCY
+    currency = db.Column(db.String(3), default=context_aware_default_currency)
     exchange_rate = db.Column(db.Numeric(15, 6), default=1)
     amount_base = db.Column(db.Numeric(15, 3), nullable=False)
 
