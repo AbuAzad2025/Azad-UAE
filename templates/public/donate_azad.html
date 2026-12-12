@@ -14,9 +14,7 @@
     .azad-flash-item--success { color: #14663f; }
     .azad-flash-item--warning { color: #8a5a00; }
 
-    /* Layout: form first, payment details beside it on wide screens. */
-    .az-donate-hero { text-align: center; margin-bottom: 22px; }
-    .az-donate-hero .az-emblem { margin: 0 auto 10px; }
+    /* Two columns on wide screens: form first, payment details beside it. */
     .az-layout {
       display: grid;
       grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
@@ -26,9 +24,7 @@
       max-width: 1060px;
       margin: 0 auto;
     }
-    @media (max-width: 880px) {
-      .az-layout { grid-template-columns: 1fr; }
-    }
+    @media (max-width: 880px) { .az-layout { grid-template-columns: 1fr; } }
     .az-panel {
       background: rgba(255, 255, 255, 0.86);
       border: 1px solid rgba(0, 0, 0, 0.07);
@@ -37,20 +33,12 @@
       box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07);
       text-align: start;
     }
-    .az-panel form .az-field:first-of-type { margin-top: 0; }
-    .az-details-title {
-      font-size: 1.05rem;
-      font-weight: 800;
-      margin: 0 0 10px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
+    .az-details-title { font-size: 1.05rem; font-weight: 800; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
     .az-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     @media (max-width: 560px) { .az-field-row { grid-template-columns: 1fr; } }
 
     /* Amount quick picks */
-    .az-amount-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+    .az-amount-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 2px; }
     .az-chip {
       border: 1px solid rgba(0, 0, 0, 0.14);
       background: #fff;
@@ -87,6 +75,7 @@
       background: rgba(255, 255, 255, 0.9);
       border: 1px solid rgba(0, 0, 0, 0.08);
     }
+    .az-pay-details:last-child { margin-bottom: 0; }
     .az-pay-title { font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
     .az-pay-note { margin: 0 0 8px; opacity: 0.8; font-size: 0.86rem; line-height: 1.6; }
     .az-pay-row {
@@ -120,7 +109,6 @@
 
     .az-submit { width: 100%; font-size: 1.05rem; padding: 14px; }
     .az-trust { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; margin-top: 12px; font-size: 0.82rem; opacity: 0.85; }
-    .az-trust i { margin-inline-end: 4px; }
   </style>
 </head>
 <body class="az-donate {{ _('dir_ltr') }}">
@@ -138,12 +126,10 @@
   <div class="az-donate-bg">
     <div class="az-tatreez-top"></div>
     <div class="az-wrap">
-      <header class="az-donate-hero">
-        <div class="az-emblem"><i class="fas fa-hand-holding-heart" aria-hidden="true"></i></div>
-        <h1 class="az-title">{{ (vault.donation_title_ar if not is_en else vault.donation_title_en) or vault.donation_title_ar or _('Support Azad') }}</h1>
-        {% set _intro = (vault.donation_intro_ar if not is_en else vault.donation_intro_en) or '' %}
-        {% if _intro %}<p class="az-intro">{{ _intro }}</p>{% endif %}
-      </header>
+      <div class="az-emblem"><i class="fas fa-hand-holding-heart" aria-hidden="true"></i></div>
+      <h1 class="az-title">{{ (vault.donation_title_ar if not is_en else vault.donation_title_en) or vault.donation_title_ar or _('Support Azad') }}</h1>
+      {% set _intro = (vault.donation_intro_ar if not is_en else vault.donation_intro_en) or '' %}
+      {% if _intro %}<p class="az-intro">{{ _intro }}</p>{% endif %}
 
       <div class="az-layout">
         <section class="az-panel" aria-label="{{ t('Support_Azad') }}">
@@ -206,12 +192,11 @@
             </button>
             <div class="az-trust">
               <span><i class="fas fa-lock" aria-hidden="true"></i> {{ t('Your details stay with us.') }}</span>
-              <span><i class="fas fa-hand-holding-heart" aria-hidden="true"></i> {{ t('Support_Azad') }}</span>
             </div>
           </form>
         </section>
 
-        <aside class="az-panel" aria-label="{{ t('Payment details') }}">
+        <aside class="az-panel">
           <h2 class="az-details-title"><i class="fas fa-receipt" aria-hidden="true"></i> {{ t('Payment details') }}</h2>
 
           {% if vault.bank_iban or vault.bank_account_number %}
@@ -245,7 +230,7 @@
           </div>
           {% endif %}
 
-          {% if vault.bitcoin_address or vault.ethereum_address or vault.usdt_address %}
+          {% if _has_crypto %}
           <div class="az-pay-details" id="crypto-hint">
             <div class="az-pay-title"><i class="fab fa-bitcoin" aria-hidden="true"></i> Crypto</div>
             <p class="az-pay-note">{{ t('Send only the matching coin and network.') }}</p>
