@@ -26,7 +26,7 @@
                         {% for package in packages %}
                         <div class="sp-package-card" data-action="select-package" data-slug="{{ package.slug }}" data-price="{{ package.price }}" data-package-id="{{ package.id }}">
                             <div class="sp-package-name">{{ package.icon }} {{ package.name_ar }}</div>
-                            <div class="sp-package-price">${{ package.price }}</div>
+                            <div class="sp-package-price">${{ "{:,.2f}".format(package.price or 0) }}</div>
                             {% if package.badge_text %}
                             {% if package.badge_color == 'success' %}{% set badge_gradient = '#28a745 0%, #20c997' %}{% elif package.badge_color == 'danger' %}{% set badge_gradient = '#ff6b6b 0%, #ee5a24' %}{% else %}{% set badge_gradient = '#667eea 0%, #764ba2' %}{% endif %}
                             <div class="erp-badge-gradient" style="background: linear-gradient(135deg, {{ badge_gradient }} 100%);">

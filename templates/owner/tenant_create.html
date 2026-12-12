@@ -147,7 +147,7 @@
               <select name="package_id" class="form-select" id="input_package_id" aria-label="package" {% if packages %}required{% endif %}>
                 <option value="">{% if packages %}{{ t('Plan') }}{% else %}{{ t('No_Plan_Manual_Setup') }}{% endif %}</option>
                 {% for pkg in packages|default([]) %}
-                <option value="{{ pkg.id }}">{{ pkg.icon }} {{ pkg.name_ar }} — ${{ pkg.price }}</option>
+                <option value="{{ pkg.id }}">{{ pkg.icon }} {{ pkg.name_ar }} — ${{ "{:,.2f}".format(pkg.price or 0) }}</option>
                 {% endfor %}
               </select>
               <small class="text-muted">{{ t('Plan_Selection_Applies_Limits') }} {{ _('اختيار باقة يكتب فوق الحدود التي تدخلها يدوياً في القسم التالي.') }}</small>

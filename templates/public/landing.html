@@ -393,7 +393,7 @@
                     {% for pkg in packages %}
                     <button class="azad-tier-btn{% if loop.first %} active{% endif %}" data-tier="{{ loop.index0 }}">
                         <span>{{ pkg.name_ar or pkg.name_en }}</span>
-                        <span class="tier-price">${{ pkg.price }}</span>
+                        <span class="tier-price">${{ "{:,.2f}".format(pkg.price or 0) }}</span>
                         <span class="tier-sub">{{ _('/mo') }}</span>
                     </button>
                     {% endfor %}
@@ -407,7 +407,7 @@
                 <div class="azad-tier-card{% if loop.first %} active{% endif %}" data-tier="{{ loop.index0 }}">
                     <div class="azad-tier-card-inner">
                         <div class="azad-tier-name">{{ pkg.icon or '📦' }} {{ pkg.name_ar or pkg.name_en }}</div>
-                        <div class="azad-tier-price-big">${{ pkg.price }}</div>
+                        <div class="azad-tier-price-big">${{ "{:,.2f}".format(pkg.price or 0) }}</div>
                         <div class="azad-tier-price-sub">{{ t('/month') }}{% if pkg.badge_text %} — {{ pkg.badge_text }}{% endif %}</div>
                         <ul class="azad-tier-features">
                             {% if pkg.max_users and pkg.max_users < 0 %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Unlimited users') }}</li>

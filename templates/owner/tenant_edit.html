@@ -453,7 +453,7 @@
                 <select name="subscription_plan" id="input_plan" class="form-select" aria-label="subscription plan">
                   <option value="">{{ t('No_Change') }}</option>
                   {% for pkg in packages %}
-                  <option value="{{ pkg.slug }}" {% if tenant.subscription_plan == pkg.slug %}selected{% endif %}>{{ pkg.name_ar }} — {{ pkg.price }} USD</option>
+                  <option value="{{ pkg.slug }}" {% if tenant.subscription_plan == pkg.slug %}selected{% endif %}>{{ pkg.name_ar }} — {{ "{:,.2f}".format(pkg.price or 0) }} USD</option>
                   {% endfor %}
                 </select>
               </div>

@@ -87,7 +87,7 @@
       <div class="price-card{% if pkg.is_featured %} featured{% endif %}">
         {% if pkg.badge_text %}<div class="badge">{{ pkg.badge_text }}</div>{% endif %}
         <div class="plan-name">{{ pkg.icon }} {{ pkg.name_en }}</div>
-        <div class="price">${{ pkg.price }}<small>/month</small></div>
+        <div class="price">${{ "{:,.2f}".format(pkg.price or 0) }}<small>/month</small></div>
         {% if pkg.description_en %}<div class="price-note">{{ pkg.description_en }}</div>{% endif %}
         <ul class="features-list">
           {% if pkg.max_users %}<li><i class="fas fa-check" aria-hidden="true"></i> Up to {{ pkg.max_users }} users</li>{% endif %}

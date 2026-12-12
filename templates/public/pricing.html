@@ -90,7 +90,7 @@
       <div class="price-card{% if pkg.is_featured %} featured{% endif %}">
         {% if pkg.badge_text %}<div class="badge">{{ pkg.badge_text }}</div>{% endif %}
         <div class="plan-name">{{ pkg.icon or '📦' }} {{ plan_name }}</div>
-        <div class="price">{{ pkg.currency or 'USD' }} {{ pkg.price }}<small>{{ t('/month') }}</small></div>
+        <div class="price">{{ pkg.currency or 'USD' }} {{ "{:,.2f}".format(pkg.price or 0) }}<small>{{ t('/month') }}</small></div>
         {% if pkg.description_ar or pkg.description_en %}<div class="price-note">{{ pkg.description_ar or pkg.description_en }}</div>{% endif %}
         <ul class="features-list">
           {% if pkg.max_users %}
