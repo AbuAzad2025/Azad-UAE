@@ -62,6 +62,21 @@ class AgingAnalysisService:
         # جميع العملاء النشطين
         customers = tenant_query(Customer).filter_by(is_active=True).order_by(Customer.name).all()
 
+        # Unpaid sales for the whole tenant in ONE query, grouped by customer
+        # in Python. The previous shape re-queried per customer (N customers =
+        # N round-trips before any aging math ran).
+        unpaid_query = Sale.query.filter(
+            Sale.tenant_id == tid,
+            Sale.payment_status.in_(tuple(s for s in SALE_PAYMENT_STATUSES if s != "paid")),
+            Sale.status == "confirmed",
+            func.date(Sale.sale_date) <= as_of_date,
+        )
+        if branch_id:
+            unpaid_query = unpaid_query.filter(Sale.branch_id == branch_id)
+        sales_by_customer: dict[Any, list[Sale]] = {}
+        for sale in unpaid_query.order_by(Sale.customer_id, Sale.sale_date).all():
+            sales_by_customer.setdefault(sale.customer_id, []).append(sale)
+
         for customer in customers:
             aging: dict[str, Any] = {
                 "customer": customer,
@@ -75,19 +90,7 @@ class AgingAnalysisService:
             }
 
             # المبيعات غير المدفوعة بالكامل (partial أو unpaid فقط - لا paid)
-            unpaid_sales = (
-                Sale.query.filter(
-                    Sale.customer_id == customer.id,
-                    Sale.tenant_id == tid,
-                    Sale.payment_status.in_(tuple(s for s in SALE_PAYMENT_STATUSES if s != "paid")),
-                    Sale.status == "confirmed",
-                    func.date(Sale.sale_date) <= as_of_date,
-                )
-                .order_by(Sale.sale_date)
-                .all()
-            )
-            if branch_id:
-                unpaid_sales = [sale for sale in unpaid_sales if sale.branch_id == branch_id]
+            unpaid_sales = sales_by_customer.get(customer.id, [])
 
             for sale in unpaid_sales:
                 # حساب الرصيد المتبقي
@@ -188,6 +191,38 @@ class AgingAnalysisService:
         # جميع الموردين النشطين
         suppliers = tenant_query(Supplier).filter_by(is_active=True).order_by(Supplier.name).all()
 
+        # Confirmed purchases and paid totals for the whole tenant in two
+        # queries, grouped by supplier in Python. The previous shape ran both
+        # per supplier (2N round-trips); the FIFO allocation below is unchanged.
+        purchases_query = Purchase.query.filter(
+            Purchase.tenant_id == tid,
+            Purchase.status == "confirmed",
+            func.date(Purchase.purchase_date) <= as_of_date,
+        ).order_by(Purchase.supplier_id, Purchase.purchase_date)
+        if branch_id:
+            purchases_query = purchases_query.filter(Purchase.branch_id == branch_id)
+        purchases_by_supplier: dict[Any, list[Purchase]] = {}
+        for purchase in purchases_query.all():
+            purchases_by_supplier.setdefault(purchase.supplier_id, []).append(purchase)
+
+        # القاعدة موحّدة مع الكشوفات ودفتر الأستاذ: الدفعة المؤكدة تؤثر،
+        # والشيك الصادر المعلق يخفض AP فوراً (Dr AP / Cr شيكات مؤجلة)،
+        # والمرفوض (مرتد) لا أثر له.
+        payments_query = db.session.query(Payment.supplier_id, func.sum(Payment.amount_aed)).filter(
+            Payment.tenant_id == tid,
+            Payment.direction == "outgoing",
+            db.or_(
+                Payment.payment_confirmed,
+                db.and_(Payment.payment_method == "cheque", Payment.rejection_reason.is_(None)),
+            ),
+            func.date(Payment.payment_date) <= as_of_date,
+        )
+        if branch_id:
+            payments_query = payments_query.filter(Payment.branch_id == branch_id)
+        paid_by_supplier = {
+            supplier_id: (total or Decimal("0")) for supplier_id, total in payments_query.group_by(Payment.supplier_id).all()
+        }
+
         for supplier in suppliers:
             aging: dict[str, Any] = {
                 "supplier": supplier,
@@ -202,32 +237,8 @@ class AgingAnalysisService:
 
             # المشتريات غير المدفوعة بالكامل بطريقة FIFO على مستوى المورد
             # ملاحظة: Payment لا يحتوي purchase_id، لذلك نوزّع مدفوعات المورد على أقدم الفواتير أولاً.
-            purchases_query = Purchase.query.filter(
-                Purchase.supplier_id == supplier.id,
-                Purchase.tenant_id == tid,
-                Purchase.status == "confirmed",
-                func.date(Purchase.purchase_date) <= as_of_date,
-            ).order_by(Purchase.purchase_date)
-            if branch_id:
-                purchases_query = purchases_query.filter(Purchase.branch_id == branch_id)
-            all_purchases = purchases_query.all()
-
-            # القاعدة موحّدة مع الكشوفات ودفتر الأستاذ: الدفعة المؤكدة تؤثر،
-            # والشيك الصادر المعلق يخفض AP فوراً (Dr AP / Cr شيكات مؤجلة)،
-            # والمرفوض (مرتد) لا أثر له.
-            payments_query = db.session.query(func.sum(Payment.amount_aed)).filter(
-                Payment.supplier_id == supplier.id,
-                Payment.tenant_id == tid,
-                Payment.direction == "outgoing",
-                db.or_(
-                    Payment.payment_confirmed,
-                    db.and_(Payment.payment_method == "cheque", Payment.rejection_reason.is_(None)),
-                ),
-                func.date(Payment.payment_date) <= as_of_date,
-            )
-            if branch_id:
-                payments_query = payments_query.filter(Payment.branch_id == branch_id)
-            total_paid_for_supplier = payments_query.scalar() or Decimal("0")
+            all_purchases = purchases_by_supplier.get(supplier.id, [])
+            total_paid_for_supplier = paid_by_supplier.get(supplier.id, Decimal("0"))
 
             remaining_paid = Decimal(str(total_paid_for_supplier))
 
