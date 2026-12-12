@@ -403,38 +403,6 @@
                 <div class="lp-meta-row">
                     {% for pkg in packages %}<span>{{ pkg.name_ar or pkg.name_en }}</span>{% endfor %}
                 </div>
-                {% for pkg in packages %}
-                <div class="azad-tier-card{% if loop.first %} active{% endif %}" data-tier="{{ loop.index0 }}">
-                    <div class="azad-tier-card-inner">
-                        <div class="azad-tier-name">{{ pkg.icon or '📦' }} {{ pkg.name_ar or pkg.name_en }}</div>
-                        <div class="azad-tier-price-big">${{ "{:,.2f}".format(pkg.price or 0) }}</div>
-                        <div class="azad-tier-price-sub">{{ t('/month') }}{% if pkg.badge_text %} — {{ pkg.badge_text }}{% endif %}</div>
-                        <ul class="azad-tier-features">
-                            {% if pkg.max_users and pkg.max_users < 0 %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Unlimited users') }}</li>
-                            {% elif pkg.max_users %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ t('Up to {n} users', n=pkg.max_users) }}</li>{% endif %}
-                            {% if pkg.max_branches and pkg.max_branches < 0 %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Unlimited branches') }}</li>
-                            {% elif pkg.max_branches %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ t('Up to {n} branches', n=pkg.max_branches) }}</li>{% endif %}
-                            {% if pkg.enable_gl %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('General ledger (GL)') }}</li>{% endif %}
-                            {% if pkg.enable_reports %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Basic reports') }}</li>{% endif %}
-                            {% if pkg.enable_payroll %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('HR & payroll') }}</li>{% endif %}
-                            {% if pkg.has_pos %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Point of Sale (POS)') }}</li>{% endif %}
-                            {% if pkg.enable_ai %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('AI-powered business insights') }}</li>{% endif %}
-                            {% if pkg.enable_store %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Online storefront') }}</li>{% endif %}
-                            {% if pkg.enable_api %}<li><i class="fas fa-check" aria-hidden="true"></i> API</li>{% endif %}
-                            {% if pkg.enable_maintenance %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Maintenance') }}</li>{% endif %}
-                            {% if pkg.enable_partners %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Partners') }}</li>{% endif %}
-                            {% if pkg.enable_warranty_tracking %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Warranty') }}</li>{% endif %}
-                            {% if pkg.allow_custom_integrations %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Custom_Integrations') }}</li>{% endif %}
-                        </ul>
-                        {% set wa_msg = 'مرحباً، أرغب في الاشتراك في ' ~ (pkg.name_ar or pkg.name_en) ~ ' - شهرياً' %}
-                        {% if _footer_whatsapp %}
-                        <a href="https://wa.me/{{ _footer_whatsapp }}?text={{ wa_msg | urlencode }}" class="btn-hero-primary azad-calc-cta" target="_blank" rel="noopener"><i class="fab fa-whatsapp" aria-hidden="true"></i> {{ _('Subscribe Now') }}</a>
-                        {% else %}
-                        <a href="{{ url_for('public.contact') }}" class="btn-hero-primary azad-calc-cta"><i class="fas fa-comments" aria-hidden="true"></i> {{ _contact_sales }}</a>
-                        {% endif %}
-                    </div>
-                </div>
-                {% endfor %}
             </div>
             <div>
                 <div class="lp-feature-title"><i class="fas fa-puzzle-piece" aria-hidden="true"></i> {{ _('Included Modules') }}</div>
@@ -447,6 +415,42 @@
                     <a href="{{ url_for('public.pricing') }}">{{ _('All plans') }}</a>
                 </div>
             </div>
+        </div>
+
+        {# Every plan is shown side by side; the buttons above only highlight one. #}
+        <div class="azad-tier-grid">
+            {% for pkg in packages %}
+            <div class="azad-tier-card{% if loop.first %} active{% endif %}" data-tier="{{ loop.index0 }}">
+                <div class="azad-tier-card-inner">
+                    <div class="azad-tier-name">{{ pkg.icon or '📦' }} {{ pkg.name_ar or pkg.name_en }}</div>
+                    <div class="azad-tier-price-big">${{ "{:,.2f}".format(pkg.price or 0) }}</div>
+                    <div class="azad-tier-price-sub">{{ t('/month') }}{% if pkg.badge_text %} — {{ pkg.badge_text }}{% endif %}</div>
+                    <ul class="azad-tier-features">
+                        {% if pkg.max_users and pkg.max_users < 0 %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Unlimited users') }}</li>
+                        {% elif pkg.max_users %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ t('Up to {n} users', n=pkg.max_users) }}</li>{% endif %}
+                        {% if pkg.max_branches and pkg.max_branches < 0 %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Unlimited branches') }}</li>
+                        {% elif pkg.max_branches %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ t('Up to {n} branches', n=pkg.max_branches) }}</li>{% endif %}
+                        {% if pkg.enable_gl %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('General ledger (GL)') }}</li>{% endif %}
+                        {% if pkg.enable_reports %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Basic reports') }}</li>{% endif %}
+                        {% if pkg.enable_payroll %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('HR & payroll') }}</li>{% endif %}
+                        {% if pkg.has_pos %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Point of Sale (POS)') }}</li>{% endif %}
+                        {% if pkg.enable_ai %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('AI-powered business insights') }}</li>{% endif %}
+                        {% if pkg.enable_store %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Online storefront') }}</li>{% endif %}
+                        {% if pkg.enable_api %}<li><i class="fas fa-check" aria-hidden="true"></i> API</li>{% endif %}
+                        {% if pkg.enable_maintenance %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Maintenance') }}</li>{% endif %}
+                        {% if pkg.enable_partners %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Partners') }}</li>{% endif %}
+                        {% if pkg.enable_warranty_tracking %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Warranty') }}</li>{% endif %}
+                        {% if pkg.allow_custom_integrations %}<li><i class="fas fa-check" aria-hidden="true"></i> {{ _('Custom_Integrations') }}</li>{% endif %}
+                    </ul>
+                    {% set wa_msg = 'مرحباً، أرغب في الاشتراك في ' ~ (pkg.name_ar or pkg.name_en) ~ ' - شهرياً' %}
+                    {% if _footer_whatsapp %}
+                    <a href="https://wa.me/{{ _footer_whatsapp }}?text={{ wa_msg | urlencode }}" class="btn-hero-primary azad-calc-cta" target="_blank" rel="noopener"><i class="fab fa-whatsapp" aria-hidden="true"></i> {{ _('Subscribe Now') }}</a>
+                    {% else %}
+                    <a href="{{ url_for('public.contact') }}" class="btn-hero-primary azad-calc-cta"><i class="fas fa-comments" aria-hidden="true"></i> {{ _contact_sales }}</a>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
         </div>
     </div>
 </section>
