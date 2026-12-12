@@ -9,7 +9,7 @@ Covers:
   * PostgreSQL-gated index presence (all 14) + EXPLAIN usage on hot paths
     (test schema comes from db.create_all(), so the migration's own index
     definitions are applied idempotently before asserting)
-  * scripts/audit_indexes.py main() sanity (exits 0; clean skip on non-PG)
+  * scripts/lint/audit_indexes.py main() sanity (exits 0; clean skip on non-PG)
 
 Plan assertions are version-stable across PG 15-18: table cardinality is
 faked transactionally via pg_class instead of relying on empty-table
@@ -528,7 +528,7 @@ class TestIndexUsagePg:
 
 class TestAuditCliSanity:
     def test_main_exits_zero(self, app, mocker, capsys):
-        from scripts import audit_indexes
+        from scripts.lint import audit_indexes
 
         mocker.patch("app.factory.create_app", return_value=app)
         rc = audit_indexes.main([])

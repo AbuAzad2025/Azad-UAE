@@ -15,7 +15,7 @@ Reports three classes of findings:
                             NOT fail --strict.
 
 Usage:
-    python scripts/audit_indexes.py [--strict] [--min-rows N]
+    python scripts/lint/audit_indexes.py [--strict] [--min-rows N]
 
 Exit code is 1 only with --strict AND actionable findings (classes 1-2).
 On non-PostgreSQL dialects the audit prints a skip message and exits 0.

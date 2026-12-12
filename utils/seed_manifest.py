@@ -32,7 +32,7 @@ Scope vocabulary
     Intentionally not seeded. The operator or tenant creates it. Listed here so a
     later reader does not "fix" it - ``packages`` is the important one: the owner
     panel owns SaaS pricing, and auto-seeding it would silently override a
-    product decision (``scripts/ops/first_run_dev.py:160``).
+    product decision (``dev/scripts/first_run_dev.py:160``).
 
 The counts in ``expected`` are asserted against the source, not estimated.
 """
@@ -347,7 +347,7 @@ DELIBERATELY_UNSEEDED: tuple[SeedSet, ...] = (
         note="DELIBERATE. The platform owner creates SaaS packages from the "
         "Owner panel (payment_vault/packages-management). An idempotent "
         "seeder exists but is deliberately not called at boot - see "
-        "scripts/ops/first_run_dev.py:160 and first_run_prod.py:18.",
+        "dev/scripts/first_run_dev.py:160 and scripts/ops/first_run_prod.py:18.",
         tags=("deliberate-empty", "saas"),
     ),
     SeedSet(

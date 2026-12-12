@@ -187,7 +187,11 @@ def _system_stats_summary(db_stats):
         summary["db_name"], summary["db_size"], summary["pg_version"] = row[0], row[1], row[2]
     except Exception:
         current_app.logger.debug("system stats summary unavailable", exc_info=True)
-        db.session.rollback()
+        # The failed catalog query poisoned the transaction; clear it through
+        # the governed helper so the stats page itself still renders.
+        from utils.db_safety import release_session
+
+        release_session("system stats summary query failed")
     return summary
 
 

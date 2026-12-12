@@ -17,7 +17,7 @@ minimum set of env vars that prevent the embarrassing regressions
 
 The dedicated Azad-Finance launchers (`start/stop/verify_azad_finance.ps1`)
 were removed in the 2026-12 cleanup. For local development use
-`scripts/ops/first_run_dev.py` then `flask run`; for the production-shaped
+`dev/scripts/first_run_dev.py` then `flask run`; for the production-shaped
 local server use `C:\ProgramData\Azad\start_production.ps1` (port 8443).
 
 This:

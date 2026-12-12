@@ -2245,6 +2245,20 @@ class LoggingCore:
 
         Replaces services/monitoring_service.py → get_system_stats_context()
         """
+        db_stats, restricted_count = cls._collect_db_stats()
+        cls.log_audit(
+            "view_system_stats",
+            "database",
+            0,
+            {
+                "visible_tables": len(db_stats),
+                "restricted_tables": restricted_count,
+            },
+        )
+        return db_stats, restricted_count
+
+    @classmethod
+    def _collect_db_stats(cls) -> tuple[dict[str, int], int]:
         from sqlalchemy import inspect
 
         from extensions import db
@@ -2301,16 +2315,6 @@ class LoggingCore:
                         db_stats[safe_table] = count
                     except Exception:
                         logger.debug("Count failed for table %s", safe_table, exc_info=True)
-
-        cls.log_audit(
-            "view_system_stats",
-            "database",
-            0,
-            {
-                "visible_tables": len(db_stats),
-                "restricted_tables": restricted_count,
-            },
-        )
 
         return db_stats, restricted_count
 

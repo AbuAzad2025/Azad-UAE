@@ -2,7 +2,7 @@
 
 Rebuilds the stored convenience balances from EVERY source document, not just
 from the maintenance movements covered by the first repair migration. Used by
-``scripts/ops/reconcile_historical_balances.py`` (dry-run / apply) and by the
+``dev/scripts/reconcile_historical_balances.py`` (dry-run / apply) and by the
 Alembic revision that ships the repair to existing installations.
 
 All reads/writes go through the supplied SQLAlchemy ``Connection`` so the same

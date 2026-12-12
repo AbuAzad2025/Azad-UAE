@@ -41,11 +41,12 @@ def _make_project(root):
     (root / "scripts" / "ops").mkdir(parents=True)
     (root / "scripts" / "ops" / "repair_accounting_data.py").write_text("", encoding="utf-8")
     (root / "scripts" / "ops" / "ensure_demo_tenant.py").write_text("", encoding="utf-8")
-    (root / "scripts" / "ops" / "first_run_dev.py").write_text("", encoding="utf-8")
+    (root / "dev" / "scripts").mkdir(parents=True, exist_ok=True)
+    (root / "dev" / "scripts" / "first_run_dev.py").write_text("", encoding="utf-8")
     (root / "scripts" / "lint").mkdir()
     (root / "tests").mkdir()
     (root / "tests" / "test_x.py").write_text("", encoding="utf-8")
-    (root / "dev").mkdir()
+    (root / "dev").mkdir(exist_ok=True)
     (root / "docs").mkdir()
     (root / ".github").mkdir()
     (root / "requirements-dev.txt").write_text("", encoding="utf-8")
@@ -70,7 +71,7 @@ def test_prune_removes_only_non_runtime_paths(tmp_path):
     for rel in ("tests", "dev", "docs", ".github", "scripts/lint", "requirements-dev.txt"):
         assert not (tmp_path / rel).exists(), rel
     assert not (tmp_path / "scripts" / "ops" / "ensure_demo_tenant.py").exists()
-    assert not (tmp_path / "scripts" / "ops" / "first_run_dev.py").exists()
+    assert not (tmp_path / "dev" / "scripts" / "first_run_dev.py").exists()
     assert not (tmp_path / "AUDIT_REPORT.md").exists()
 
     assert not (tmp_path / "__pycache__").exists()

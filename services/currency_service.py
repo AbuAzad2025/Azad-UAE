@@ -162,6 +162,16 @@ class CurrencyService:
         return [(c.code, f"{c.code} - {c.name_ar or c.name}") for c in rows]
 
     @staticmethod
+    def is_active_currency(code: str | None) -> bool:
+        """True when the (normalized) code names an active currency row."""
+        normalized = (code or "").strip().upper()
+        if not normalized:
+            return False
+        from models import Currency
+
+        return Currency.query.filter_by(code=normalized, is_active=True).first() is not None
+
+    @staticmethod
     def get_all_rates(base=None, tenant_id: int | None = None):
         base = (base or get_system_default_currency()).upper()
         cache_key = CurrencyService._cache_key(base, tenant_id)

@@ -6,7 +6,7 @@ Creates a pristine dev database, runs all Alembic migrations,
 and seeds only the data required for a usable dev environment.
 
 Usage:
-    python scripts/ops/first_run_dev.py              # uses .env or defaults
+    python dev/scripts/first_run_dev.py              # uses .env or defaults
 
 Idempotent: safe to re-run. Existing DB is dropped and recreated.
 Works for both PostgreSQL (postgres:123@localhost) and SQLite.

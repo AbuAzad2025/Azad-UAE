@@ -390,7 +390,7 @@ class TestBackupExecGaps:
         # The root also needed a third "..": at tests/unit/services, two levels
         # up is tests/, which is why this only surfaced once the skip became an
         # assertion.
-        script_rel = "scripts/coverage_report.py"
+        script_rel = "scripts/lint/coverage_report.py"
         script_abs = os.path.join(root, script_rel.replace("/", os.sep))
         assert os.path.isfile(script_abs), f"fixture script missing from the repo: {script_rel}"
         completed = subprocess.CompletedProcess([], 0, stdout="ok", stderr="")

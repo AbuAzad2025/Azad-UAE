@@ -1,9 +1,17 @@
 """The real Full and Lite databases must never be used as test scratch space."""
 
 
+import importlib.util
+from pathlib import Path as _Path
+
 import pytest
 
-from scripts.ops.first_run_dev import _ensure_db
+_spec = importlib.util.spec_from_file_location(
+    "first_run_dev", _Path(__file__).resolve().parents[2] / "dev" / "scripts" / "first_run_dev.py"
+)
+_first_run_dev = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_first_run_dev)
+_ensure_db = _first_run_dev._ensure_db
 from tests.conftest import (
     _drop_postgres_database,
     _ensure_postgres_database,

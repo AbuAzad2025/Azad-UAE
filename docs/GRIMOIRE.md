@@ -8,7 +8,7 @@
 1.2 `db.session.rollback()` MUST exist only in `utils/db_safety.py` and in the `services/backup_*.py` dry-run branches.
     (Rule 1.2 previously also listed `services/gl_accounting_setup.py`; that module was removed as
     superseded by `services/gl_tree_builder.py`, so the exception list is now the backup services only.
-    The enforced copy of this rule is `DRY_RUN_ROLLBACK_FILES` in `scripts/ops/enforce_grimoire.py`.)
+    The enforced copy of this rule is `DRY_RUN_ROLLBACK_FILES` in `scripts/lint/enforce_grimoire.py`.)
 
 1.3 `services/` MUST use `db.session.flush()` exclusively. `commit()` and `rollback()` are forbidden in this layer.
     يجب أن تستخدم `services/` حصراً `db.session.flush()`. يُمنع `commit()` و `rollback()` في هذه الطبقة.
@@ -142,8 +142,8 @@
 
 ## 10. Testing Integrity & Enforcement | سلامة الاختبارات والإنفاذ
 
-10.1 `scripts/ops/enforce_grimoire.py` enforces these rules via AST static analysis. Regex-based checks are forbidden.
-    يُنفّذ `scripts/ops/enforce_grimoire.py` هذه القواعد عبر تحليل AST الساكن. يُمنع الفحوصات المبنية على regex.
+10.1 `scripts/lint/enforce_grimoire.py` enforces these rules via AST static analysis. Regex-based checks are forbidden.
+    يُنفّذ `scripts/lint/enforce_grimoire.py` هذه القواعد عبر تحليل AST الساكن. يُمنع الفحوصات المبنية على regex.
 
 10.2 Database test fixtures MUST use `session.begin_nested()` (savepoints) or explicit rollback teardown. Tests MUST NOT leak committed state to other tests.
     يجب أن تستخدم تجهيزات اختبار قاعدة البيانات `session.begin_nested()` (نقاط حفظ) أو تفكيك rollback صريح. يجب ألا تتسرب الاختبارات الحالة المُلتزمة إلى اختبارات أخرى.

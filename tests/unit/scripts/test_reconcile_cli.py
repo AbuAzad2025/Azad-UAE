@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path as _Path
 from unittest.mock import MagicMock, patch
 
-from scripts.ops import reconcile_historical_balances as cli
+_spec = importlib.util.spec_from_file_location(
+    "reconcile_historical_balances",
+    _Path(__file__).resolve().parents[3] / "dev" / "scripts" / "reconcile_historical_balances.py",
+)
+cli = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cli)
 
 
 def _run(monkeypatch, *args):

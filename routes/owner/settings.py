@@ -461,6 +461,93 @@ def reports():
     return render_template("owner/reports.html", stats=stats)
 
 
+def _apply_company_branding(tenant):
+    """Brand colours from the company-info form, each independently safe."""
+    tenant.brand_color_primary = _safe_css_color(
+        request.form.get("brand_color_primary", "#007A3D"), "#007A3D"
+    )
+    tenant.brand_color_secondary = _safe_css_color(
+        request.form.get("brand_color_secondary", "#D4AF37"), "#D4AF37"
+    )
+
+
+def _save_company_info(tenant):
+    """POST body of ``company_info``: validate the slug, persist, audit.
+
+    Returns the redirect response to send, or None when the save failed and
+    the form should re-render (the failure is already reported by then).
+    """
+    slug = (request.form.get("slug") or "").strip().lower()
+    if not _SLUG_RE.fullmatch(slug):
+        flash(gettext("الـ Slug يجب أن يكون أحرفاً لاتينية صغيرة وأرقاماً مع شرطات."), "danger")
+        return redirect(url_for("owner.company_info"))
+    from utils.tenanting import without_tenant_scope
+
+    with without_tenant_scope():
+        clash = Tenant.query.filter(Tenant.slug == slug, Tenant.id != tenant.id).first()
+    if clash is not None:
+        flash(gettext("الـ Slug مستخدم مسبقاً."), "danger")
+        return redirect(url_for("owner.company_info"))
+    raw_country = (request.form.get("country") or "").strip()
+    country_label = raw_country if raw_country in _COUNTRY_OPTIONS else (tenant.country or "")
+    derived_vat = _COUNTRY_OPTION_TO_VAT.get(country_label)
+    try:
+        with atomic_transaction("company_info"):
+            if derived_vat and not tenant.vat_country:
+                # Only fill a missing jurisdiction: the statutory country
+                # has its own field and is never rewritten from here.
+                tenant.vat_country = derived_vat
+            tenant.set_legal_name(
+                request.form.get("name_ar", "").strip(),
+                request.form.get("name_en", "").strip(),
+            )
+            tenant.slug = slug
+            from services.industry_service import IndustryService
+
+            business_type = request.form.get("business_type", "general").strip()
+            tenant.business_type = (
+                business_type if IndustryService.validate_industry_code(business_type) else "general"
+            )
+            tenant.industry = tenant.business_type
+
+            # Contact Info
+            tenant.address_ar = request.form.get("address_ar", "").strip()
+            tenant.address_en = request.form.get("address_en", "").strip()
+            tenant.city = request.form.get("city", "").strip()
+            tenant.country = country_label or None
+            tenant.phone_1 = request.form.get("phone_1", "").strip()
+            tenant.phone_2 = request.form.get("phone_2", "").strip()
+            tenant.mobile = request.form.get("mobile", "").strip()
+            tenant.email = request.form.get("email", "").strip()
+            tenant.website = _safe_website_url(request.form.get("website", ""))
+            # The geographic-location input is rendered by the template.
+            # Persist it when the schema carries the column; a deployment
+            # whose migration has not landed keeps the rest of the save.
+            if "location_coords" in request.form and hasattr(tenant, "location_coords"):
+                tenant.location_coords = (request.form.get("location_coords") or "").strip() or None
+
+            # Legal Info
+            tenant.tax_number = request.form.get("tax_number", "").strip()
+            tenant.commercial_register = request.form.get("commercial_register", "").strip()
+            tenant.license_number = request.form.get("license_number", "").strip()
+
+            _apply_company_branding(tenant)
+
+            tenant.updated_by = current_user.id
+        LoggingCore.log_audit(
+            "company_info_saved",
+            "tenants",
+            tenant.id,
+            {"tenant_id": tenant.id, "slug": slug, "country": country_label},
+        )
+        _invalidate_owner_changes()
+        flash(gettext("تم حفظ معلومات الشركة بنجاح"), "success")
+        return redirect(url_for("owner.company_info"))
+    except Exception as e:
+        refuse(e, context="owner company info save")
+    return None
+
+
 @owner_bp.route("/company-info", methods=["GET", "POST"])
 @login_required
 @owner_or_company_admin
@@ -474,81 +561,9 @@ def company_info():
         return redirect(url_for("owner.tenants_list"))
 
     if request.method == "POST":
-        slug = (request.form.get("slug") or "").strip().lower()
-        if not _SLUG_RE.fullmatch(slug):
-            flash(gettext("الـ Slug يجب أن يكون أحرفاً لاتينية صغيرة وأرقاماً مع شرطات."), "danger")
-            return redirect(url_for("owner.company_info"))
-        from utils.tenanting import without_tenant_scope
-
-        with without_tenant_scope():
-            clash = Tenant.query.filter(Tenant.slug == slug, Tenant.id != tenant.id).first()
-        if clash is not None:
-            flash(gettext("الـ Slug مستخدم مسبقاً."), "danger")
-            return redirect(url_for("owner.company_info"))
-        raw_country = (request.form.get("country") or "").strip()
-        country_label = raw_country if raw_country in _COUNTRY_OPTIONS else (tenant.country or "")
-        derived_vat = _COUNTRY_OPTION_TO_VAT.get(country_label)
-        try:
-            with atomic_transaction("company_info"):
-                if derived_vat and not tenant.vat_country:
-                    # Only fill a missing jurisdiction: the statutory country
-                    # has its own field and is never rewritten from here.
-                    tenant.vat_country = derived_vat
-                tenant.set_legal_name(
-                    request.form.get("name_ar", "").strip(),
-                    request.form.get("name_en", "").strip(),
-                )
-                tenant.slug = slug
-                from services.industry_service import IndustryService
-
-                business_type = request.form.get("business_type", "general").strip()
-                tenant.business_type = (
-                    business_type if IndustryService.validate_industry_code(business_type) else "general"
-                )
-                tenant.industry = tenant.business_type
-
-                # Contact Info
-                tenant.address_ar = request.form.get("address_ar", "").strip()
-                tenant.address_en = request.form.get("address_en", "").strip()
-                tenant.city = request.form.get("city", "").strip()
-                tenant.country = country_label or None
-                tenant.phone_1 = request.form.get("phone_1", "").strip()
-                tenant.phone_2 = request.form.get("phone_2", "").strip()
-                tenant.mobile = request.form.get("mobile", "").strip()
-                tenant.email = request.form.get("email", "").strip()
-                tenant.website = _safe_website_url(request.form.get("website", ""))
-                # The geographic-location input is rendered by the template.
-                # Persist it when the schema carries the column; a deployment
-                # whose migration has not landed keeps the rest of the save.
-                if "location_coords" in request.form and hasattr(tenant, "location_coords"):
-                    tenant.location_coords = (request.form.get("location_coords") or "").strip() or None
-
-                # Legal Info
-                tenant.tax_number = request.form.get("tax_number", "").strip()
-                tenant.commercial_register = request.form.get("commercial_register", "").strip()
-                tenant.license_number = request.form.get("license_number", "").strip()
-
-                # Branding
-                tenant.brand_color_primary = _safe_css_color(
-                    request.form.get("brand_color_primary", "#007A3D"), "#007A3D"
-                )
-                tenant.brand_color_secondary = _safe_css_color(
-                    request.form.get("brand_color_secondary", "#D4AF37"), "#D4AF37"
-                )
-
-                tenant.updated_by = current_user.id
-            LoggingCore.log_audit(
-                "company_info_saved",
-                "tenants",
-                tenant.id,
-                {"tenant_id": tenant.id, "slug": slug, "country": country_label},
-            )
-            _invalidate_owner_changes()
-            flash(gettext("تم حفظ معلومات الشركة بنجاح"), "success")
-            return redirect(url_for("owner.company_info"))
-
-        except Exception as e:
-            refuse(e, context="owner company info save")
+        response = _save_company_info(tenant)
+        if response is not None:
+            return response
 
     return render_template("owner/company_info.html", tenant=tenant, country_value=_country_option_value(tenant))
 
@@ -1396,9 +1411,7 @@ def currency_settings():
                 settings = SystemSettings.get_current()
 
                 default_currency = (request.form.get("default_currency") or FALLBACK_CURRENCY).strip().upper()
-                from models.currency import Currency
-
-                if not Currency.query.filter_by(code=default_currency, is_active=True).first():
+                if not CurrencyService.is_active_currency(default_currency):
                     raise BusinessRuleError(gettext("عملة غير صالحة أو غير مفعّلة."))
                 # A tenant's base currency belongs to that tenant, not to the
                 # platform-wide default (P2). No tenant row is written here.

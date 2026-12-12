@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 TEMPLATES_DIR = PROJECT_ROOT / "templates"
 STATIC_DIR = PROJECT_ROOT / "static"
 
-# Reuse patterns from scripts/coverage_report.py
+# Reuse patterns from scripts/lint/coverage_report.py
 _URLFOR_RE = re.compile(r"url_for\(['\"]static['\"],\s*filename=['\"]([^'\"]+)['\"]")
 _DIST_URL_RE = re.compile(r"dist_url\(['\"]([^'\"]+)['\"]")
 _LINK_RE = re.compile(r'<link[^>]+href=["\']([^"\']+)["\']', re.IGNORECASE)

@@ -8,7 +8,7 @@ a markdown summary with:
   - Frontend (template) rendering coverage
   - JS file reachability via rendered templates
 
-Usage: python scripts/coverage_report.py
+Usage: python scripts/lint/coverage_report.py
 """
 
 from __future__ import annotations

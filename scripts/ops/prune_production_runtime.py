@@ -64,7 +64,7 @@ PRUNE_PATHS = (
     # Build-only JS dependencies: assets are already built into static/dist.
     "node_modules",
     "scripts/ops/ensure_demo_tenant.py",  # demo seed
-    "scripts/ops/first_run_dev.py",  # development bootstrap
+    "dev/scripts/first_run_dev.py",  # development bootstrap
 )
 
 # Audit/closure reports, logs and coverage files at the repository root

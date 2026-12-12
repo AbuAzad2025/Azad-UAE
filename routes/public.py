@@ -72,6 +72,72 @@ def _fail_donation(donation):
         db.session.flush()
 
 
+def _vault_daily_limit(vault):
+    """Configured daily platform-donation cap in USD; 0/absent means no cap."""
+    from decimal import Decimal
+
+    try:
+        raw = getattr(vault, "daily_limit", None)
+        return Decimal(str(raw)) if raw is not None else Decimal("0")
+    except Exception:
+        return Decimal("0")
+
+
+def _start_paypal_donation(vault, donation, amount, is_en):
+    """Open a PayPal order for the pending donation; the approve redirect or
+    the failure redirect back to the donation page."""
+    import logging
+
+    from services.payments.paypal_provider import PayPalProvider
+
+    try:
+        order = PayPalProvider(vault).create_order(
+            amount,
+            donation.id,
+            return_url=url_for("public.donate_paypal_return", donation_id=donation.id, _external=True),
+            cancel_url=url_for("public.donate_paypal_cancel", donation_id=donation.id, _external=True),
+        )
+    except Exception:
+        logging.getLogger(__name__).exception("PayPal order creation failed for donation %s", donation.id)
+        _fail_donation(donation)
+        flash(
+            gettext("تعذر بدء دفع PayPal. حاول مرة أخرى أو اختر طريقة أخرى.")
+            if not is_en
+            else "Could not start PayPal payment. Please try again or choose another method.",
+            "danger",
+        )
+        return redirect(url_for("public.donate_azad"))
+    return redirect(order["approve_url"])
+
+
+def _start_stripe_donation(vault, donation, amount, is_en):
+    """Open a Stripe Checkout session for the pending donation; its redirect
+    or the failure redirect back to the donation page."""
+    import logging
+
+    from services.payments.stripe_provider import StripeProvider
+
+    try:
+        checkout_session = StripeProvider(vault).create_checkout_session(
+            amount,
+            donation.id,
+            success_url=url_for("public.donate_stripe_return", donation_id=donation.id, _external=True)
+            + "&session_id={CHECKOUT_SESSION_ID}",
+            cancel_url=url_for("public.donate_stripe_cancel", donation_id=donation.id, _external=True),
+        )
+    except Exception:
+        logging.getLogger(__name__).exception("Stripe session creation failed for donation %s", donation.id)
+        _fail_donation(donation)
+        flash(
+            gettext("تعذر بدء الدفع بالبطاقة. حاول مرة أخرى أو اختر طريقة أخرى.")
+            if not is_en
+            else "Could not start card payment. Please try again or choose another method.",
+            "danger",
+        )
+        return redirect(url_for("public.donate_azad"))
+    return redirect(checkout_session["url"])
+
+
 _BOT_UA_MARKERS = ("bot", "crawler", "spider", "slurp", "search engine", "bingpreview", "facebookexternalhit")
 
 
@@ -249,28 +315,11 @@ def donate_azad_submit():
             raise ValueError(gettext("المبلغ يتجاوز الحد الأقصى.") if not is_en else "Amount exceeds maximum.")
         # Daily cap (owner vault setting): today's platform donations plus this
         # one must stay within the configured limit. Zero/absent means no cap.
-        try:
-            _daily_raw = getattr(vault, "daily_limit", None)
-            daily_limit = Decimal(str(_daily_raw)) if _daily_raw is not None else Decimal("0")
-        except Exception:
-            daily_limit = Decimal("0")
+        daily_limit = _vault_daily_limit(vault)
         if daily_limit > 0:
-            from sqlalchemy import func
+            from services.donation_service import platform_donation_today_total
 
-            total_today = (
-                db.session.query(func.coalesce(func.sum(Donation.amount_usd), 0))
-                .filter(
-                    Donation.tenant_id.is_(None),
-                    Donation.status.in_(["pending", "confirmed", "completed"]),
-                    func.date(Donation.created_at) == datetime.now(UTC).date(),
-                )
-                .scalar()
-            )
-            try:
-                total_today = Decimal(str(total_today or 0))
-            except Exception:
-                total_today = Decimal("0")
-            if total_today + amount > daily_limit:
+            if platform_donation_today_total() + amount > daily_limit:
                 raise ValueError(
                     gettext("تم تجاوز الحد اليومي للتبرعات لليوم.") if not is_en else "Daily donation limit reached."
                 )
@@ -294,53 +343,10 @@ def donate_azad_submit():
         # outside its transaction. A failed gateway call fails the donation
         # instead of leaving a payable-looking pending record behind.
         if method == "paypal" and _vault_str(vault, "paypal_client_id") and _vault_str(vault, "paypal_client_secret"):
-            from services.payments.paypal_provider import PayPalProvider
-
-            try:
-                order = PayPalProvider(vault).create_order(
-                    amount,
-                    donation.id,
-                    return_url=url_for("public.donate_paypal_return", donation_id=donation.id, _external=True),
-                    cancel_url=url_for("public.donate_paypal_cancel", donation_id=donation.id, _external=True),
-                )
-            except Exception:
-                import logging
-
-                logging.getLogger(__name__).exception("PayPal order creation failed for donation %s", donation.id)
-                _fail_donation(donation)
-                flash(
-                    gettext("تعذر بدء دفع PayPal. حاول مرة أخرى أو اختر طريقة أخرى.")
-                    if not is_en
-                    else "Could not start PayPal payment. Please try again or choose another method.",
-                    "danger",
-                )
-                return redirect(url_for("public.donate_azad"))
-            return redirect(order["approve_url"])
+            return _start_paypal_donation(vault, donation, amount, is_en)
 
         if method == "stripe" and _vault_str(vault, "stripe_secret_key"):
-            from services.payments.stripe_provider import StripeProvider
-
-            try:
-                checkout_session = StripeProvider(vault).create_checkout_session(
-                    amount,
-                    donation.id,
-                    success_url=url_for("public.donate_stripe_return", donation_id=donation.id, _external=True)
-                    + "&session_id={CHECKOUT_SESSION_ID}",
-                    cancel_url=url_for("public.donate_stripe_cancel", donation_id=donation.id, _external=True),
-                )
-            except Exception:
-                import logging
-
-                logging.getLogger(__name__).exception("Stripe session creation failed for donation %s", donation.id)
-                _fail_donation(donation)
-                flash(
-                    gettext("تعذر بدء الدفع بالبطاقة. حاول مرة أخرى أو اختر طريقة أخرى.")
-                    if not is_en
-                    else "Could not start card payment. Please try again or choose another method.",
-                    "danger",
-                )
-                return redirect(url_for("public.donate_azad"))
-            return redirect(checkout_session["url"])
+            return _start_stripe_donation(vault, donation, amount, is_en)
 
         return render_template(
             "public/donate_thanks.html",
@@ -371,8 +377,8 @@ def donate_azad_submit():
 @limiter.limit("20 per minute")
 def donate_paypal_return():
     """PayPal redirect back: capture server-side, then complete the donation."""
-    from models.donation import Donation
     from models.payment_vault import PaymentVault
+    from services.donation_service import get_platform_donation
 
     vault = PaymentVault.get_platform_vault()
     lang = session.get("language", "ar")
@@ -381,8 +387,8 @@ def donate_paypal_return():
         abort(404)
     donation_id = request.args.get("donation_id", type=int)
     order_id = request.args.get("token") or ""
-    donation = db.session.query(Donation).filter_by(id=donation_id).first() if donation_id else None
-    if donation is None or getattr(donation, "tenant_id", None) is not None:
+    donation = get_platform_donation(donation_id)
+    if donation is None:
         abort(404)
     from services.payments.paypal_provider import PayPalProvider
 
@@ -419,14 +425,13 @@ def donate_paypal_return():
 @limiter.limit("20 per minute")
 def donate_paypal_cancel():
     """Donor cancelled at PayPal: fail the pending donation and explain."""
-    from models.donation import Donation
+    from services.donation_service import get_platform_donation
 
     lang = session.get("language", "ar")
     donation_id = request.args.get("donation_id", type=int)
-    if donation_id:
-        donation = db.session.query(Donation).filter_by(id=donation_id).first()
-        if donation is not None and getattr(donation, "tenant_id", None) is None and donation.status == "pending":
-            _fail_donation(donation)
+    donation = get_platform_donation(donation_id)
+    if donation is not None and donation.status == "pending":
+        _fail_donation(donation)
     flash(
         gettext("أُلغي دفع PayPal. لم يُخصم أي شيء.") if lang != "en" else "PayPal payment cancelled. Nothing was charged.",
         "warning",
@@ -438,8 +443,8 @@ def donate_paypal_cancel():
 @limiter.limit("20 per minute")
 def donate_stripe_return():
     """Stripe Checkout redirect back: verify the session server-side first."""
-    from models.donation import Donation
     from models.payment_vault import PaymentVault
+    from services.donation_service import get_platform_donation
 
     vault = PaymentVault.get_platform_vault()
     lang = session.get("language", "ar")
@@ -448,8 +453,8 @@ def donate_stripe_return():
         abort(404)
     donation_id = request.args.get("donation_id", type=int)
     session_id = request.args.get("session_id") or ""
-    donation = db.session.query(Donation).filter_by(id=donation_id).first() if donation_id else None
-    if donation is None or getattr(donation, "tenant_id", None) is not None:
+    donation = get_platform_donation(donation_id)
+    if donation is None:
         abort(404)
     from services.payments.stripe_provider import StripeProvider
 
@@ -486,14 +491,13 @@ def donate_stripe_return():
 @limiter.limit("20 per minute")
 def donate_stripe_cancel():
     """Donor cancelled at Stripe Checkout: fail the pending donation."""
-    from models.donation import Donation
+    from services.donation_service import get_platform_donation
 
     lang = session.get("language", "ar")
     donation_id = request.args.get("donation_id", type=int)
-    if donation_id:
-        donation = db.session.query(Donation).filter_by(id=donation_id).first()
-        if donation is not None and getattr(donation, "tenant_id", None) is None and donation.status == "pending":
-            _fail_donation(donation)
+    donation = get_platform_donation(donation_id)
+    if donation is not None and donation.status == "pending":
+        _fail_donation(donation)
     flash(
         gettext("أُلغي الدفع بالبطاقة. لم يُخصم أي شيء.")
         if lang != "en"

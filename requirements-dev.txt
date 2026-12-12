@@ -18,7 +18,7 @@ factory-boy>=3.3.3
 hypothesis>=6.165.10
 fakeredis==2.40.0
 
-# Coverage reporting (used by scripts/coverage_report.py + pytest-cov; not runtime)
+# Coverage reporting (used by scripts/lint/coverage_report.py + pytest-cov; not runtime)
 coverage>=7.16.0
 
 # Lint / security / CI tooling (not runtime)

@@ -7,7 +7,7 @@ Production-grade AST static analysis that enforces every rule in
 ``docs/GRIMOIRE.md`` across the entire codebase.
 
 Usage (CLI):
-    python scripts/ops/enforce_grimoire.py [--fix-report] [--json]
+    python scripts/lint/enforce_grimoire.py [--fix-report] [--json]
 
 Usage (pytest):
     tests/unit/test_grimoire_compliance.py imports ``run_all_checks``.

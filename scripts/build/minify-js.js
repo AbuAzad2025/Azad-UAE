@@ -41,10 +41,10 @@ function addImportHashes(code, relPath, hashes) {
   });
 }
 
-// The minifier was moved from scripts/build to scripts/ops/build; __dirname
-// is therefore one level deeper. Pick the candidate that actually contains
-// JS sources (the legacy path works for the cache-busting unit tests, which
-// copy this script into <tmp>/scripts/build).
+// The minifier now lives at scripts/build; __dirname is therefore two
+// levels below the repo root. Pick the candidate that actually contains
+// JS sources (the deeper legacy path works for the cache-busting unit
+// tests, which copy this script into <tmp>/scripts/ops/build).
 function findSourceDir() {
   const candidates = [
     path.resolve(__dirname, "../../static/js"),

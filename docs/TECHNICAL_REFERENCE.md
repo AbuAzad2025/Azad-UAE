@@ -412,7 +412,7 @@ flask database-optimize
 ### استكشاف الأخطاء
 ```bash
 pytest tests/unit -x --tb=short -q
-python scripts/ops/enforce_grimoire.py
+python scripts/lint/enforce_grimoire.py
 ruff check .
 ruff format .
 mypy services/ routes/ utils/ models/

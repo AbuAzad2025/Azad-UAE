@@ -42,11 +42,11 @@ def is_maintenance_mode() -> bool:
         # the request.
         enabled = False
         try:
-            from extensions import db
+            from utils.db_safety import release_session
 
-            db.session.rollback()
+            release_session("maintenance settings read failed")
         except Exception:
-            logger.debug("Session rollback after a failed maintenance check also failed", exc_info=True)
+            logger.debug("Session release after a failed maintenance check also failed", exc_info=True)
     g._azad_maintenance_mode = enabled
     return enabled
 
