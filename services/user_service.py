@@ -2,7 +2,6 @@ from sqlalchemy.orm import joinedload
 
 from extensions import db
 from models import Role, Tenant, User
-from utils.db_safety import atomic_transaction
 from utils.tenanting import scoped_user_query
 
 
@@ -328,8 +327,7 @@ class UserService:
 
         secret = pyotp.random_base32()
         user.totp_secret = secret
-        with atomic_transaction("generate_totp_secret"):
-            db.session.flush()
+        db.session.flush()
         return secret
 
     @staticmethod
@@ -377,13 +375,11 @@ class UserService:
 
     @staticmethod
     def enable_two_factor(user):
-        with atomic_transaction("enable_two_factor"):
-            user.two_factor_enabled = True
-            db.session.flush()
+        user.two_factor_enabled = True
+        db.session.flush()
 
     @staticmethod
     def disable_two_factor(user):
-        with atomic_transaction("disable_two_factor"):
-            user.two_factor_enabled = False
-            user.totp_secret = None
-            db.session.flush()
+        user.two_factor_enabled = False
+        user.totp_secret = None
+        db.session.flush()

@@ -252,7 +252,8 @@ class TestPlatformFeeReporting:
             return_value=vault,
         )
         mocker.patch("utils.helpers.generate_number", return_value="001")
-        mocker.patch("services.azad_platform_fee_service.db.session")
+        session_mock = mocker.patch("services.azad_platform_fee_service.db.session")
+        session_mock.get.return_value.base_currency = "USD"
         from services.azad_platform_fee_service import AzadPlatformFeeService
 
         with app.app_context():

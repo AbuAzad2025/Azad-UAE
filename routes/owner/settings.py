@@ -415,10 +415,11 @@ def test_integration(service):
         flash(gettext("هذا التكامل معطّل."), "warning")
         return redirect(url_for("owner.integrations"))
     try:
-        if service == "email":
-            ok, message = IntegrationService.test_email()
-        else:
-            ok, message = IntegrationService.test_currency_api()
+        with atomic_transaction(f"integration_test_{service}"):
+            if service == "email":
+                ok, message = IntegrationService.test_email()
+            else:
+                ok, message = IntegrationService.test_currency_api()
     except Exception as exc:
         current_app.logger.exception("Integration test failed for %s", service)
         # Governed: an untyped Exception echoed verbatim to an API client.
@@ -703,7 +704,8 @@ def store_payment_methods():
     """إدارة طرق دفع المتاجر — تنعكس على كل تينانت"""
     from services.store_payment_method_service import StorePaymentMethodService
 
-    StorePaymentMethodService.ensure_defaults()
+    with atomic_transaction("ensure_payment_defaults"):
+        StorePaymentMethodService.ensure_defaults()
     methods = StorePaymentMethodService.list_all()
     return render_template("owner/store_payment_methods.html", methods=methods)
 
@@ -715,23 +717,24 @@ def store_payment_method_create():
 
     if request.method == "POST":
         try:
-            StorePaymentMethodService.create_method(
-                {
-                    "code": request.form.get("code"),
-                    "name_ar": request.form.get("name_ar"),
-                    "name_en": request.form.get("name_en"),
-                    "description_ar": request.form.get("description_ar"),
-                    "description_en": request.form.get("description_en"),
-                    "icon": request.form.get("icon"),
-                    "is_enabled": request.form.get("is_enabled") == "on",
-                    "sort_order": request.form.get("sort_order", 100),
-                    "bank_name": request.form.get("bank_name"),
-                    "iban": request.form.get("iban"),
-                    "account_name": request.form.get("account_name"),
-                    "providers": request.form.get("providers"),
-                    "instructions": request.form.get("instructions"),
-                }
-            )
+            with atomic_transaction("create_payment_method"):
+                StorePaymentMethodService.create_method(
+                    {
+                        "code": request.form.get("code"),
+                        "name_ar": request.form.get("name_ar"),
+                        "name_en": request.form.get("name_en"),
+                        "description_ar": request.form.get("description_ar"),
+                        "description_en": request.form.get("description_en"),
+                        "icon": request.form.get("icon"),
+                        "is_enabled": request.form.get("is_enabled") == "on",
+                        "sort_order": request.form.get("sort_order", 100),
+                        "bank_name": request.form.get("bank_name"),
+                        "iban": request.form.get("iban"),
+                        "account_name": request.form.get("account_name"),
+                        "providers": request.form.get("providers"),
+                        "instructions": request.form.get("instructions"),
+                    }
+                )
             _invalidate_owner_changes()
             flash(gettext("تمت إضافة طريقة الدفع."), "success")
             return redirect(url_for("owner.store_payment_methods"))
@@ -754,24 +757,25 @@ def store_payment_method_edit(method_id):
         return redirect(url_for("owner.store_payment_methods"))
     if request.method == "POST":
         try:
-            StorePaymentMethodService.update_method(
-                method.id,
-                {
-                    "code": request.form.get("code"),
-                    "name_ar": request.form.get("name_ar"),
-                    "name_en": request.form.get("name_en"),
-                    "description_ar": request.form.get("description_ar"),
-                    "description_en": request.form.get("description_en"),
-                    "icon": request.form.get("icon"),
-                    "is_enabled": request.form.get("is_enabled") == "on",
-                    "sort_order": request.form.get("sort_order", method.sort_order),
-                    "bank_name": request.form.get("bank_name"),
-                    "iban": request.form.get("iban"),
-                    "account_name": request.form.get("account_name"),
-                    "providers": request.form.get("providers"),
-                    "instructions": request.form.get("instructions"),
-                },
-            )
+            with atomic_transaction("update_payment_method"):
+                StorePaymentMethodService.update_method(
+                    method.id,
+                    {
+                        "code": request.form.get("code"),
+                        "name_ar": request.form.get("name_ar"),
+                        "name_en": request.form.get("name_en"),
+                        "description_ar": request.form.get("description_ar"),
+                        "description_en": request.form.get("description_en"),
+                        "icon": request.form.get("icon"),
+                        "is_enabled": request.form.get("is_enabled") == "on",
+                        "sort_order": request.form.get("sort_order", method.sort_order),
+                        "bank_name": request.form.get("bank_name"),
+                        "iban": request.form.get("iban"),
+                        "account_name": request.form.get("account_name"),
+                        "providers": request.form.get("providers"),
+                        "instructions": request.form.get("instructions"),
+                    },
+                )
             _invalidate_owner_changes()
             flash(gettext("تم تحديث طريقة الدفع."), "success")
             return redirect(url_for("owner.store_payment_methods"))
@@ -789,7 +793,8 @@ def store_payment_method_toggle(method_id):
 
     try:
         enabled = request.form.get("is_enabled") == "1"
-        StorePaymentMethodService.toggle_enabled(method_id, enabled)
+        with atomic_transaction("toggle_payment_method"):
+            StorePaymentMethodService.toggle_enabled(method_id, enabled)
         _invalidate_owner_changes()
         flash(gettext("تم تحديث حالة طريقة الدفع."), "success")
     except ValueError as exc:
@@ -803,7 +808,8 @@ def store_payment_method_delete(method_id):
     from services.store_payment_method_service import StorePaymentMethodService
 
     try:
-        StorePaymentMethodService.delete_method(method_id)
+        with atomic_transaction("delete_payment_method"):
+            StorePaymentMethodService.delete_method(method_id)
         _invalidate_owner_changes()
         flash(gettext("تم حذف طريقة الدفع."), "success")
     except ValueError as exc:

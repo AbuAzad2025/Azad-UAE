@@ -230,10 +230,10 @@ class TestPurchaseWebhook:
         assert result["success"] is True
         assert purchase.payment_status == "failed"
 
-    def test_commit_failure(self, db_session, mocker):
+    def test_flush_failure(self, db_session, mocker):
         pkg = _package(db_session)
         purchase = _purchase(db_session, pkg, payment_id=f"pay-db-{uuid.uuid4().hex[:6]}")
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("db"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("db"))
         with pytest.raises(RuntimeError, match="db"):
             WebhookService._process_purchase_webhook(
                 {
@@ -295,9 +295,9 @@ class TestDonationWebhook:
         db_session.refresh(donation)
         assert donation.status == "failed"
 
-    def test_commit_failure(self, db_session, mocker):
+    def test_flush_failure(self, db_session, mocker):
         donation = _donation(db_session, payment_id=f"don-db-{uuid.uuid4().hex[:6]}")
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("db"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("db"))
         with pytest.raises(RuntimeError):
             WebhookService._process_donation_webhook(
                 {
@@ -408,7 +408,7 @@ class TestStoreOrderWebhook:
         )
         cancel.assert_called_once_with(sale)
 
-    def test_idempotent_commit_failure(self, db_session, sample_tenant, sample_customer, sample_user, mocker):
+    def test_idempotent_flush_failure(self, db_session, sample_tenant, sample_customer, sample_user, mocker):
         sale = _store_sale(
             db_session,
             sample_tenant,
@@ -417,7 +417,7 @@ class TestStoreOrderWebhook:
             status="confirmed",
         )
         mocker.patch("services.azad_platform_fee_service.AzadPlatformFeeService.record_store_online_fee")
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("db"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("db"))
         order_id = f"STORE_{sale.id}_{sample_tenant.id}"
         with pytest.raises(RuntimeError):
             WebhookService._process_store_order_webhook(

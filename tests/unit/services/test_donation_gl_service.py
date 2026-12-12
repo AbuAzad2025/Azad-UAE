@@ -208,8 +208,10 @@ class TestCompleteDonationCommitBoundary:
 
     @staticmethod
     def _boundary(mocker):
+        # The service is flush-only now: the boundary belongs to its callers
+        # (routes/webhooks), so completion must never open one itself.
         return mocker.patch(
-            "services.donation_gl_service.atomic_transaction",
+            "utils.db_safety.atomic_transaction",
             side_effect=lambda *_args, **_kwargs: nullcontext(),
         )
 
@@ -225,14 +227,13 @@ class TestCompleteDonationCommitBoundary:
         boundary.assert_not_called()
         receipt.assert_called_once()
 
-    def test_commit_true_opens_exactly_one_boundary(self, app, mocker):
+    def test_completion_never_opens_a_boundary_itself(self, app, mocker):
         donation = self._platform_donation()
         mocker.patch("services.donation_gl_service.DonationGLService._post_platform_donation_revenue")
         mocker.patch("services.donation_gl_service.DonationGLService._platform_receipt_rows")
         boundary = self._boundary(mocker)
 
         with app.app_context():
-            assert DonationGLService.complete_donation(donation, source="webhook", commit=True) is True
+            assert DonationGLService.complete_donation(donation, source="webhook") is True
 
-        assert boundary.call_count == 1
-        assert boundary.call_args.args == ("complete_donation:webhook",)
+        boundary.assert_not_called()

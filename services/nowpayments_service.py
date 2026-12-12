@@ -13,7 +13,6 @@ from flask_babel import gettext
 from extensions import db
 from models import Donation
 from services.payments.nowpayments_provider import NowPaymentsProvider
-from utils.db_safety import atomic_transaction
 from utils.nowpayments_ipn import get_nowpayments_ipn_url
 
 
@@ -97,8 +96,7 @@ class NOWPaymentsService:
                 )
 
                 db.session.add(donation)
-                with atomic_transaction("nowpayments_create_payment"):
-                    db.session.flush()
+                db.session.flush()
 
                 return {
                     "success": True,
@@ -297,23 +295,21 @@ class NOWPaymentsService:
             db.session.flush()
 
             if normalized_status == "completed":
-                # This static method is a genuine entry point: the verified
-                # /auth/payment/callback route calls it without opening a
-                # boundary of its own. Keep complete_donation flush-only for
-                # every other caller and let this one call own the single
-                # commit — no outer atomic_transaction here, so there is no
-                # nested commit.
-                DonationGLService.complete_donation(donation, source="nowpayments_callback", commit=True)
+                # Flush-only: the verified /auth/payment/callback route owns
+                # the boundary around the whole callback processing.
+                DonationGLService.complete_donation(donation, source="nowpayments_callback")
             else:
                 if status == "failed":
                     donation.status = "failed"
                 elif status == "refunded":
                     donation.status = "refunded"
-                with atomic_transaction("nowpayments_process_callback"):
-                    db.session.flush()
+                db.session.flush()
 
             return True
 
         except Exception as e:
+            # Missing/unknown payments return False above without writing;
+            # a failure here must propagate so the route's boundary rolls
+            # back instead of committing a half-processed callback.
             current_app.logger.error(gettext(f"خطأ في معالجة callback: {str(e)}"))
-            return False
+            raise

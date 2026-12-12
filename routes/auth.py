@@ -751,7 +751,8 @@ def twofactor_setup():
     # Provision once only: a GET is a read, and rotating the secret on every
     # page load would silently invalidate codes the user already scanned.
     if not getattr(current_user, "totp_secret", None) and not already_enabled:
-        UserService.generate_totp_secret(current_user)
+        with atomic_transaction("generate_totp_secret"):
+            UserService.generate_totp_secret(current_user)
     qr_data_uri = UserService.two_factor_qr_data_uri(current_user)
     return render_template(
         "auth/twofactor_setup.html",
@@ -766,7 +767,8 @@ def twofactor_setup():
 @limiter.limit("5 per minute")
 def twofactor_enable():
     if UserService.verify_totp(current_user, request.form.get("code", "")):
-        UserService.enable_two_factor(current_user)
+        with atomic_transaction("enable_two_factor"):
+            UserService.enable_two_factor(current_user)
         session[TWO_FACTOR_SESSION_KEY] = True
         LoggingCore.log_audit("2fa_enabled", "users", current_user.id)
         flash(gettext("✅ تم تفعيل المصادقة الثنائية لحسابك."), "success")
@@ -800,7 +802,8 @@ def twofactor_disable():
         )
         flash(gettext("❌ كلمة المرور أو رمز التحقق غير صحيح — لم يتم إلغاء التفعيل."), "danger")
         return redirect(url_for("auth.twofactor_setup"))
-    UserService.disable_two_factor(current_user)
+    with atomic_transaction("disable_two_factor"):
+        UserService.disable_two_factor(current_user)
     session.pop(TWO_FACTOR_SESSION_KEY, None)
     LoggingCore.log_audit("2fa_disabled", "users", current_user.id)
     flash(gettext("✅ تم إلغاء المصادقة الثنائية."), "success")
@@ -972,7 +975,8 @@ def payment_callback():
             )
             return error_response(gettext("توقيع غير صحيح"), status_code=400)
 
-        success = nowpayments.process_payment_callback(payment_data)
+        with atomic_transaction("nowpayments_process_callback"):
+            success = nowpayments.process_payment_callback(payment_data)
 
         if success:
             # Only a verified, successfully processed callback claims its key;

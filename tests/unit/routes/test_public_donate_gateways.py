@@ -138,7 +138,7 @@ def test_paypal_return_completed_populates_donation(public_client):
     assert resp.status_code == 200
     complete.assert_called_once()
     assert complete.call_args.kwargs["source"] == "paypal_return"
-    assert complete.call_args.kwargs["commit"] is True
+    assert "commit" not in complete.call_args.kwargs
     assert render.call_args.args[0] == "public/donate_thanks.html"
 
 

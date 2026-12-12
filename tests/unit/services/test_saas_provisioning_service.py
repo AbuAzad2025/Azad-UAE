@@ -339,8 +339,10 @@ class TestProvisioningCommitBoundary:
 
     @staticmethod
     def _boundary(mocker):
+        # The service is flush-only now: activation/sync never open a
+        # boundary themselves; callers (routes/webhooks) own it.
         return mocker.patch(
-            "services.saas_provisioning_service.atomic_transaction",
+            "utils.db_safety.atomic_transaction",
             side_effect=lambda *_args, **_kwargs: nullcontext(),
         )
 
@@ -351,13 +353,11 @@ class TestProvisioningCommitBoundary:
         # The write is still visible in the caller's session.
         assert sample_tenant.subscription_plan == sample_package.slug
 
-    def test_activate_commit_true_opens_exactly_one_boundary(self, db_session, sample_tenant, sample_package, mocker):
+    def test_activate_never_opens_a_boundary_itself(self, db_session, sample_tenant, sample_package, mocker):
         boundary = self._boundary(mocker)
-        SaaSProvisioningService.activate_purchased_package(
-            tenant_id=sample_tenant.id, package_id=sample_package.id, commit=True
-        )
-        assert boundary.call_count == 1
-        assert boundary.call_args.args == ("saas_provisioning_activate",)
+        SaaSProvisioningService.activate_purchased_package(tenant_id=sample_tenant.id, package_id=sample_package.id)
+        boundary.assert_not_called()
+        assert sample_tenant.subscription_plan == sample_package.slug
 
     def test_sync_defaults_to_flush_only(self, db_session, sample_tenant, sample_package, mocker):
         sample_package.enable_maintenance = True
@@ -369,15 +369,15 @@ class TestProvisioningCommitBoundary:
         assert "enable_maintenance" in changed
         boundary.assert_not_called()
 
-    def test_sync_commit_true_opens_exactly_one_boundary(self, db_session, sample_tenant, sample_package, mocker):
+    def test_sync_never_opens_a_boundary_itself(self, db_session, sample_tenant, sample_package, mocker):
         sample_package.enable_maintenance = True
         sample_tenant.subscription_plan = sample_package.slug
         sample_tenant.enable_maintenance = False
         db_session.commit()
         boundary = self._boundary(mocker)
-        SaaSProvisioningService.sync_tenant_package_flags(sample_tenant.id, commit=True)
-        assert boundary.call_count == 1
-        assert boundary.call_args.args == ("sync_tenant_package_flags",)
+        changed = SaaSProvisioningService.sync_tenant_package_flags(sample_tenant.id)
+        assert "enable_maintenance" in changed
+        boundary.assert_not_called()
 
     def test_demo_activation_defaults_to_flush_only(self, db_session, sample_tenant, mocker):
         from models.package import Package

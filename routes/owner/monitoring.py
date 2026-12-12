@@ -456,7 +456,11 @@ def error_audit_logs():
 def resolve_error_log(log_id):
     """Mark an error as resolved."""
     note = request.form.get("note", "")
-    ok = LoggingCore.mark_error_resolved(log_id, current_user.id, note)
+    try:
+        with atomic_transaction("mark_error_resolved"):
+            ok = LoggingCore.mark_error_resolved(log_id, current_user.id, note)
+    except Exception:
+        ok = False
     if ok:
         flash(gettext("تم تحديث حالة الخطأ."), "success")
     else:
@@ -529,7 +533,8 @@ def clear_error_audit_logs():
     days = min(max(request.form.get("days", 90, type=int) or 90, 1), 3650)
     cutoff = datetime.now(UTC) - timedelta(days=days)
     try:
-        deleted = LoggingCore.clear_all_error_logs(cutoff=cutoff, actor_id=current_user.id)
+        with atomic_transaction("clear_all_error_logs"):
+            deleted = LoggingCore.clear_all_error_logs(cutoff=cutoff, actor_id=current_user.id)
         LoggingCore.log_audit(
             action="delete",
             table_name="error_audit_logs",

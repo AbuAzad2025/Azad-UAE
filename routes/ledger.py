@@ -260,7 +260,8 @@ def run_depreciation():
     tenant_id = require_active_tenant_id()
     year = request.form.get("year", type=int)
     month = request.form.get("month", type=int)
-    result = DepreciationService.run_monthly(tenant_id=tenant_id, period_year=year, period_month=month)
+    with atomic_transaction("depreciation_run_monthly"):
+        result = DepreciationService.run_monthly(tenant_id=tenant_id, period_year=year, period_month=month)
     if result["errors"]:
         flash(
             gettext(f"استهلاك: {result['posted']} أصل، أخطاء: {'; '.join(result['errors'][:3])}"),

@@ -246,7 +246,8 @@ def tenant_store_platform_toggle(store_id):
 
     disabled = request.form.get("platform_disabled") == "1"
     try:
-        StoreService.set_platform_disabled(store, disabled)
+        with atomic_transaction("set_platform_disabled"):
+            StoreService.set_platform_disabled(store, disabled)
         LoggingCore.log_audit(
             "platform_store_lock" if disabled else "platform_store_unlock",
             "tenant_stores",

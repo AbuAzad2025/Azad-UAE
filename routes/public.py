@@ -411,7 +411,8 @@ def donate_paypal_return():
         return redirect(url_for("public.donate_azad"))
     from services.donation_gl_service import DonationGLService
 
-    DonationGLService.complete_donation(donation, source="paypal_return", commit=True)
+    with atomic_transaction("complete_donation:paypal_return"):
+        DonationGLService.complete_donation(donation, source="paypal_return")
     return render_template(
         "public/donate_thanks.html",
         vault=_safe_vault_for_public(vault),
@@ -477,7 +478,8 @@ def donate_stripe_return():
         return redirect(url_for("public.donate_azad"))
     from services.donation_gl_service import DonationGLService
 
-    DonationGLService.complete_donation(donation, source="stripe_return", commit=True)
+    with atomic_transaction("complete_donation:stripe_return"):
+        DonationGLService.complete_donation(donation, source="stripe_return")
     return render_template(
         "public/donate_thanks.html",
         vault=_safe_vault_for_public(vault),

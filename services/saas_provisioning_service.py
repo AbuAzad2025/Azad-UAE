@@ -6,13 +6,11 @@ from __future__ import annotations
 
 import calendar
 import logging
-from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
 from flask_babel import gettext
 
 from extensions import db
-from utils.db_safety import atomic_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -196,24 +194,23 @@ def seed_packages() -> dict:
 
     created: list[str] = []
     unchanged: list[str] = []
-    with atomic_transaction("seed_packages"):
-        for spec in DEFAULT_PACKAGES:
-            if Package.query.filter_by(slug=spec["slug"]).first() is not None:
-                # Report it for compatibility, but never write to an
-                # owner-edited tier on a repeat run.
-                unchanged.append(spec["slug"])
-                continue
-            pkg = Package(slug=spec["slug"])
-            for key, value in spec.items():
-                if key == "price":
-                    from decimal import Decimal
+    for spec in DEFAULT_PACKAGES:
+        if Package.query.filter_by(slug=spec["slug"]).first() is not None:
+            # Report it for compatibility, but never write to an
+            # owner-edited tier on a repeat run.
+            unchanged.append(spec["slug"])
+            continue
+        pkg = Package(slug=spec["slug"])
+        for key, value in spec.items():
+            if key == "price":
+                from decimal import Decimal
 
-                    value = Decimal(str(value))
-                setattr(pkg, key, value)
-            pkg.is_active = True
-            db.session.add(pkg)
-            created.append(spec["slug"])
-        db.session.flush()
+                value = Decimal(str(value))
+            setattr(pkg, key, value)
+        pkg.is_active = True
+        db.session.add(pkg)
+        created.append(spec["slug"])
+    db.session.flush()
     logger.info("seed_packages: created=%s (existing packages untouched)", created)
     return {"created": created, "updated": unchanged}
 
@@ -232,7 +229,6 @@ class SaaSProvisioningService:
         purchase_id: int | None = None,
         require_purchase: bool = False,
         owner_override: bool = False,
-        commit: bool = False,
     ) -> dict:
         """Activate a package onto a tenant.
 
@@ -240,9 +236,8 @@ class SaaSProvisioningService:
         and package; a gateway-verified status is additionally required unless
         ``owner_override`` is passed by an owner acting through a route.
 
-        Flush-only by default: the caller (route, webhook or scheduler) owns the
-        commit boundary. A standalone caller may pass ``commit=True`` to get
-        exactly one boundary around this activation.
+        Flush-only: the caller (route, webhook or scheduler) owns the
+        commit boundary.
         """
         from models.package import Package, PackagePurchase
         from models.tenant import Tenant
@@ -329,11 +324,9 @@ class SaaSProvisioningService:
 
         package.apply_to_tenant(tenant)
 
-        # Default: flush only. The caller owns the boundary, so activation can
-        # never commit half of a larger operation. ``commit=True`` is the
-        # standalone entry point and opens exactly one boundary here.
-        with atomic_transaction("saas_provisioning_activate") if commit else nullcontext():
-            db.session.flush()
+        # Flush only: the caller owns the boundary, so activation can never
+        # commit half of a larger operation.
+        db.session.flush()
 
         logger.info(
             "Tenant %s activated with package %s (duration=%s, end=%s, trial=%s)",
@@ -362,15 +355,14 @@ class SaaSProvisioningService:
         }
 
     @staticmethod
-    def sync_tenant_package_flags(tenant_id: int, *, commit: bool = False) -> list[str]:
+    def sync_tenant_package_flags(tenant_id: int) -> list[str]:
         """Backfill a tenant's module flags *and limits* from its active Package.
 
         Safe for existing tenants: only columns with a real package counterpart
         are touched, and the flag the owner can override per tenant
         (allow_custom_integrations) is deliberately skipped. Idempotent.
 
-        Flush-only by default; pass ``commit=True`` only when this is the
-        standalone entry point (exactly one boundary is then opened here).
+        Flush-only: the caller owns the transaction boundary.
         """
         from models.package import TENANT_FLAG_COLUMNS, TENANT_LIMIT_COLUMNS, Package
         from models.tenant import Tenant
@@ -400,8 +392,7 @@ class SaaSProvisioningService:
                 setattr(tenant, col, value)
                 changed.append(col)
         if changed:
-            with atomic_transaction("sync_tenant_package_flags") if commit else nullcontext():
-                db.session.flush()
+            db.session.flush()
         return changed
 
     @staticmethod
@@ -464,8 +455,8 @@ class SaaSProvisioningService:
         return True
 
     @staticmethod
-    def activate_demo_tenant(tenant_id: int, *, commit: bool = False) -> dict:
-        """Activate the demo package; flush-only unless ``commit=True``."""
+    def activate_demo_tenant(tenant_id: int) -> dict:
+        """Activate the demo package; flush-only (the caller owns the boundary)."""
         from models.package import Package
 
         demo = Package.query.filter_by(slug="demo", is_active=True).first()
@@ -478,7 +469,6 @@ class SaaSProvisioningService:
             tenant_id=tenant_id,
             package_id=demo.id,
             duration_type="trial",
-            commit=commit,
         )
 
     @staticmethod

@@ -9,7 +9,6 @@ from flask_babel import gettext
 
 from extensions import db
 from models.store_payment_method import StorePaymentMethod
-from utils.db_safety import atomic_transaction
 from utils.tenanting import get_active_tenant_id
 
 DEFAULT_METHODS = (
@@ -86,27 +85,27 @@ class StorePaymentMethodService:
 
         if db.session.get(Tenant, tenant_id) is None:
             return
-        with atomic_transaction("ensure_payment_defaults"):
-            for item in DEFAULT_METHODS:
-                existing = StorePaymentMethod.query.filter_by(tenant_id=tenant_id, code=item["code"]).first()
-                if existing:
-                    continue
-                row = StorePaymentMethod(
-                    tenant_id=tenant_id,
-                    code=item["code"],
-                    name_ar=item["name_ar"],
-                    name_en=item["name_en"],
-                    description_ar=item.get("description_ar"),
-                    description_en=item.get("description_en"),
-                    icon=item.get("icon", "fas fa-money-bill-wave"),
-                    is_enabled=bool(item.get("is_enabled", False)),
-                    is_builtin=bool(item.get("is_builtin", False)),
-                    sort_order=item["sort_order"],
-                )
-                cfg = item.get("config") or {}
-                if cfg:
-                    row.set_config(cast(dict, cfg))
-                db.session.add(row)
+        for item in DEFAULT_METHODS:
+            existing = StorePaymentMethod.query.filter_by(tenant_id=tenant_id, code=item["code"]).first()
+            if existing:
+                continue
+            row = StorePaymentMethod(
+                tenant_id=tenant_id,
+                code=item["code"],
+                name_ar=item["name_ar"],
+                name_en=item["name_en"],
+                description_ar=item.get("description_ar"),
+                description_en=item.get("description_en"),
+                icon=item.get("icon", "fas fa-money-bill-wave"),
+                is_enabled=bool(item.get("is_enabled", False)),
+                is_builtin=bool(item.get("is_builtin", False)),
+                sort_order=item["sort_order"],
+            )
+            cfg = item.get("config") or {}
+            if cfg:
+                row.set_config(cast(dict, cfg))
+            db.session.add(row)
+        db.session.flush()
 
     @staticmethod
     def list_all(*, enabled_only=False, tenant_id: int | None = None):
@@ -152,8 +151,8 @@ class StorePaymentMethodService:
         method = db.session.get(StorePaymentMethod, int(method_id))
         if not method or method.tenant_id != tenant_id:
             raise ValueError(gettext("طريقة الدفع غير موجودة."))
-        with atomic_transaction("platform_disable_payment_method"):
-            method.platform_disabled = bool(disabled)
+        method.platform_disabled = bool(disabled)
+        db.session.flush()
         return method
 
     @staticmethod
@@ -164,8 +163,8 @@ class StorePaymentMethodService:
             raise ValueError(gettext("طريقة الدفع غير موجودة."))
         if enabled and getattr(method, "platform_disabled", False):
             raise ValueError(gettext("طريقة الدفع معطلة من المنصة ولا يمكن تفعيلها."))
-        with atomic_transaction("toggle_payment_method"):
-            method.is_enabled = bool(enabled)
+        method.is_enabled = bool(enabled)
+        db.session.flush()
         return method
 
     @staticmethod
@@ -180,33 +179,33 @@ class StorePaymentMethodService:
         if len(name_ar) < 2 and len(name_en) < 2:
             raise ValueError(gettext("الاسم بالعربية أو الإنجليزية مطلوب."))
 
-        with atomic_transaction("create_payment_method"):
-            method = StorePaymentMethod(
-                tenant_id=tenant_id,
-                code=code,
-                name_ar=name_ar or name_en,
-                name_en=name_en or name_ar,
-                description_ar=(data.get("description_ar") or "").strip() or None,
-                description_en=(data.get("description_en") or "").strip() or None,
-                icon=(data.get("icon") or "fas fa-money-bill-wave").strip(),
-                is_enabled=bool(data.get("is_enabled")),
-                is_builtin=False,
-                sort_order=int(data.get("sort_order") or 100),
-            )
-            config = {}
-            for key in (
-                "bank_name",
-                "iban",
-                "account_name",
-                "providers",
-                "instructions",
-            ):
-                val = (data.get(key) or "").strip()
-                if val:
-                    config[key] = val
-            if config:
-                method.set_config(config)
-            db.session.add(method)
+        method = StorePaymentMethod(
+            tenant_id=tenant_id,
+            code=code,
+            name_ar=name_ar or name_en,
+            name_en=name_en or name_ar,
+            description_ar=(data.get("description_ar") or "").strip() or None,
+            description_en=(data.get("description_en") or "").strip() or None,
+            icon=(data.get("icon") or "fas fa-money-bill-wave").strip(),
+            is_enabled=bool(data.get("is_enabled")),
+            is_builtin=False,
+            sort_order=int(data.get("sort_order") or 100),
+        )
+        config = {}
+        for key in (
+            "bank_name",
+            "iban",
+            "account_name",
+            "providers",
+            "instructions",
+        ):
+            val = (data.get(key) or "").strip()
+            if val:
+                config[key] = val
+        if config:
+            method.set_config(config)
+        db.session.add(method)
+        db.session.flush()
 
         return method
 
@@ -217,46 +216,46 @@ class StorePaymentMethodService:
         if not method or method.tenant_id != tenant_id:
             raise ValueError(gettext("طريقة الدفع غير موجودة."))
 
-        with atomic_transaction("update_payment_method"):
-            name_ar = (data.get("name_ar") or "").strip()
-            name_en = (data.get("name_en") or "").strip()
-            if name_ar:
-                method.name_ar = name_ar
-            if name_en:
-                method.name_en = name_en
-            method.description_ar = (data.get("description_ar") or "").strip() or None
-            method.description_en = (data.get("description_en") or "").strip() or None
-            if data.get("icon"):
-                method.icon = data["icon"].strip()
-            method.is_enabled = bool(data.get("is_enabled"))
-            method.sort_order = int(data.get("sort_order") or method.sort_order or 100)
+        name_ar = (data.get("name_ar") or "").strip()
+        name_en = (data.get("name_en") or "").strip()
+        if name_ar:
+            method.name_ar = name_ar
+        if name_en:
+            method.name_en = name_en
+        method.description_ar = (data.get("description_ar") or "").strip() or None
+        method.description_en = (data.get("description_en") or "").strip() or None
+        if data.get("icon"):
+            method.icon = data["icon"].strip()
+        method.is_enabled = bool(data.get("is_enabled"))
+        method.sort_order = int(data.get("sort_order") or method.sort_order or 100)
 
-            if not method.is_builtin and data.get("code"):
-                new_code = StorePaymentMethod.normalize_code(data["code"])
-                clash = StorePaymentMethod.query.filter(
-                    StorePaymentMethod.tenant_id == tenant_id,
-                    StorePaymentMethod.code == new_code,
-                    StorePaymentMethod.id != method.id,
-                ).first()
-                if clash:
-                    raise ValueError(gettext("رمز طريقة الدفع مستخدم مسبقاً."))
-                method.code = new_code
+        if not method.is_builtin and data.get("code"):
+            new_code = StorePaymentMethod.normalize_code(data["code"])
+            clash = StorePaymentMethod.query.filter(
+                StorePaymentMethod.tenant_id == tenant_id,
+                StorePaymentMethod.code == new_code,
+                StorePaymentMethod.id != method.id,
+            ).first()
+            if clash:
+                raise ValueError(gettext("رمز طريقة الدفع مستخدم مسبقاً."))
+            method.code = new_code
 
-            cfg = method.get_config()
-            for key in (
-                "bank_name",
-                "iban",
-                "account_name",
-                "providers",
-                "instructions",
-            ):
-                if key in data:
-                    val = (data.get(key) or "").strip()
-                    if val:
-                        cfg[key] = val
-                    elif key in cfg:
-                        cfg.pop(key, None)
-            method.set_config(cfg)
+        cfg = method.get_config()
+        for key in (
+            "bank_name",
+            "iban",
+            "account_name",
+            "providers",
+            "instructions",
+        ):
+            if key in data:
+                val = (data.get(key) or "").strip()
+                if val:
+                    cfg[key] = val
+                elif key in cfg:
+                    cfg.pop(key, None)
+        method.set_config(cfg)
+        db.session.flush()
 
         return method
 
@@ -268,8 +267,8 @@ class StorePaymentMethodService:
             raise ValueError(gettext("طريقة الدفع غير موجودة."))
         if method.is_builtin:
             raise ValueError(gettext("لا يمكن حذف طرق الدفع الأساسية — يمكن إيقافها فقط."))
-        with atomic_transaction("delete_payment_method"):
-            db.session.delete(method)
+        db.session.delete(method)
+        db.session.flush()
 
     @staticmethod
     def format_checkout_instructions(method: StorePaymentMethod, lang="ar") -> str:

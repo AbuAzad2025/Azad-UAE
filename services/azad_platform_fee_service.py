@@ -14,7 +14,6 @@ from models.payment_vault import PaymentTransaction, PaymentVault
 from services.gl_posting import post_or_fail
 from services.gl_service import GLService
 from utils.currency_utils import resolve_tenant_base_currency
-from utils.db_safety import atomic_transaction
 from utils.gl_reference_types import GLRef
 from utils.tax_settings import _resolve_main_branch
 
@@ -355,8 +354,7 @@ class AzadPlatformFeeService:
             )
             for fee in fees:
                 AzadPlatformFeeService._conditional_status_update(fee, "accrued", {"status": "settled"})
-            with atomic_transaction("settle_platform_fees"):
-                db.session.flush()
+            db.session.flush()
             results.append(
                 {
                     "tenant_id": tid,
@@ -485,7 +483,7 @@ class AzadPlatformFeeService:
         # an autoflush (relationship append, conditional fee updates) must stay
         # inside without_tenant_scope, otherwise the write guard stamps the
         # active tenant onto the receipt and breaks the tenant/vault FK.
-        with without_tenant_scope(), atomic_transaction("confirm_settlement_paid"):
+        with without_tenant_scope():
             vault.transactions.append(txn)
             for fee in fees:
                 AzadPlatformFeeService._conditional_status_update(

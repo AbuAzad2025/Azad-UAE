@@ -5,9 +5,8 @@ from flask import current_app
 from flask_babel import gettext
 from flask_mail import Message
 
-from extensions import mail
+from extensions import db, mail
 from models.integration_settings import IntegrationSettings
-from utils.db_safety import atomic_transaction
 
 
 class IntegrationService:
@@ -166,11 +165,11 @@ class IntegrationService:
 
     @staticmethod
     def _record_test_result(integration, ok, message):
-        """تسجيل نتيجة الاختبار في السجل — كتابة واحدة ذرية."""
-        with atomic_transaction(f"integration_test_{integration.service_name}"):
-            integration.last_tested_at = datetime.now(UTC)
-            integration.last_test_status = "success" if ok else "failed"
-            integration.last_test_message = message
+        """تسجيل نتيجة الاختبار في السجل — flush فقط؛ المسار يملك الحد."""
+        integration.last_tested_at = datetime.now(UTC)
+        integration.last_test_status = "success" if ok else "failed"
+        integration.last_test_message = message
+        db.session.flush()
 
     @staticmethod
     def test_email():

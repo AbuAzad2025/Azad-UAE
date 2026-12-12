@@ -43,8 +43,6 @@ from urllib.parse import urlparse
 from flask import current_app, g, has_request_context
 from flask_babel import gettext
 
-from utils.db_safety import atomic_transaction
-
 try:
     from colorama import Fore, Style
     from colorama import init as colorama_init
@@ -1328,23 +1326,27 @@ class LoggingCore:
 
     @classmethod
     def mark_error_resolved(cls, log_id: int, user_id: int, note: str = "") -> bool:
+        from extensions import db
         from models.error_audit_log import ErrorAuditLog
 
+        # Flush-only: the owner route owns the transaction boundary. Failures
+        # propagate so its rollback discards the partial update instead of a
+        # caught exception letting the boundary commit it.
         try:
-            with atomic_transaction("mark_error_resolved"):
-                log = ErrorAuditLog.query.filter_by(id=log_id).first()
-                if not log:
-                    # The route must not report success for an id that does not
-                    # exist (and no audit row should claim a resolution).
-                    return False
-                log.is_resolved = True
-                log.resolved_at = datetime.now(UTC)
-                log.resolved_by = user_id
-                log.resolution_note = note[:500]
+            log = ErrorAuditLog.query.filter_by(id=log_id).first()
+            if not log:
+                # The route must not report success for an id that does not
+                # exist (and no audit row should claim a resolution).
+                return False
+            log.is_resolved = True
+            log.resolved_at = datetime.now(UTC)
+            log.resolved_by = user_id
+            log.resolution_note = note[:500]
+            db.session.flush()
             return True
         except Exception:
             logger.exception("Error log resolve failed")
-            return False
+            raise
 
     @classmethod
     def clear_all_error_logs(cls, *, cutoff=None, actor_id: int | None = None) -> int:
@@ -1353,29 +1355,31 @@ class LoggingCore:
         ``cutoff`` is required by the owner route: an unbounded wipe of the
         whole error history is no longer possible from the UI.
         """
+        from extensions import db
         from models.error_audit_log import ErrorAuditLog
 
+        # Flush-only: the owner route owns the transaction boundary.
         try:
-            with atomic_transaction("clear_all_error_logs"):
-                query = ErrorAuditLog.query
-                if cutoff is not None:
-                    query = query.filter(ErrorAuditLog.created_at < cutoff)
-                sample_ids = [row[0] for row in query.with_entities(ErrorAuditLog.id).limit(50).all()]
-                deleted = query.delete(synchronize_session=False)
-                if deleted:
-                    cls.log_audit(
-                        action="purge_error_logs",
-                        table_name="error_audit_logs",
-                        record_id=None,
-                        changes={
-                            "deleted": int(deleted),
-                            "cutoff": (cutoff.isoformat() if hasattr(cutoff, "isoformat") else None),
-                            "sample_ids": sample_ids,
-                            "actor_id": actor_id,
-                            "purged_at": datetime.now(UTC).isoformat(),
-                        },
-                        severity="high",
-                    )
+            query = ErrorAuditLog.query
+            if cutoff is not None:
+                query = query.filter(ErrorAuditLog.created_at < cutoff)
+            sample_ids = [row[0] for row in query.with_entities(ErrorAuditLog.id).limit(50).all()]
+            deleted = query.delete(synchronize_session=False)
+            if deleted:
+                cls.log_audit(
+                    action="purge_error_logs",
+                    table_name="error_audit_logs",
+                    record_id=None,
+                    changes={
+                        "deleted": int(deleted),
+                        "cutoff": (cutoff.isoformat() if hasattr(cutoff, "isoformat") else None),
+                        "sample_ids": sample_ids,
+                        "actor_id": actor_id,
+                        "purged_at": datetime.now(UTC).isoformat(),
+                    },
+                    severity="high",
+                )
+            db.session.flush()
             return deleted
         except Exception:
             logger.exception("Clear all error logs failed")

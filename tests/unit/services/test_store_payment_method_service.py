@@ -86,8 +86,8 @@ class TestEnsureDefaults:
         assert recreated_bank is not None
         assert recreated_bank.get_config().get("iban") == ""
 
-    def test_commit_failure_rolls_back(self, db_session, mocker):
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("db fail"))
+    def test_flush_failure_propagates(self, db_session, mocker):
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("db fail"))
         with pytest.raises(RuntimeError, match="db fail"):
             StorePaymentMethodService.ensure_defaults(tenant_id=_TID)
 
@@ -182,9 +182,9 @@ class TestToggleEnabled:
         updated = StorePaymentMethodService.toggle_enabled(row.id, True, tenant_id=_TID)
         assert updated.is_enabled is True
 
-    def test_commit_failure_raises(self, db_session, mocker):
+    def test_flush_failure_raises(self, db_session, mocker):
         row = _custom(db_session)
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("commit fail"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("commit fail"))
         with pytest.raises(RuntimeError, match="commit fail"):
             StorePaymentMethodService.toggle_enabled(row.id, False, tenant_id=_TID)
 
@@ -218,8 +218,8 @@ class TestCreateMethod:
         assert method.get_config()["bank_name"] == "Test Bank"
         assert method.is_builtin is False
 
-    def test_commit_failure_raises(self, mocker):
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("create fail"))
+    def test_flush_failure_raises(self, mocker):
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("create fail"))
         with pytest.raises(RuntimeError, match="create fail"):
             StorePaymentMethodService.create_method(
                 {
@@ -288,9 +288,9 @@ class TestUpdateMethod:
         assert "providers" not in cfg
         assert cfg["instructions"] == "Updated"
 
-    def test_commit_failure_raises(self, db_session, mocker):
+    def test_flush_failure_raises(self, db_session, mocker):
         row = _custom(db_session)
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("update fail"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("update fail"))
         with pytest.raises(RuntimeError, match="update fail"):
             StorePaymentMethodService.update_method(row.id, {"name_ar": "x"}, tenant_id=_TID)
 
@@ -312,9 +312,9 @@ class TestDeleteMethod:
         StorePaymentMethodService.delete_method(method_id, tenant_id=_TID)
         assert db.session.get(StorePaymentMethod, method_id) is None
 
-    def test_commit_failure_raises(self, db_session, mocker):
+    def test_flush_failure_raises(self, db_session, mocker):
         row = _custom(db_session)
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("delete fail"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("delete fail"))
         with pytest.raises(RuntimeError, match="delete fail"):
             StorePaymentMethodService.delete_method(row.id, tenant_id=_TID)
 

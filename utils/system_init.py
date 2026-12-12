@@ -724,7 +724,8 @@ def _ensure_core_data():
     try:
         from services.store_payment_method_service import StorePaymentMethodService
 
-        StorePaymentMethodService.ensure_defaults()
+        with atomic_transaction("ensure_payment_defaults"):
+            StorePaymentMethodService.ensure_defaults()
     except Exception as e:
         current_app.logger.warning(f"SystemInit: store payment methods seed skipped: {e}")
 

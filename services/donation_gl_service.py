@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -16,7 +15,6 @@ from models.payment_vault import PaymentTransaction, PaymentVault
 from services.exchange_rate_service import ExchangeRateService
 from services.gl_posting import post_or_fail
 from services.gl_service import GLService
-from utils.db_safety import atomic_transaction
 from utils.gl_reference_types import GLRef
 
 _BASE_QUANTUM = Decimal("0.001")
@@ -89,15 +87,13 @@ class DonationGLService:
         source: str = "manual",
         *,
         owner_override: bool = False,
-        commit: bool = False,
     ) -> bool:
         """Complete a settled donation once: status, GL and platform receipt.
 
-        Flush-only by default: the caller (route, webhook or auto-approval
-        batch) owns the commit boundary. ``commit=True`` is the standalone
-        entry point and opens exactly one boundary around all three effects.
-        The gateway was already verified by the caller *before* entering this
-        method — no external call is ever made while the transaction is open.
+        Flush-only: the caller (route, webhook or auto-approval batch) owns
+        the commit boundary around all three effects. The gateway was
+        already verified by the caller *before* entering this method — no
+        external call is ever made while the transaction is open.
         Idempotency is twofold: ``gl_posted`` guards the tenant GL leg and the
         deterministic vault transaction id / GL idempotency key guard the
         other two.
@@ -121,43 +117,40 @@ class DonationGLService:
                 db.session.flush()
             return True
 
-        # Default: flush only into the caller's transaction. A standalone
-        # caller asks for exactly one boundary here.
-        with atomic_transaction(f"complete_donation:{source}") if commit else nullcontext():
-            if getattr(donation, "status", None) != "completed":
-                donation.status = "completed"
-            if getattr(donation, "completed_at", None) is None:
-                donation.completed_at = datetime.now(UTC)
-            db.session.flush()
+        if getattr(donation, "status", None) != "completed":
+            donation.status = "completed"
+        if getattr(donation, "completed_at", None) is None:
+            donation.completed_at = datetime.now(UTC)
+        db.session.flush()
 
-            if tenant_id is not None:
-                posted = DonationGLService._post_completed_donation_rows(
-                    donation,
-                    idempotency_key=DonationGLService._completion_idempotency_key(donation),
+        if tenant_id is not None:
+            posted = DonationGLService._post_completed_donation_rows(
+                donation,
+                idempotency_key=DonationGLService._completion_idempotency_key(donation),
+            )
+            if not posted:
+                current_app.logger.error(
+                    "Donation #%s completed without a GL entry (no verifiable rate?)", donation.id
                 )
-                if not posted:
-                    current_app.logger.error(
-                        "Donation #%s completed without a GL entry (no verifiable rate?)", donation.id
-                    )
-            else:
-                # Platform (tenant-less) money is recognised in the platform
-                # ledger. A platform tenant id is optional: without one there
-                # is no chart to post into, so only the vault receipt is kept.
-                DonationGLService._post_platform_donation_revenue(donation, amount)
-                try:
-                    DonationGLService._platform_receipt_rows(
-                        donation,
-                        is_verified=bool(owner_override) or source in _TRUSTED_COMPLETION_SOURCES,
-                    )
-                except ValueError as exc:
-                    # A gateway can report a settled donation before the owner
-                    # has created the platform vault. The money is still real:
-                    # keep the completion and log the missing evidence trail.
-                    if "Platform vault does not exist" not in str(exc):
-                        raise
-                    current_app.logger.warning(
-                        "Donation #%s completed without vault evidence: %s", getattr(donation, "id", None), exc
-                    )
+        else:
+            # Platform (tenant-less) money is recognised in the platform
+            # ledger. A platform tenant id is optional: without one there
+            # is no chart to post into, so only the vault receipt is kept.
+            DonationGLService._post_platform_donation_revenue(donation, amount)
+            try:
+                DonationGLService._platform_receipt_rows(
+                    donation,
+                    is_verified=bool(owner_override) or source in _TRUSTED_COMPLETION_SOURCES,
+                )
+            except ValueError as exc:
+                # A gateway can report a settled donation before the owner
+                # has created the platform vault. The money is still real:
+                # keep the completion and log the missing evidence trail.
+                if "Platform vault does not exist" not in str(exc):
+                    raise
+                current_app.logger.warning(
+                    "Donation #%s completed without vault evidence: %s", getattr(donation, "id", None), exc
+                )
 
         current_app.logger.info("Donation #%s completed via %s", getattr(donation, "id", None), source)
         return True

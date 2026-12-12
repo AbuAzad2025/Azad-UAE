@@ -125,15 +125,19 @@ def test_empty_asset_set_returns_zero_summary(monkeypatch):
     assert out == {"posted": 0, "skipped": 0, "errors": []}
 
 
-def test_flush_inside_atomic_transaction_called_once(monkeypatch):
+def test_flush_only_called_once_and_no_service_boundary(monkeypatch):
+    # Flush-only service: the ledger route owns the boundary now, so the
+    # service must flush exactly once and never open atomic_transaction.
+    import utils.db_safety as db_safety
+
     calls = []
-    real_atomic = dep_mod.atomic_transaction
+    real_atomic = db_safety.atomic_transaction
 
     def spy(description="unnamed"):
         calls.append(description)
         return real_atomic(description)
 
-    monkeypatch.setattr(dep_mod, "atomic_transaction", spy)
+    monkeypatch.setattr(db_safety, "atomic_transaction", spy)
     flush_calls = []
 
     def flush_spy():
@@ -143,5 +147,5 @@ def test_flush_inside_atomic_transaction_called_once(monkeypatch):
     monkeypatch.setattr(dep_mod.db.session, "flush", flush_spy)
     _install(monkeypatch, [])
     dep_mod.DepreciationService.run_monthly(None)
-    assert calls == ["depreciation_run_monthly"]
+    assert calls == []
     assert len(flush_calls) == 1

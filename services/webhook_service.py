@@ -13,7 +13,7 @@ from sqlalchemy import or_
 from extensions import db
 from models import Donation, PackagePurchase
 from services.notification_service import NotificationService
-from utils.db_safety import atomic_transaction, release_session
+from utils.db_safety import release_session
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,7 @@ class WebhookService:
 
             logger.info("NOWPayments webhook received: %s - %s", payment_id, payment_status)
 
+            # Handlers are flush-only; the route owns the boundary.
             if order_id.startswith("PURCHASE_"):
                 return WebhookService._process_purchase_webhook(data)
             if order_id.startswith("DONATION_"):
@@ -84,7 +85,7 @@ class WebhookService:
             return {"success": False, "error": "Unknown order type"}
 
         except Exception as exc:
-            # Each handler owns a boundary that rolls back its own work, but a
+            # The route owns the boundary that rolls back this work, but a
             # statement that failed *before* a boundary was reached can leave
             # the shared session aborted. Clear it here so the next webhook on
             # this session cannot surface as PendingRollbackError, and keep the
@@ -105,53 +106,52 @@ class WebhookService:
             logger.warning("Purchase not found for payment_id: %s", payment_id)
             return {"success": False, "error": "Purchase not found"}
 
-        # One boundary covers the whole handler: the signed status stamp, the
-        # status flip, provisioning, the notification and the replay
-        # short-circuit. The stamp must be inside it, because an idempotent
-        # replay returns before the old trailing boundary and would otherwise
+        # Flush-only: the route's boundary covers the whole handler —
+        # the signed status stamp, the status flip, provisioning, the
+        # notification and the replay short-circuit. The stamp must be inside
+        # it, because an idempotent replay returns early and would otherwise
         # leave the stored gateway status older than the verified IPN.
-        with atomic_transaction("webhook_process_purchase"):
-            # The payload is signature-verified by the route: its status is the
-            # only trustworthy evidence of settlement for this purchase.
-            _stamp_purchase_gateway_status(purchase, payment_status, normalized_status)
-            db.session.flush()
+        # The payload is signature-verified by the route: its status is the
+        # only trustworthy evidence of settlement for this purchase.
+        _stamp_purchase_gateway_status(purchase, payment_status, normalized_status)
+        db.session.flush()
 
-            if (
-                payment_status == "finished"
-                and purchase.payment_status == "completed"
-                and purchase.activation_status == "activated"
-            ):
-                logger.info("Purchase %s already activated and provisioned (idempotent)", purchase.id)
-                return {
-                    "success": True,
-                    "message": "Purchase already activated (idempotent)",
-                }
+        if (
+            payment_status == "finished"
+            and purchase.payment_status == "completed"
+            and purchase.activation_status == "activated"
+        ):
+            logger.info("Purchase %s already activated and provisioned (idempotent)", purchase.id)
+            return {
+                "success": True,
+                "message": "Purchase already activated (idempotent)",
+            }
 
-            if payment_status == "finished":
-                purchase.payment_status = "completed"
-                purchase.activation_status = "activated"
-                if purchase.activation_date is None:
-                    purchase.activation_date = datetime.now(UTC)
+        if payment_status == "finished":
+            purchase.payment_status = "completed"
+            purchase.activation_status = "activated"
+            if purchase.activation_date is None:
+                purchase.activation_date = datetime.now(UTC)
 
-                # Provisioning sets subscription_start/end and the package
-                # limits; flipping the purchase status alone never activated
-                # the tenant. commit=False leaves this handler's boundary as
-                # the only commit, so a partial failure cannot strand a
-                # provisioned tenant next to an unactivated purchase.
-                WebhookService._provision_purchase(purchase, source="webhook")
+            # Provisioning sets subscription_start/end and the package
+            # limits; flipping the purchase status alone never activated
+            # the tenant. The route's boundary is the only commit,
+            # so a partial failure cannot strand a provisioned tenant
+            # next to an unactivated purchase.
+            WebhookService._provision_purchase(purchase, source="webhook")
 
-                NotificationService.notify_purchase_activated(
-                    purchase.package.name_ar if purchase.package else "N/A",
-                    purchase.customer_name,
-                )
+            NotificationService.notify_purchase_activated(
+                purchase.package.name_ar if purchase.package else "N/A",
+                purchase.customer_name,
+            )
 
-                logger.info("Purchase %s completed and activated", purchase.id)
+            logger.info("Purchase %s completed and activated", purchase.id)
 
-            elif normalized_status == "failed":
-                purchase.payment_status = "failed"
-                logger.warning("Purchase %s failed", purchase.id)
+        elif normalized_status == "failed":
+            purchase.payment_status = "failed"
+            logger.warning("Purchase %s failed", purchase.id)
 
-            db.session.flush()
+        db.session.flush()
 
         return {"success": True, "message": f"Purchase updated to {payment_status}"}
 
@@ -177,7 +177,6 @@ class WebhookService:
                 package_id=int(package_id),
                 duration_type=str(duration_type),
                 purchase_id=int(purchase.id),
-                commit=False,
             )
             return True
         except Exception:
@@ -203,40 +202,39 @@ class WebhookService:
             logger.warning("Donation not found for payment_id: %s", payment_id)
             return {"success": False, "error": "Donation not found"}
 
-        # One boundary for every path, including the replay short-circuit. The
-        # signed status is stamped inside it so a completed replay can never
-        # return with a stale gateway_status still in the session.
-        with atomic_transaction("webhook_process_donation"):
-            # Signed payload: stamp it before any status decision, including on
-            # a replay, so the stored gateway state can never be older than the
-            # IPN.
-            donation.gateway_status = normalized_status
-            db.session.flush()
+        # Flush-only under the route's boundary, including the replay
+        # short-circuit: the signed status is stamped inside it so a completed
+        # replay can never return with a stale gateway_status still in the
+        # session.
+        # Signed payload: stamp it before any status decision, including on
+        # a replay, so the stored gateway state can never be older than the
+        # IPN.
+        donation.gateway_status = normalized_status
+        db.session.flush()
 
-            if normalized_status == "completed" and donation.status == "completed":
-                return {
-                    "success": True,
-                    "message": "Donation already completed (idempotent)",
-                }
+        if normalized_status == "completed" and donation.status == "completed":
+            return {
+                "success": True,
+                "message": "Donation already completed (idempotent)",
+            }
 
-            if normalized_status == "completed":
-                # complete_donation() opens its own boundary; nested boundaries
-                # are SAVEPOINTs, so the single outer commit still owns this.
-                DonationGLService.complete_donation(donation, source="webhook")
+        if normalized_status == "completed":
+            # complete_donation is flush-only; the route's boundary owns it.
+            DonationGLService.complete_donation(donation, source="webhook")
 
-                NotificationService.notify_payment_received(
-                    float(donation.amount_usd),
-                    donation.donor_name or gettext("مجهول"),
-                    donation.payment_method,
-                )
+            NotificationService.notify_payment_received(
+                float(donation.amount_usd),
+                donation.donor_name or gettext("مجهول"),
+                donation.payment_method,
+            )
 
-                logger.info("Donation %s completed", donation.id)
+            logger.info("Donation %s completed", donation.id)
 
-            elif normalized_status == "failed":
-                donation.status = "failed"
-                logger.warning("Donation %s failed", donation.id)
+        elif normalized_status == "failed":
+            donation.status = "failed"
+            logger.warning("Donation %s failed", donation.id)
 
-            db.session.flush()
+        db.session.flush()
 
         return {"success": True, "message": f"Donation updated to {payment_status}"}
 
@@ -273,8 +271,7 @@ class WebhookService:
                 sale,
                 gateway_reference=payment_id or getattr(sale, "checkout_gateway_ref", None),
             )
-            with atomic_transaction("webhook_process_store_order"):
-                db.session.flush()
+            db.session.flush()
 
             return {
                 "success": True,
@@ -284,15 +281,13 @@ class WebhookService:
         if payment_status == "finished":
             if sale.status != "confirmed":  # pragma: no cover - finished+confirmed returns above
                 try:
-                    with atomic_transaction("webhook_confirm_store_order"):
-                        StoreOrderService.confirm_order(sale, mark_paid=True)
+                    StoreOrderService.confirm_order(sale, mark_paid=True)
                 except ValueError as exc:
                     logger.warning("Store order confirm skipped: %s", exc)
             logger.info("Store order %s paid via gateway", sale.sale_number)
         elif payment_status in ("failed", "expired", "refunded"):
             if sale.status == "pending":
-                with atomic_transaction("webhook_cancel_store_order"):
-                    StoreOrderService.cancel_order(sale)
+                StoreOrderService.cancel_order(sale)
             logger.warning("Store order %s payment %s", sale.sale_number, payment_status)
 
         return {"success": True, "message": f"Store order updated to {payment_status}"}

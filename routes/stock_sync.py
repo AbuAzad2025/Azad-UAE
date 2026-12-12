@@ -11,6 +11,7 @@ from flask import Blueprint, request
 from extensions import csrf
 from services.stock_sync_service import StockSyncService
 from utils.api_response import error_response, success_response
+from utils.db_safety import atomic_transaction
 from utils.decorators import api_key_required
 
 stock_sync_bp = Blueprint("stock_sync", __name__, url_prefix="/api/v2/stock")
@@ -25,7 +26,8 @@ def sync_stock():
         return error_response(message="Empty payload", status_code=400)
 
     try:
-        result = StockSyncService.process_sync_payload(data)
+        with atomic_transaction("external_pos_stock_sync"):
+            result = StockSyncService.process_sync_payload(data)
     except ValueError as exc:
         return error_response(message=str(exc), status_code=422)
     except Exception:

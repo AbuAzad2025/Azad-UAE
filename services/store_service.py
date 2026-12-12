@@ -15,7 +15,6 @@ from models import Branch, Product, Tenant, TenantStore, Warehouse
 from models.system_settings import SystemSettings
 from services.store_pricing_service import StorePricingService
 from utils.branching import get_accessible_warehouses, get_branch_stock_map
-from utils.db_safety import atomic_transaction
 from utils.tenanting import require_active_tenant_id
 
 
@@ -260,12 +259,9 @@ class StoreService:
 
     @staticmethod
     def set_stores_globally_enabled(enabled: bool):
-        from utils.db_safety import atomic_transaction
-
-        with atomic_transaction("set_stores_globally_enabled"):
-            settings = SystemSettings.get_current()
-            settings.enable_ecommerce = bool(enabled)
-            db.session.flush()
+        settings = SystemSettings.get_current()
+        settings.enable_ecommerce = bool(enabled)
+        db.session.flush()
 
     @staticmethod
     def is_platform_locked(store: TenantStore | None) -> bool:
@@ -280,8 +276,8 @@ class StoreService:
     @staticmethod
     def set_platform_disabled(store: TenantStore, disabled: bool):
         """Platform-owner only: hard force-OFF lock. Tenant cannot re-enable while locked."""
-        with atomic_transaction("set_platform_disabled"):
-            store.platform_disabled = bool(disabled)
+        store.platform_disabled = bool(disabled)
+        db.session.flush()
         return store
 
     @staticmethod

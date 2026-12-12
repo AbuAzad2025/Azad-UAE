@@ -6,7 +6,6 @@ from flask_login import current_user
 
 from extensions import db
 from models import ArchivedRecord
-from utils.db_safety import atomic_transaction
 
 
 class ArchiveService:
@@ -146,8 +145,7 @@ class ArchiveService:
             db.session.delete(archive)
             count += 1
 
-        with atomic_transaction("cleanup_old_archives"):
-            db.session.flush()
+        db.session.flush()
 
         current_app.logger.info(f"Cleaned up {count} old archives")
 

@@ -2096,7 +2096,10 @@ def confirm_platform_fees():
     try:
         from services.azad_platform_fee_service import AzadPlatformFeeService
 
-        result = AzadPlatformFeeService.confirm_settlement_paid(fee_ids, confirmed_by=getattr(current_user, "id", None))
+        with atomic_transaction("confirm_settlement_paid"):
+            result = AzadPlatformFeeService.confirm_settlement_paid(
+                fee_ids, confirmed_by=getattr(current_user, "id", None)
+            )
         PaymentLog.log_action(
             vault_id=vault.id,
             action="platform_fees_collected",
@@ -2385,7 +2388,8 @@ def nowpayments_webhook():
         except WebhookDedupUnavailable:
             return error_response(message="Webhook deduplication unavailable", status_code=503)
 
-        result = WebhookService.process_nowpayments_webhook(data)
+        with atomic_transaction("nowpayments_webhook"):
+            result = WebhookService.process_nowpayments_webhook(data)
 
         success = bool(result.get("success"))
         if success:
@@ -2401,8 +2405,8 @@ def nowpayments_webhook():
 
         if vault:
             # log_action() is flush-only; without an owning boundary the audit
-            # row is dropped at teardown. The service boundary has already
-            # closed by this point, so the route owns this one.
+            # row is dropped at teardown. The processing boundary above has
+            # already closed by this point, so the route owns this one.
             with atomic_transaction("webhook_log_nowpayments"):
                 PaymentLog.log_action(
                     vault_id=vault.id,

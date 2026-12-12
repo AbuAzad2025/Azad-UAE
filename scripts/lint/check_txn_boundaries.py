@@ -55,6 +55,15 @@ ENTRY_POINT_ALLOWLIST = {
     # boot path; its HTTP caller nests it as a savepoint, so this is the only
     # place that owns the commit for direct invocations.
     "maintenance_service.py",
+    # In-process scheduler started by app.factory: approve_pending_* batches
+    # run on a background thread with no route above them, so
+    # _approval_boundary is the batch's commit unit by design (the helpers it
+    # calls are flush-only inside it).
+    "auto_approval_service.py",
+    # Tenant chart provisioning is a standalone entry operation (tenant
+    # onboarding helper + tests): one atomic unit per tenant, with per-mapping
+    # failures collected into the result instead of aborting the chart.
+    "gl_provisioning_service.py",
 }
 
 COMMIT_ROLLBACK_CALLS = {"commit", "rollback"}

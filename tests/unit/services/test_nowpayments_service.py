@@ -164,9 +164,9 @@ class TestCreatePayment:
         result = svc.create_payment(amount=10)
         assert result["success"] is False
 
-    def test_db_commit_failure_returns_error(self, svc, mocker):
+    def test_db_flush_failure_returns_error(self, svc, mocker):
         mocker.patch("services.nowpayments_service.requests.post", side_effect=_ok_post())
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("db fail"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("db fail"))
 
         result = svc.create_payment(amount=10)
         assert result["success"] is False
@@ -376,30 +376,29 @@ class TestProcessPaymentCallback:
         db_session.refresh(d)
         assert d.status == "pending"
 
-    def test_commit_failure_returns_false(self, svc, db_session, mocker):
+    def test_flush_failure_propagates_for_route_rollback(self, svc, db_session, mocker):
+        # Flush-only service: a DB failure propagates so the callback route's
+        # boundary rolls the whole processing back instead of committing a
+        # half-processed callback.
         self._donation(db_session, payment_id="np-db-fail")
-        mocker.patch.object(db.session, "commit", side_effect=RuntimeError("commit fail"))
+        mocker.patch.object(db.session, "flush", side_effect=RuntimeError("commit fail"))
 
-        assert (
+        with pytest.raises(RuntimeError, match="commit fail"):
             svc.process_payment_callback(
                 {
                     "payment_id": "np-db-fail",
                     "payment_status": "finished",
                 }
             )
-            is False
-        )
 
-    def test_unexpected_exception_returns_false(self, svc, mocker):
+    def test_unexpected_exception_propagates(self, svc, mocker):
         mock_q = mocker.MagicMock()
         mock_q.filter.side_effect = RuntimeError("q")
         mocker.patch("services.nowpayments_service.Donation.query", mock_q)
-        assert (
+        with pytest.raises(RuntimeError, match="q"):
             svc.process_payment_callback(
                 {
                     "payment_id": "x",
                     "payment_status": "finished",
                 }
             )
-            is False
-        )

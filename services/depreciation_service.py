@@ -8,7 +8,6 @@ from flask_babel import gettext
 
 from extensions import db
 from models.fixed_asset import FixedAsset
-from utils.db_safety import atomic_transaction
 
 
 class DepreciationService:
@@ -45,7 +44,6 @@ class DepreciationService:
             except Exception as exc:
                 errors.append(f"{asset.asset_number}: {exc}")
 
-        with atomic_transaction("depreciation_run_monthly"):
-            db.session.flush()
+        db.session.flush()
 
         return {"posted": posted, "skipped": skipped, "errors": errors}

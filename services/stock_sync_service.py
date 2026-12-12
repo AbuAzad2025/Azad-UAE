@@ -21,7 +21,6 @@ from typing import Any
 from extensions import db
 from models import Product, SyncBatch, Warehouse
 from services.stock_service import StockService
-from utils.db_safety import atomic_transaction
 from utils.tenanting import tenant_query
 
 
@@ -182,89 +181,88 @@ class StockSyncService:
         # Resolve the whole lookup set once instead of per movement (N+1).
         products_by_key, warehouses_by_code, default_warehouse = _prefetch_lookups(movements_data, tenant_id)
 
-        with atomic_transaction("external_pos_stock_sync"):
-            # Re-check idempotency inside the transaction to close the race.
-            existing = tenant_query(SyncBatch).filter_by(idempotency_key=idempotency_key).first()
-            if existing:
-                return {
-                    "ok": True,
-                    "batch_id": existing.id,
-                    "status": existing.status,
-                    "cached": True,
-                    "movements": [],
-                }
+        # Re-check idempotency inside the transaction to close the race.
+        existing = tenant_query(SyncBatch).filter_by(idempotency_key=idempotency_key).first()
+        if existing:
+            return {
+                "ok": True,
+                "batch_id": existing.id,
+                "status": existing.status,
+                "cached": True,
+                "movements": [],
+            }
 
-            batch = SyncBatch(
-                tenant_id=tenant_id,
-                idempotency_key=idempotency_key,
-                status="pending",
-                payload_hash=phash,
+        batch = SyncBatch(
+            tenant_id=tenant_id,
+            idempotency_key=idempotency_key,
+            status="pending",
+            payload_hash=phash,
+        )
+        db.session.add(batch)
+        db.session.flush()
+
+        for idx, mv in enumerate(movements_data):
+            sku = mv.get("sku") or mv.get("barcode")
+            barcode = mv.get("barcode")
+            warehouse_code = mv.get("warehouse_code")
+            quantity = mv.get("quantity")
+            movement_type = mv.get("movement_type")
+            notes = mv.get("notes", "POS sync")
+
+            if quantity is None or movement_type is None:
+                raise ValueError(f"movement[{idx}]: quantity and movement_type are required")
+
+            product = (products_by_key.get(barcode) if barcode else None) or products_by_key.get(sku)
+            if not product:
+                raise ValueError(f"Product not found: sku={sku} barcode={barcode}")
+
+            warehouse = warehouses_by_code.get(warehouse_code) if warehouse_code else default_warehouse
+            if warehouse_code and not warehouse:
+                raise ValueError(f"Warehouse not found or inactive: {warehouse_code}")
+            warehouse_id = warehouse.id if warehouse else None
+
+            movement = StockService.create_movement(
+                product_id=product.id,
+                quantity=Decimal(str(quantity)),
+                movement_type=movement_type,
+                warehouse_id=warehouse_id,
+                notes=notes,
+                reference_type="pos_sync",
+                reference_id=batch.id,
+                resolved_product=product,
+                resolved_warehouse=warehouse,
             )
-            db.session.add(batch)
-            db.session.flush()
 
-            for idx, mv in enumerate(movements_data):
-                sku = mv.get("sku") or mv.get("barcode")
-                barcode = mv.get("barcode")
-                warehouse_code = mv.get("warehouse_code")
-                quantity = mv.get("quantity")
-                movement_type = mv.get("movement_type")
-                notes = mv.get("notes", "POS sync")
+            # A raw movement changes quantity only. Value it here, inside
+            # the caller's atomic_transaction, using the same MWAC + GL path
+            # as adjust_stock/add_opening_stock. An unsupported movement
+            # type or a missing cost raises and rolls the whole batch back
+            # rather than leaving stock and the ledger out of step.
+            raw_cost = mv.get("unit_cost")
+            try:
+                cost = Decimal(str(raw_cost)) if raw_cost not in (None, "") else None
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError(f"movement[{idx}]: invalid unit_cost {raw_cost!r}") from None
+            StockService.value_synced_movement(
+                movement,
+                product=product,
+                warehouse=warehouse,
+                unit_cost=cost,
+            )
 
-                if quantity is None or movement_type is None:
-                    raise ValueError(f"movement[{idx}]: quantity and movement_type are required")
+            results.append(
+                {
+                    "movement_id": movement.id,
+                    "product_id": product.id,
+                    "warehouse_id": warehouse_id,
+                    "quantity": str(quantity),
+                    "movement_type": movement_type,
+                }
+            )
 
-                product = (products_by_key.get(barcode) if barcode else None) or products_by_key.get(sku)
-                if not product:
-                    raise ValueError(f"Product not found: sku={sku} barcode={barcode}")
-
-                warehouse = warehouses_by_code.get(warehouse_code) if warehouse_code else default_warehouse
-                if warehouse_code and not warehouse:
-                    raise ValueError(f"Warehouse not found or inactive: {warehouse_code}")
-                warehouse_id = warehouse.id if warehouse else None
-
-                movement = StockService.create_movement(
-                    product_id=product.id,
-                    quantity=Decimal(str(quantity)),
-                    movement_type=movement_type,
-                    warehouse_id=warehouse_id,
-                    notes=notes,
-                    reference_type="pos_sync",
-                    reference_id=batch.id,
-                    resolved_product=product,
-                    resolved_warehouse=warehouse,
-                )
-
-                # A raw movement changes quantity only. Value it here, inside
-                # the caller's atomic_transaction, using the same MWAC + GL path
-                # as adjust_stock/add_opening_stock. An unsupported movement
-                # type or a missing cost raises and rolls the whole batch back
-                # rather than leaving stock and the ledger out of step.
-                raw_cost = mv.get("unit_cost")
-                try:
-                    cost = Decimal(str(raw_cost)) if raw_cost not in (None, "") else None
-                except (InvalidOperation, TypeError, ValueError):
-                    raise ValueError(f"movement[{idx}]: invalid unit_cost {raw_cost!r}") from None
-                StockService.value_synced_movement(
-                    movement,
-                    product=product,
-                    warehouse=warehouse,
-                    unit_cost=cost,
-                )
-
-                results.append(
-                    {
-                        "movement_id": movement.id,
-                        "product_id": product.id,
-                        "warehouse_id": warehouse_id,
-                        "quantity": str(quantity),
-                        "movement_type": movement_type,
-                    }
-                )
-
-            batch.status = "completed"
-            batch.processed_at = datetime.now(UTC)
-            db.session.flush()
+        batch.status = "completed"
+        batch.processed_at = datetime.now(UTC)
+        db.session.flush()
 
         return {
             "ok": True,
