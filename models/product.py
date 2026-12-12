@@ -53,9 +53,9 @@ class ProductPartner(db.Model):
         nullable=False,
         index=True,
     )
-    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="RESTRICT"), nullable=False, index=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="RESTRICT"), nullable=False)
     partner_customer_id = db.Column(
-        db.Integer, db.ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False, index=True
+        db.Integer, db.ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False
     )
     percentage = db.Column(db.Numeric(5, 2), nullable=False, default=0)
     created_at = db.Column(

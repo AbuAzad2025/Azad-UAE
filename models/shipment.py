@@ -47,10 +47,10 @@ class Shipment(db.Model):
     # Field-sales expedition (pre-invoice) — nullable to keep legacy rows valid
     shipment_number = db.Column(db.String(50), unique=True, index=True, nullable=True)
     from_warehouse_id = db.Column(
-        db.Integer, db.ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=True, index=True
+        db.Integer, db.ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=True
     )
     destination_warehouse_id = db.Column(
-        db.Integer, db.ForeignKey("warehouses.id", ondelete="SET NULL"), nullable=True, index=True
+        db.Integer, db.ForeignKey("warehouses.id", ondelete="SET NULL"), nullable=True
     )
     destination_name = db.Column(db.String(200), nullable=True)
     destination_type = db.Column(db.String(20), nullable=False, default="site")
@@ -180,8 +180,8 @@ class ShipmentLine(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    shipment_id = db.Column(db.Integer, db.ForeignKey("shipments.id", ondelete="CASCADE"), nullable=False, index=True)
-    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="RESTRICT"), nullable=False, index=True)
+    shipment_id = db.Column(db.Integer, db.ForeignKey("shipments.id", ondelete="CASCADE"), nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="RESTRICT"), nullable=False)
     quantity = db.Column(db.Numeric(15, 3), nullable=False)
     quantity_invoiced = db.Column(db.Numeric(15, 3), nullable=False, default=Decimal("0.000"))
     unit_cost = db.Column(db.Numeric(15, 3), nullable=False, default=Decimal("0.000"))

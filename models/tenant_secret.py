@@ -26,7 +26,6 @@ class TenantSecret(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     name = db.Column(db.String(60), nullable=False)
     ciphertext = db.Column(db.LargeBinary, nullable=False)
