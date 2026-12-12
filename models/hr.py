@@ -112,7 +112,6 @@ class Attendance(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     branch_id = db.Column(
         db.Integer,
@@ -236,7 +235,6 @@ class LeaveBalance(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     user_id = db.Column(
         db.Integer,

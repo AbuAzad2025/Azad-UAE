@@ -21,7 +21,6 @@ class PosOverrideToken(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     action = db.Column(db.String(40), nullable=False, index=True)
     cashier_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)

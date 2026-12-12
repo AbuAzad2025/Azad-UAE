@@ -28,7 +28,6 @@ class BankReconciliation(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     reconciliation_number = db.Column(db.String(50), nullable=False, index=True)
     bank_account_id = db.Column(

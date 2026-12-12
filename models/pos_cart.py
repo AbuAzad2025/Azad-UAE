@@ -28,7 +28,6 @@ class PosCart(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     session_id = db.Column(
         db.Integer,

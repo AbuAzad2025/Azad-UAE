@@ -132,7 +132,6 @@ class PayrollTransaction(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True)
 

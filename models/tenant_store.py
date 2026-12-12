@@ -25,7 +25,7 @@ class TenantStore(db.Model):
         db.Integer, db.ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=False, index=True
     )
 
-    is_enabled = db.Column(db.Boolean, default=False, nullable=False, server_default="false", index=True)
+    is_enabled = db.Column(db.Boolean, default=False, nullable=False, server_default="false")
     # Platform-owner hard lock (force-OFF). When True the store is forced closed
     # regardless of is_enabled, and the tenant owner cannot re-enable it.
     platform_disabled = db.Column(db.Boolean, default=False, nullable=False, server_default="false")

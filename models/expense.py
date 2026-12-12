@@ -16,7 +16,6 @@ class ExpenseCategory(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     name = db.Column(db.String(100), nullable=False, index=True)
     name_ar = db.Column(db.String(100))
@@ -40,7 +39,6 @@ class Expense(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     expense_number = db.Column(db.String(50), nullable=False, index=True)
 

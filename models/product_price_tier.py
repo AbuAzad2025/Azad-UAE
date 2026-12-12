@@ -13,7 +13,6 @@ class ProductPriceTier(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     product_id = db.Column(
         db.Integer,

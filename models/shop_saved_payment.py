@@ -11,7 +11,6 @@ class ShopSavedPayment(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     account_id = db.Column(
         db.Integer,

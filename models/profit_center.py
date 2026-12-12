@@ -20,7 +20,6 @@ class ProfitCenter(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     code = db.Column(db.String(20), nullable=False, index=True)
     name_ar = db.Column(db.String(200), nullable=False)

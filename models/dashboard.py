@@ -38,7 +38,6 @@ class UserDashboardLayout(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     user_id = db.Column(
         db.Integer,

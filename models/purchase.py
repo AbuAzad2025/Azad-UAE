@@ -16,7 +16,6 @@ class Purchase(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     purchase_number = db.Column(db.String(50), nullable=False, index=True)
 
@@ -401,7 +400,6 @@ class PurchaseRequisition(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     requisition_number = db.Column(db.String(50), nullable=False, index=True)
     requester_id = db.Column(
@@ -507,7 +505,6 @@ class PurchaseOrder(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     po_number = db.Column(db.String(50), nullable=False, index=True)
     supplier_id = db.Column(db.Integer, db.ForeignKey("suppliers.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -636,7 +633,6 @@ class GoodsReceipt(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     grn_number = db.Column(db.String(50), nullable=False, index=True)
     po_id = db.Column(

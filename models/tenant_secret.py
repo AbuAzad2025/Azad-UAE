@@ -18,7 +18,6 @@ class TenantSecret(db.Model):
 
     __table_args__ = (
         db.UniqueConstraint("tenant_id", "name", name="uq_tenant_secret_name"),
-        db.Index("idx_tenant_secrets_tenant", "tenant_id"),
     )
 
     id = db.Column(db.Integer, primary_key=True)

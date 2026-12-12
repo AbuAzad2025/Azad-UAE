@@ -23,7 +23,6 @@ class EInvoice(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     sale_id = db.Column(
         db.Integer,

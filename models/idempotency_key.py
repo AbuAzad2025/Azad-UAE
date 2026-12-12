@@ -29,7 +29,6 @@ class IdempotencyKey(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     endpoint = db.Column(db.String(100), nullable=False)
     key = db.Column(db.String(128), nullable=False)

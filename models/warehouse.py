@@ -23,7 +23,6 @@ class Warehouse(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     name = db.Column(db.String(100), nullable=False)
     name_ar = db.Column(db.String(100))
@@ -99,7 +98,6 @@ class ProductWarehouseStock(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     product_id = db.Column(
         db.Integer,

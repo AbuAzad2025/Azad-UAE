@@ -23,7 +23,6 @@ class IntegrationSettings(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
 
     service_name = db.Column(db.String(50), nullable=False, index=True)

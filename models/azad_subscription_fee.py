@@ -23,7 +23,6 @@ class AzadSubscriptionFee(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     fee_type = db.Column(db.String(20), nullable=False, default="monthly")  # monthly, yearly, perpetual

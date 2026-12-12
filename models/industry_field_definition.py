@@ -5,7 +5,7 @@ class IndustryFieldDefinition(db.Model):
     __tablename__ = "industry_field_definitions"
 
     id = db.Column(db.Integer, primary_key=True)
-    industry_code = db.Column(db.String(50), nullable=False, index=True)
+    industry_code = db.Column(db.String(50), nullable=False)
     field_code = db.Column(db.String(50), nullable=False)
     field_name_ar = db.Column(db.String(100), nullable=False)
     field_name_en = db.Column(db.String(100), nullable=False)

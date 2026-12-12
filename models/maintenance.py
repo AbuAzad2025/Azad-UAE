@@ -81,7 +81,6 @@ class MaintenanceOrder(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     branch_id = db.Column(
         db.Integer,
@@ -320,7 +319,6 @@ class MaintenanceOrderLine(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     order_id = db.Column(
         db.Integer,
@@ -449,7 +447,6 @@ class MaintenanceOrderService(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     order_id = db.Column(
         db.Integer,
@@ -504,7 +501,6 @@ class MaintenanceOrderStatusLog(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     order_id = db.Column(
         db.Integer,
@@ -545,7 +541,6 @@ class MaintenanceReceipt(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     order_id = db.Column(
         db.Integer,
@@ -612,7 +607,6 @@ class MaintenanceInvoice(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     order_id = db.Column(
         db.Integer,
@@ -686,7 +680,6 @@ class MaintenanceReturn(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     order_id = db.Column(
         db.Integer,
@@ -744,7 +737,6 @@ class MaintenanceReturnLine(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     return_id = db.Column(
         db.Integer,
@@ -877,7 +869,6 @@ class MaintenanceServiceTemplate(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     service_code = db.Column(db.String(50), nullable=False, index=True)  # MECH-001, ELEC-001, LABOR-001
     name = db.Column(db.String(200), nullable=False)
@@ -925,7 +916,6 @@ class MaintenanceDeviceRegistry(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     customer_id = db.Column(db.Integer, db.ForeignKey("customers.id", ondelete="CASCADE"), nullable=True, index=True)
     product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -1066,7 +1056,6 @@ class MaintenancePurchaseOrder(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="SET NULL"), nullable=True, index=True)
     warehouse_id = db.Column(
@@ -1147,7 +1136,6 @@ class MaintenancePurchaseOrderLine(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     purchase_order_id = db.Column(
         db.Integer,

@@ -58,7 +58,6 @@ class Sale(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     sale_number = db.Column(db.String(50), nullable=False, index=True)
 
@@ -561,7 +560,6 @@ class SaleLine(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     sale_id = db.Column(
         db.Integer,

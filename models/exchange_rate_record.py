@@ -31,7 +31,6 @@ class ExchangeRateRecord(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     from_currency = db.Column(db.String(3), nullable=False, index=True)

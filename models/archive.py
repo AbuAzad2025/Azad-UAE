@@ -12,7 +12,6 @@ class ArchivedRecord(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     table_name = db.Column(db.String(50), nullable=False, index=True)

@@ -62,7 +62,6 @@ class AiTrainingProgress(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
     domain = db.Column(db.String(100), nullable=False, index=True)
     topic = db.Column(db.String(200), nullable=False)

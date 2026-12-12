@@ -69,7 +69,6 @@ class AdvancedExpense(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     expense_number = db.Column(db.String(50), nullable=False, index=True)
     expense_date = db.Column(db.Date, nullable=False, index=True)

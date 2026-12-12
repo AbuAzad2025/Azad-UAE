@@ -34,7 +34,6 @@ class Payment(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     payment_number = db.Column(db.String(50), nullable=False, index=True)
 

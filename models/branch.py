@@ -15,7 +15,6 @@ class Branch(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     name = db.Column(db.String(100), nullable=False)
     code = db.Column(db.String(20), nullable=False)  # e.g., RAM, HEB

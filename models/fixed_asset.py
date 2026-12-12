@@ -26,7 +26,6 @@ class FixedAsset(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     asset_number = db.Column(db.String(50), nullable=False, index=True)
     name_ar = db.Column(db.String(200), nullable=False)

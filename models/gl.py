@@ -23,7 +23,6 @@ class GLAccount(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     code = db.Column(db.String(20), nullable=False, index=True)
     name = db.Column(db.String(200), nullable=False)  # English name
@@ -248,7 +247,6 @@ class GLJournalEntry(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     entry_number = db.Column(db.String(50), nullable=False, index=True)
     entry_date = db.Column(
@@ -438,7 +436,6 @@ class GLPeriod(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     year = db.Column(db.Integer, nullable=False)
     month = db.Column(db.Integer, nullable=False)
@@ -486,7 +483,6 @@ class GLJournalLine(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     entry_id = db.Column(
         db.Integer,
@@ -595,7 +591,6 @@ class GLAccountMapping(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     concept_code = db.Column(db.String(50), nullable=False, index=True)
     gl_account_id = db.Column(

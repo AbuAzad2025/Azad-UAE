@@ -24,7 +24,6 @@ class DocumentSnapshot(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     document_type = db.Column(db.String(50), nullable=False, index=True)
     document_id = db.Column(db.Integer, nullable=False)

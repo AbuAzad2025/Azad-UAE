@@ -31,7 +31,6 @@ class Shipment(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     VALID_SOURCE_TYPES = frozenset({"sale", "purchase_return", "field_sale", "delivery"})
     VALID_STATUSES = frozenset(

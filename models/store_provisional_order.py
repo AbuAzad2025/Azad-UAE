@@ -38,7 +38,6 @@ class StoreProvisionalOrder(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     provisional_number = db.Column(db.String(50), nullable=False, index=True)
     customer_name = db.Column(db.String(200), nullable=True)

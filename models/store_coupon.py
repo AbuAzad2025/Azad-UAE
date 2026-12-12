@@ -31,7 +31,6 @@ class StoreCoupon(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     code = db.Column(db.String(50), nullable=False, index=True)
     description = db.Column(db.String(255))

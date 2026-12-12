@@ -45,7 +45,6 @@ class EmailSubscriber(db.Model):
         db.Integer,
         db.ForeignKey("email_lists.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     email = db.Column(db.String(200), nullable=False)
     name = db.Column(db.String(200))

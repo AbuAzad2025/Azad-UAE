@@ -16,7 +16,6 @@ class ShopCustomerAccount(db.Model):
         db.Integer,
         db.ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     customer_id = db.Column(db.Integer, db.ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False, index=True)
     email = db.Column(db.String(120), nullable=False, index=True)
