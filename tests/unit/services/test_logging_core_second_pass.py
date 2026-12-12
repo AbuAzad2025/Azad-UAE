@@ -570,10 +570,12 @@ class TestTableHelpersSecondPass:
             assert LoggingCore._resolve_table_name("sales") == "Sales"
 
     def test_get_db_stats_sensitive_and_exception(self, mocker):
-        mocker.patch.object(LoggingCore, "_resolve_table_name", side_effect=["users", "sales", None])
+        inspector = MagicMock()
+        inspector.get_table_names.return_value = ["users", "sales", "bad-name"]
+        mocker.patch("sqlalchemy.inspect", return_value=inspector)
         mocker.patch.object(LoggingCore, "log_audit")
         exec_mock = MagicMock()
-        exec_mock.fetchall.return_value = [("users",), ("sales",), ("DROP",)]
+        exec_mock.fetchall.return_value = [("sales", 3)]
         exec_mock.scalar.return_value = 3
         mocker.patch("extensions.db.session.execute", return_value=exec_mock)
         stats, restricted = LoggingCore.get_db_stats_context()
@@ -583,7 +585,7 @@ class TestTableHelpersSecondPass:
         mocker.patch("extensions.db.session.execute", side_effect=RuntimeError("db"))
         stats2, restricted2 = LoggingCore.get_db_stats_context()
         assert stats2 == {}
-        assert restricted2 == 0
+        assert restricted2 == 1
 
 
 class TestMiscSecondPass:

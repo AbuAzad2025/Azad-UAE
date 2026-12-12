@@ -417,7 +417,7 @@ class TestPerformanceAndActivity:
         mocker.patch.object(LoggingCore, "_is_sensitive_table", return_value=False)
         mocker.patch.object(LoggingCore, "log_audit")
         exec_mock = MagicMock()
-        exec_mock.fetchall.return_value = [("sales",)]
+        exec_mock.fetchall.return_value = [("sales", 5)]
         exec_mock.scalar.return_value = 5
         mocker.patch("extensions.db.session.execute", return_value=exec_mock)
         stats, restricted = LoggingCore.get_db_stats_context()

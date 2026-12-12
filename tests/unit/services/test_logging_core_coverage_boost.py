@@ -495,10 +495,9 @@ class TestHealthAndHelpers:
             patch("sqlalchemy.inspect") as inspect,
             patch("extensions.db") as db,
             patch.object(lc.LoggingCore, "log_audit"),
-            patch("utils.safe_sql.count_query", return_value=__import__("sqlalchemy").text("SELECT 1")),
         ):
             inspect.return_value.get_table_names.return_value = ["sales", "users"]
-            db.session.execute.return_value.scalar.return_value = 4
+            db.session.execute.return_value.fetchall.return_value = [("sales", 4)]
             stats, restricted = lc.LoggingCore.get_db_stats_context()
         assert stats["sales"] == 4 and restricted == 1
 

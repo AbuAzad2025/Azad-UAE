@@ -2252,21 +2252,55 @@ class LoggingCore:
 
         db_stats: dict[str, int] = {}
         restricted_count = 0
+        visible_tables: list[str] = []
 
         try:
             # SQLAlchemy inspection works on PostgreSQL and SQLite alike; a
             # pg_catalog query silently returned an empty page on SQLite.
-            for table in inspect(db.engine).get_table_names():
-                safe_table = cls._resolve_table_name(table)
+            # Enumerate the schema ONCE and resolve names from that map:
+            # _resolve_table_name re-inspects the whole schema per call,
+            # which made this page O(tables^2) reflections (5-10s).
+            all_tables = inspect(db.engine).get_table_names()
+            name_map = {name.lower(): name for name in all_tables}
+            for table in all_tables:
+                normalized = table.strip().lower()
+                if not cls._TABLE_NAME_RE.match(normalized):
+                    continue
+                safe_table = name_map.get(normalized)
                 if not safe_table:
                     continue
                 if cls._is_sensitive_table(safe_table):
                     restricted_count += 1
                     continue
-                count: int = db.session.execute(count_query(db.engine, safe_table)).scalar() or 0
-                db_stats[safe_table] = count
+                if safe_table not in visible_tables:
+                    visible_tables.append(safe_table)
         except Exception:
-            logger.debug("Failed to collect database table stats for system stats", exc_info=True)
+            logger.debug("Failed to list database tables for system stats", exc_info=True)
+
+        if visible_tables:
+            try:
+                # One round-trip for every count: 181 sequential COUNT(*)
+                # queries made this page take 5-10s. Identifiers come from
+                # the DB catalog itself and are quote-escaped; counts stay
+                # exact (no reltuples estimates).
+                from sqlalchemy import text
+
+                union_sql = " UNION ALL ".join(
+                    "SELECT '{}' AS table_name, COUNT(*) AS row_count FROM \"{}\"".format(
+                        t.replace("'", "''"), t.replace('"', '""')
+                    )
+                    for t in visible_tables
+                )
+                rows = db.session.execute(text(union_sql)).fetchall()
+                db_stats = {str(name): int(count or 0) for name, count in rows}
+            except Exception:
+                logger.debug("UNION count failed; falling back to per-table counts", exc_info=True)
+                for safe_table in visible_tables:
+                    try:
+                        count = db.session.execute(count_query(db.engine, safe_table)).scalar() or 0
+                        db_stats[safe_table] = count
+                    except Exception:
+                        logger.debug("Count failed for table %s", safe_table, exc_info=True)
 
         cls.log_audit(
             "view_system_stats",
