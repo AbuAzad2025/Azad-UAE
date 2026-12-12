@@ -10,7 +10,7 @@ services/depreciation_service.py|atomic_transaction() in services/ - the commit 
 services/donation_gl_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1
 services/gl_provisioning_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1
 services/integration_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1
-services/logging_core.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=4
+services/logging_core.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=2
 services/nowpayments_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=2
 services/procurement_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=1
 services/saas_provisioning_service.py|atomic_transaction() in services/ - the commit boundary belongs to routes/; use db.session.flush() here=3
