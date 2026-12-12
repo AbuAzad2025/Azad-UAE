@@ -1,4 +1,5 @@
 from flask_babel import gettext
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from extensions import db
@@ -49,12 +50,18 @@ class RoleService:
         for p in permissions:
             perm_categories.setdefault(p.category or gettext("عام"), []).append(p)
 
-        role_user_counts = {}
-        for r in roles:
-            q = User.query.filter_by(role_id=r.id, is_active=True)
+        # One grouped count for every role (the previous shape counted per role).
+        role_user_counts = {r.id: 0 for r in roles}
+        if roles:
+            count_query = (
+                db.session.query(User.role_id, func.count(User.id))
+                .filter(User.is_active.is_(True), User.role_id.in_([r.id for r in roles]))
+                .group_by(User.role_id)
+            )
             if tenant_id:
-                q = q.filter_by(tenant_id=tenant_id)
-            role_user_counts[r.id] = q.count()
+                count_query = count_query.filter(User.tenant_id == tenant_id)
+            for role_id, total in count_query.all():
+                role_user_counts[role_id] = total
 
         return {
             "roles": roles,

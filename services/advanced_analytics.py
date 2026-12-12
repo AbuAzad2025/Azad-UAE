@@ -2,6 +2,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import func
+
 from models import GLAccount, GLJournalEntry, GLJournalLine
 
 
@@ -113,34 +115,35 @@ class AdvancedFinancialAnalytics:
         if filter_end and isinstance(filter_end, date) and not isinstance(filter_end, datetime):
             filter_end = datetime.combine(filter_end, datetime.max.time())
 
-        for account in accounts:
-            lines_query = GLJournalLine.query.join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id).filter(
-                GLJournalLine.account_id == account.id,
+        # ONE grouped sum over all prefix accounts (the previous shape loaded
+        # every journal line per account).
+        # Asset/Expense: Normal Balance is Debit (+)
+        # Liability/Equity/Revenue: Normal Balance is Credit (-), so a credit
+        # line (negative amount_aed) increases that balance: total -= val.
+        account_ids = [account.id for account in accounts]
+        if account_ids:
+            sums_query = GLJournalLine.query.join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id).filter(
+                GLJournalLine.account_id.in_(account_ids),
                 GLJournalEntry.is_posted,
             )
             if tenant_id is not None:
-                lines_query = lines_query.filter(GLJournalEntry.tenant_id == int(tenant_id))
+                sums_query = sums_query.filter(GLJournalEntry.tenant_id == int(tenant_id))
             if filter_start:
-                lines_query = lines_query.filter(GLJournalEntry.entry_date >= filter_start)
-
+                sums_query = sums_query.filter(GLJournalEntry.entry_date >= filter_start)
             if filter_end:
-                lines_query = lines_query.filter(GLJournalEntry.entry_date <= filter_end)
+                sums_query = sums_query.filter(GLJournalEntry.entry_date <= filter_end)
 
-            lines = lines_query.all()
-
-            for line in lines:
-                # Asset/Expense: Normal Balance is Debit (+)
-                # Liability/Equity/Revenue: Normal Balance is Credit (-)
-
-                val = Decimal(str(line.amount_aed or 0))
-
-                if account.type in ["asset", "expense"]:
+            type_by_id = {account.id: account.type for account in accounts}
+            grouped = (
+                sums_query.with_entities(GLJournalLine.account_id, func.sum(GLJournalLine.amount_aed))
+                .group_by(GLJournalLine.account_id)
+                .all()
+            )
+            for account_id, amount_sum in grouped:
+                val = Decimal(str(amount_sum or 0))
+                if type_by_id.get(account_id) in ["asset", "expense"]:
                     total += val
                 else:
-                    # For credit-normal accounts, a positive amount_aed (Debit > Credit) reduces the balance
-                    # A negative amount_aed (Credit > Debit) increases the balance (absolute value)
-                    # So we subtract val:
-                    # If Credit=100, Debit=0 -> amount_aed = -100 -> total -= (-100) -> total += 100 (Correct)
                     total -= val
 
         return total
@@ -161,27 +164,45 @@ class AdvancedFinancialAnalytics:
         if date_to and isinstance(date_to, date) and not isinstance(date_to, datetime):
             date_to = datetime.combine(date_to, datetime.max.time())
 
-        for account in accounts:
-            if date_from and date_to:
+        account_ids = [account.id for account in accounts]
+        if date_from and date_to:
+            # ONE grouped sum for the whole type (was: every line of every
+            # account loaded into Python).
+            if account_ids:
                 lines_q = GLJournalLine.query.join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id).filter(
-                    GLJournalLine.account_id == account.id,
+                    GLJournalLine.account_id.in_(account_ids),
                     GLJournalEntry.entry_date >= date_from,
                     GLJournalEntry.entry_date <= date_to,
                     GLJournalEntry.is_posted,
                 )
                 if tenant_id is not None:
                     lines_q = lines_q.filter(GLJournalEntry.tenant_id == int(tenant_id))
-                lines = lines_q.all()
-
-                for line in lines:
-                    if account_type in ["asset", "expense"]:
-                        total += Decimal(str(line.amount_aed or 0))
-                    else:
-                        total -= Decimal(str(line.amount_aed or 0))
-            else:
-                # الرصيد الكامل
-                balance = account.get_balance() or Decimal("0")
-                total += abs(Decimal(str(balance)))
+                amount_sum = lines_q.with_entities(func.sum(GLJournalLine.amount_aed)).scalar() or Decimal("0")
+                amount_sum = Decimal(str(amount_sum))
+                total = amount_sum if account_type in ["asset", "expense"] else -amount_sum
+        elif account_ids:
+            # الرصيد الكامل — grouped equivalent of per-account get_balance():
+            # posted debit-credit sums, same sign rules (incl. contra), abs.
+            rows = (
+                GLJournalLine.query.join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id)
+                .filter(
+                    GLJournalLine.account_id.in_(account_ids),
+                    GLJournalEntry.status == "posted",
+                    GLJournalEntry.tenant_id == tenant_id,
+                )
+                .with_entities(GLJournalLine.account_id, func.sum(GLJournalLine.debit - GLJournalLine.credit))
+                .group_by(GLJournalLine.account_id)
+                .all()
+            )
+            balance_by_id = {account_id: (bal or Decimal("0")) for account_id, bal in rows}
+            for account in accounts:
+                balance = Decimal(str(balance_by_id.get(account.id) or 0))
+                if getattr(account, "is_contra", False):
+                    if account.type in ("asset", "equity"):
+                        balance = -balance
+                elif account.type in ("liability", "equity", "revenue"):
+                    balance = -balance
+                total += abs(balance)
 
         return total
 

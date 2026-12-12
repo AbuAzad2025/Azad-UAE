@@ -495,7 +495,9 @@ class TestGenerateBranch:
             patch(f"{MOD}.PayrollService.process_payroll") as proc,
         ):
             equery.filter_by.return_value = MagicMock(all=MagicMock(return_value=[emp_done, emp_salary, emp_daily]))
-            tquery.filter_by.return_value = MagicMock(first=MagicMock(side_effect=[MagicMock(id=9), None, None]))
+            # Existing payrolls are preloaded as one employee-id set; only
+            # employee 1 already has a transaction for the period.
+            tquery.with_entities.return_value.filter_by.return_value.all.return_value = [(1,)]
             gen, skip = PayrollService.generate_branch_payroll(3, 9, 2026, 9)
         assert (gen, skip) == (1, 2)
         proc.assert_called_once()

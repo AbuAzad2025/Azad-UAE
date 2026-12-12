@@ -53,11 +53,9 @@ class BudgetService:
         db.session.flush()
 
         lines_data = data.get("lines", [])
+        accounts_by_code = {a.code: a for a in GLAccount.query.filter_by(tenant_id=tid).all()}
         for line in lines_data:
-            account = GLAccount.query.filter_by(
-                tenant_id=tid,
-                code=str(line["account_code"]),
-            ).first()
+            account = accounts_by_code.get(str(line["account_code"]))
             if not account:
                 raise ValueError(gettext(f"حساب {line['account_code']} غير موجود."))
             bl = BudgetLine(
@@ -86,11 +84,9 @@ class BudgetService:
             for line in list(budget.lines):
                 budget.lines.remove(line)
             db.session.flush()
+            accounts_by_code = {a.code: a for a in GLAccount.query.filter_by(tenant_id=budget.tenant_id).all()}
             for line in data["lines"]:
-                account = GLAccount.query.filter_by(
-                    tenant_id=budget.tenant_id,
-                    code=str(line["account_code"]),
-                ).first()
+                account = accounts_by_code.get(str(line["account_code"]))
                 if not account:
                     raise ValueError(gettext(f"حساب {line['account_code']} غير موجود."))
                 bl = BudgetLine(

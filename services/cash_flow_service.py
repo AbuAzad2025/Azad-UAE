@@ -217,46 +217,34 @@ class CashFlowService:
             fixed_assets_query = fixed_assets_query.filter(GLAccount.tenant_id == tenant_id)
         fixed_assets_account = fixed_assets_query.all()
 
+        # Purchases (debits) and disposals (credits) of fixed assets in ONE
+        # grouped query over all 12% accounts. The previous shape ran two
+        # scalar sums per account.
         purchase_of_assets = Decimal("0")
-        for account in fixed_assets_account:
-            purchases_query = (
-                db.session.query(func.sum(GLJournalLine.debit))
-                .join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id)
-                .filter(
-                    and_(
-                        GLJournalLine.account_id == account.id,
-                        func.date(GLJournalEntry.entry_date) >= period_start,
-                        func.date(GLJournalEntry.entry_date) <= period_end,
-                    )
-                )
-            )
-            if tenant_id:
-                purchases_query = purchases_query.filter(GLJournalEntry.tenant_id == tenant_id)
-            if branch_id:
-                purchases_query = purchases_query.filter(GLJournalEntry.branch_id == branch_id)
-            purchases = purchases_query.scalar() or Decimal("0")
-            purchase_of_assets += purchases
-
-        # بيع أصول ثابتة (credits في نفس الحسابات)
         sale_of_assets = Decimal("0")
-        for account in fixed_assets_account:
-            sales_query = (
-                db.session.query(func.sum(GLJournalLine.credit))
+        account_ids = [account.id for account in fixed_assets_account]
+        if account_ids:
+            totals_query = (
+                db.session.query(
+                    func.sum(GLJournalLine.debit),
+                    func.sum(GLJournalLine.credit),
+                )
                 .join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id)
                 .filter(
                     and_(
-                        GLJournalLine.account_id == account.id,
+                        GLJournalLine.account_id.in_(account_ids),
                         func.date(GLJournalEntry.entry_date) >= period_start,
                         func.date(GLJournalEntry.entry_date) <= period_end,
                     )
                 )
             )
             if tenant_id:
-                sales_query = sales_query.filter(GLJournalEntry.tenant_id == tenant_id)
+                totals_query = totals_query.filter(GLJournalEntry.tenant_id == tenant_id)
             if branch_id:
-                sales_query = sales_query.filter(GLJournalEntry.branch_id == branch_id)
-            sales = sales_query.scalar() or Decimal("0")
-            sale_of_assets += sales
+                totals_query = totals_query.filter(GLJournalEntry.branch_id == branch_id)
+            debit_total, credit_total = totals_query.one()
+            purchase_of_assets = debit_total or Decimal("0")
+            sale_of_assets = credit_total or Decimal("0")
 
         net_cash_from_investing = sale_of_assets - purchase_of_assets
 
@@ -412,48 +400,29 @@ class CashFlowService:
         """حساب رصيد النقدية في تاريخ محدد"""
         total_balance = Decimal("0")
 
-        for account in cash_accounts:
-            # حساب الرصيد حتى التاريخ المحدد
-            debit_query = (
-                db.session.query(func.sum(GLJournalLine.debit))
-                .join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id)
-                .filter(
-                    and_(
-                        GLJournalLine.account_id == account.id,
-                        (
-                            func.date(GLJournalEntry.entry_date) < target_date
-                            if is_beginning
-                            else func.date(GLJournalEntry.entry_date) <= target_date
-                        ),
-                    )
-                )
+        # Balance across every cash account in ONE grouped query (the previous
+        # shape ran two scalar sums per account).
+        account_ids = [account.id for account in cash_accounts]
+        if not account_ids:
+            return total_balance
+        date_filter = (
+            func.date(GLJournalEntry.entry_date) < target_date
+            if is_beginning
+            else func.date(GLJournalEntry.entry_date) <= target_date
+        )
+        totals_query = (
+            db.session.query(
+                func.sum(GLJournalLine.debit),
+                func.sum(GLJournalLine.credit),
             )
-            if tenant_id:
-                debit_query = debit_query.filter(GLJournalEntry.tenant_id == tenant_id)
-            if branch_id:
-                debit_query = debit_query.filter(GLJournalEntry.branch_id == branch_id)
-            debit_sum = debit_query.scalar() or Decimal("0")
-
-            credit_query = (
-                db.session.query(func.sum(GLJournalLine.credit))
-                .join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id)
-                .filter(
-                    and_(
-                        GLJournalLine.account_id == account.id,
-                        (
-                            func.date(GLJournalEntry.entry_date) < target_date
-                            if is_beginning
-                            else func.date(GLJournalEntry.entry_date) <= target_date
-                        ),
-                    )
-                )
-            )
-            if tenant_id:
-                credit_query = credit_query.filter(GLJournalEntry.tenant_id == tenant_id)
-            if branch_id:
-                credit_query = credit_query.filter(GLJournalEntry.branch_id == branch_id)
-            credit_sum = credit_query.scalar() or Decimal("0")
-
-            total_balance += debit_sum - credit_sum
+            .join(GLJournalEntry, GLJournalLine.entry_id == GLJournalEntry.id)
+            .filter(and_(GLJournalLine.account_id.in_(account_ids), date_filter))
+        )
+        if tenant_id:
+            totals_query = totals_query.filter(GLJournalEntry.tenant_id == tenant_id)
+        if branch_id:
+            totals_query = totals_query.filter(GLJournalEntry.branch_id == branch_id)
+        debit_total, credit_total = totals_query.one()
+        total_balance = (debit_total or Decimal("0")) - (credit_total or Decimal("0"))
 
         return total_balance

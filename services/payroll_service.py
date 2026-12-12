@@ -1067,12 +1067,17 @@ class PayrollService:
 
         skipped_count = 0
 
-        for emp in employees:
-            exists = PayrollTransaction.query.filter_by(
-                employee_id=emp.id, tenant_id=tenant_id, month=month, year=year
-            ).first()
+        # Employees already paid for this period in ONE query (was a
+        # per-employee existence probe inside the generation loop).
+        existing_employee_ids = {
+            row[0]
+            for row in PayrollTransaction.query.with_entities(PayrollTransaction.employee_id)
+            .filter_by(tenant_id=tenant_id, month=month, year=year)
+            .all()
+        }
 
-            if exists:
+        for emp in employees:
+            if emp.id in existing_employee_ids:
                 skipped_count += 1
 
                 continue

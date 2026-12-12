@@ -366,25 +366,23 @@ class CRMLeadService:
             scoped = branch_scope_id_for(user)
             if scoped is not None:
                 branch_ids.append(scoped)
+        # Counts and pipeline revenue for every stage in ONE grouped query
+        # (the previous shape ran count+sum per stage).
+        lead_stats_q = db.session.query(
+            CRMLead.stage_id,
+            db.func.count(CRMLead.id),
+            db.func.sum(CRMLead.expected_revenue),
+        ).filter(CRMLead.is_active)
+        if tid is not None:
+            lead_stats_q = lead_stats_q.filter(CRMLead.tenant_id == tid)
+        if branch_ids:
+            lead_stats_q = lead_stats_q.filter(CRMLead.branch_id.in_(branch_ids))
+        stats_by_stage = {
+            stage_id: (total, revenue or 0)
+            for stage_id, total, revenue in lead_stats_q.group_by(CRMLead.stage_id).all()
+        }
         for stage in stages:
-            q = CRMLead.query.filter(
-                CRMLead.stage_id == stage.id,
-                CRMLead.is_active,
-            )
-            if tid is not None:
-                q = q.filter(CRMLead.tenant_id == tid)
-            if branch_ids:
-                q = q.filter(CRMLead.branch_id.in_(branch_ids))
-            total = q.count()
-            rev_q = db.session.query(db.func.sum(CRMLead.expected_revenue)).filter(
-                CRMLead.stage_id == stage.id,
-                CRMLead.is_active,
-            )
-            if tid is not None:
-                rev_q = rev_q.filter(CRMLead.tenant_id == tid)
-            if branch_ids:
-                rev_q = rev_q.filter(CRMLead.branch_id.in_(branch_ids))
-            revenue = rev_q.scalar() or 0
+            total, revenue = stats_by_stage.get(stage.id, (0, 0))
             stats.append(
                 {
                     "stage": stage.to_dict(),
