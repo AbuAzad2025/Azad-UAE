@@ -14,17 +14,81 @@
     .azad-flash-item--success { color: #14663f; }
     .azad-flash-item--warning { color: #8a5a00; }
 
-    /* Payment details: one calm card per method, each value copyable. */
-    .az-pay-details {
-      margin: 14px 0 18px;
-      padding: 14px 16px;
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.78);
-      border: 1px solid rgba(0, 0, 0, 0.08);
+    /* Layout: form first, payment details beside it on wide screens. */
+    .az-donate-hero { text-align: center; margin-bottom: 22px; }
+    .az-donate-hero .az-emblem { margin: 0 auto 10px; }
+    .az-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+      gap: 22px;
+      align-items: start;
+      width: 100%;
+      max-width: 1060px;
+      margin: 0 auto;
+    }
+    @media (max-width: 880px) {
+      .az-layout { grid-template-columns: 1fr; }
+    }
+    .az-panel {
+      background: rgba(255, 255, 255, 0.86);
+      border: 1px solid rgba(0, 0, 0, 0.07);
+      border-radius: 18px;
+      padding: 22px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07);
       text-align: start;
     }
-    .az-pay-title { font-weight: 700; margin-bottom: 4px; }
-    .az-pay-note { margin: 0 0 8px; opacity: 0.8; font-size: 0.88rem; line-height: 1.6; }
+    .az-panel form .az-field:first-of-type { margin-top: 0; }
+    .az-details-title {
+      font-size: 1.05rem;
+      font-weight: 800;
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .az-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 560px) { .az-field-row { grid-template-columns: 1fr; } }
+
+    /* Amount quick picks */
+    .az-amount-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+    .az-chip {
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      background: #fff;
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .az-chip:hover { border-color: #14663f; }
+    .az-chip.is-active { border-color: #14663f; box-shadow: 0 0 0 2px rgba(20, 102, 63, 0.16); }
+
+    /* Method pills */
+    .az-methods { display: flex; flex-wrap: wrap; gap: 8px; }
+    .az-method {
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      background: #fff;
+      border-radius: 12px;
+      padding: 8px 14px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .az-method:has(input:checked) { border-color: #14663f; box-shadow: 0 0 0 2px rgba(20, 102, 63, 0.16); }
+    .az-method input { margin: 0; }
+
+    /* Payment details: one calm card per method, each value copyable. */
+    .az-pay-details {
+      margin: 0 0 14px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid rgba(0, 0, 0, 0.08);
+    }
+    .az-pay-title { font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+    .az-pay-note { margin: 0 0 8px; opacity: 0.8; font-size: 0.86rem; line-height: 1.6; }
     .az-pay-row {
       display: flex;
       align-items: center;
@@ -34,23 +98,29 @@
       border-top: 1px dashed rgba(0, 0, 0, 0.08);
     }
     .az-pay-row:first-of-type { border-top: 0; }
-    .az-pay-label { min-width: 96px; font-weight: 600; font-size: 0.85rem; opacity: 0.85; }
-    .az-pay-value { flex: 1; min-width: 180px; word-break: break-all; }
-    .az-pay-code { font-family: ui-monospace, "Courier New", monospace; font-size: 0.92rem; }
+    .az-pay-label { min-width: 92px; font-weight: 600; font-size: 0.84rem; opacity: 0.85; }
+    .az-pay-value { flex: 1; min-width: 170px; word-break: break-all; }
+    .az-pay-code { font-family: ui-monospace, "Courier New", monospace; font-size: 0.9rem; }
     .az-copy-btn {
       border: 0;
       cursor: pointer;
       background: rgba(0, 0, 0, 0.06);
       border-radius: 8px;
       padding: 5px 10px;
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       display: inline-flex;
       align-items: center;
       gap: 5px;
+      text-decoration: none;
+      color: inherit;
       transition: background 0.2s, color 0.2s;
     }
     .az-copy-btn:hover { background: rgba(0, 0, 0, 0.12); }
     .az-copy-btn.copied { background: #14663f; color: #fff; }
+
+    .az-submit { width: 100%; font-size: 1.05rem; padding: 14px; }
+    .az-trust { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; margin-top: 12px; font-size: 0.82rem; opacity: 0.85; }
+    .az-trust i { margin-inline-end: 4px; }
   </style>
 </head>
 <body class="az-donate {{ _('dir_ltr') }}">
@@ -68,48 +138,86 @@
   <div class="az-donate-bg">
     <div class="az-tatreez-top"></div>
     <div class="az-wrap">
-      <div class="az-emblem"><i class="fas fa-hand-holding-heart" aria-hidden="true"></i></div>
-      <h1 class="az-title">{{ (vault.donation_title_ar if not is_en else vault.donation_title_en) or vault.donation_title_ar or _('Support Azad') }}</h1>
-      {% set _intro = (vault.donation_intro_ar if not is_en else vault.donation_intro_en) or '' %}
-    {% if _intro %}<p class="az-intro">{{ _intro }}</p>{% endif %}
+      <header class="az-donate-hero">
+        <div class="az-emblem"><i class="fas fa-hand-holding-heart" aria-hidden="true"></i></div>
+        <h1 class="az-title">{{ (vault.donation_title_ar if not is_en else vault.donation_title_en) or vault.donation_title_ar or _('Support Azad') }}</h1>
+        {% set _intro = (vault.donation_intro_ar if not is_en else vault.donation_intro_en) or '' %}
+        {% if _intro %}<p class="az-intro">{{ _intro }}</p>{% endif %}
+      </header>
 
-      <div class="az-card">
-        {% set _pm = _form.get('payment_method') if _form else '' %}
-        <form class="needs-validation" method="post" action="{{ url_for('public.donate_azad_submit') }}" id="donate-form">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
+      <div class="az-layout">
+        <section class="az-panel" aria-label="{{ t('Support_Azad') }}">
+          {% set _pm = _form.get('payment_method') if _form else '' %}
+          {% set _has_crypto = vault.bitcoin_address or vault.ethereum_address or vault.usdt_address %}
+          {% set _wa_number = (config.DEVELOPER_WHATSAPP or config.COMPANY_WHATSAPP or '') | replace('+', '') | replace(' ', '') | replace('-', '') %}
+          <form class="needs-validation" method="post" action="{{ url_for('public.donate_azad_submit') }}" id="donate-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" aria-label="csrf token">
 
-          <div class="az-field">
-            <label for="input_amount">{{ t('Amount_USD') }}</label>
-            <input type="number" name="amount" value="{{ _form.get('amount', '') }}" min="{{ vault.min_donation_amount or 10 }}" max="{{ vault.max_donation_amount or 10000 }}" step="0.01" required id="input_amount" aria-label="amount">
-          </div>
-
-          <div class="az-field">
-            <label>{{ t('Payment_Method') }}</label>
-            <div class="az-methods">
-              {% set _has_crypto = vault.bitcoin_address or vault.ethereum_address or vault.usdt_address %}
-              {% if _has_crypto %}
-              <label class="az-method" for="f_payment_method"><input type="radio" name="payment_method" value="crypto" {% if _pm == 'crypto' or (not _pm and _has_crypto) %}checked{% endif %} aria-label="payment method" id="f_payment_method"> <i class="fab fa-bitcoin" aria-hidden="true"></i> Crypto</label>
-              {% endif %}
-              {% if vault.bank_iban or vault.bank_account_number %}
-              <label class="az-method" for="f_payment_method_2"><input type="radio" name="payment_method" value="bank_transfer" {% if _pm == 'bank_transfer' or (not _pm and not _has_crypto) %}checked{% endif %} aria-label="payment method" id="f_payment_method_2"> <i class="fas fa-university" aria-hidden="true"></i> {{ t('Bank_Transfer') }}</label>
-              {% endif %}
-              {% if vault.paypal_enabled or vault.paypal_business_email %}
-              <label class="az-method" for="f_payment_method_3"><input type="radio" name="payment_method" value="paypal" {% if _pm == 'paypal' %}checked{% endif %} aria-label="payment method" id="f_payment_method_3"> <i class="fab fa-paypal" aria-hidden="true"></i> PayPal</label>
-              {% endif %}
-              {% set _wa_number = (config.DEVELOPER_WHATSAPP or config.COMPANY_WHATSAPP or '') | replace('+', '') | replace(' ', '') | replace('-', '') %}
-              {% if _wa_number %}
-              <label class="az-method" for="f_payment_method_wa"><input type="radio" name="payment_method" value="whatsapp" {% if _pm == 'whatsapp' %}checked{% endif %} aria-label="payment method" id="f_payment_method_wa"> <i class="fab fa-whatsapp" aria-hidden="true"></i> WhatsApp</label>
-              {% endif %}
-              {% if vault.stripe_enabled %}
-              <label class="az-method" for="f_payment_method_4"><input type="radio" name="payment_method" value="stripe" {% if _pm == 'stripe' %}checked{% endif %} aria-label="payment method" id="f_payment_method_4"> <i class="fab fa-stripe" aria-hidden="true"></i> Stripe</label>
-              {% endif %}
+            <div class="az-field">
+              <label for="input_amount">{{ t('Amount_USD') }}</label>
+              <input type="number" name="amount" value="{{ _form.get('amount', '') }}" min="{{ vault.min_donation_amount or 10 }}" max="{{ vault.max_donation_amount or 10000 }}" step="0.01" required id="input_amount" aria-label="amount" inputmode="decimal">
+              <div class="az-amount-chips" role="group" aria-label="{{ t('Choose an amount or type your own.') }}">
+                {% for preset in (25, 50, 100, 250) %}
+                <button type="button" class="az-chip" data-amount="{{ preset }}">{{ preset }}</button>
+                {% endfor %}
+              </div>
+              <p class="az-pay-note">{{ t('Choose an amount or type your own.') }}</p>
             </div>
-          </div>
+
+            <div class="az-field">
+              <label>{{ t('Payment_Method') }}</label>
+              <div class="az-methods">
+                {% if _has_crypto %}
+                <label class="az-method" for="f_payment_method"><input type="radio" name="payment_method" value="crypto" {% if _pm == 'crypto' or (not _pm and _has_crypto) %}checked{% endif %} aria-label="payment method" id="f_payment_method"> <i class="fab fa-bitcoin" aria-hidden="true"></i> Crypto</label>
+                {% endif %}
+                {% if vault.bank_iban or vault.bank_account_number %}
+                <label class="az-method" for="f_payment_method_2"><input type="radio" name="payment_method" value="bank_transfer" {% if _pm == 'bank_transfer' or (not _pm and not _has_crypto) %}checked{% endif %} aria-label="payment method" id="f_payment_method_2"> <i class="fas fa-university" aria-hidden="true"></i> {{ t('Bank_Transfer') }}</label>
+                {% endif %}
+                {% if _wa_number %}
+                <label class="az-method" for="f_payment_method_wa"><input type="radio" name="payment_method" value="whatsapp" {% if _pm == 'whatsapp' %}checked{% endif %} aria-label="payment method" id="f_payment_method_wa"> <i class="fab fa-whatsapp" aria-hidden="true"></i> WhatsApp</label>
+                {% endif %}
+                {% if vault.paypal_enabled or vault.paypal_business_email %}
+                <label class="az-method" for="f_payment_method_3"><input type="radio" name="payment_method" value="paypal" {% if _pm == 'paypal' %}checked{% endif %} aria-label="payment method" id="f_payment_method_3"> <i class="fab fa-paypal" aria-hidden="true"></i> PayPal</label>
+                {% endif %}
+                {% if vault.stripe_enabled %}
+                <label class="az-method" for="f_payment_method_4"><input type="radio" name="payment_method" value="stripe" {% if _pm == 'stripe' %}checked{% endif %} aria-label="payment method" id="f_payment_method_4"> <i class="fab fa-stripe" aria-hidden="true"></i> Stripe</label>
+                {% endif %}
+              </div>
+            </div>
+
+            <div class="az-field-row">
+              <div class="az-field">
+                <label for="input_donor_name">{{ t('Name') }}</label>
+                <input type="text" name="donor_name" value="{{ _form.get('donor_name', '') }}" required id="input_donor_name" aria-label="donor name" minlength="2" maxlength="100">
+              </div>
+              <div class="az-field">
+                <label for="input_donor_email">Email</label>
+                <input type="email" name="donor_email" value="{{ _form.get('donor_email', '') }}" dir="ltr" id="input_donor_email" aria-label="donor email">
+              </div>
+            </div>
+
+            <div class="az-field">
+              <label for="f_donor_message">{{ t('Message_Optional') }}</label>
+              <textarea name="donor_message" rows="3" aria-label="donor message" id="f_donor_message">{{ _form.get('donor_message', '') }}</textarea>
+            </div>
+
+            <button type="submit" class="az-btn az-submit">
+              <i class="fas fa-seedling" aria-hidden="true"></i> {{ t('Support_Azad') }}
+            </button>
+            <div class="az-trust">
+              <span><i class="fas fa-lock" aria-hidden="true"></i> {{ t('Your details stay with us.') }}</span>
+              <span><i class="fas fa-hand-holding-heart" aria-hidden="true"></i> {{ t('Support_Azad') }}</span>
+            </div>
+          </form>
+        </section>
+
+        <aside class="az-panel" aria-label="{{ t('Payment details') }}">
+          <h2 class="az-details-title"><i class="fas fa-receipt" aria-hidden="true"></i> {{ t('Payment details') }}</h2>
 
           {% if vault.bank_iban or vault.bank_account_number %}
           <div class="az-pay-details" id="bank-hint">
             <div class="az-pay-title"><i class="fas fa-university" aria-hidden="true"></i> {{ t('Bank_Transfer') }}</div>
-            <p class="az-pay-note">{{ t('Bank_Transfer_Hint') }} — {{ t('Add the transfer reference in the notes.') }}</p>
+            <p class="az-pay-note">{{ t('Transfer to this account') }} — {{ t('Add the transfer reference in the notes.') }}</p>
             {% if vault.bank_name %}
             <div class="az-pay-row">
               <span class="az-pay-label">{{ t('Bank') }}</span>
@@ -171,19 +279,6 @@
           </div>
           {% endif %}
 
-          {% if vault.paypal_business_email %}
-          <div class="az-pay-details">
-            <div class="az-pay-title"><i class="fab fa-paypal" aria-hidden="true"></i> PayPal</div>
-            <div class="az-pay-row">
-              <span class="az-pay-label">Email</span>
-              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-paypal">{{ vault.paypal_business_email }}</span>
-              <button type="button" class="az-copy-btn" data-copy-target="copy-paypal" data-copied-label="{{ t('Copied') }}">
-                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
-              </button>
-            </div>
-          </div>
-          {% endif %}
-
           {% if _wa_number %}
           <div class="az-pay-details" id="whatsapp-hint">
             <div class="az-pay-title"><i class="fab fa-whatsapp" aria-hidden="true"></i> WhatsApp</div>
@@ -201,23 +296,19 @@
           </div>
           {% endif %}
 
-          <div class="az-field">
-            <label for="input_donor_name">{{ t('Name') }}</label>
-            <input type="text" name="donor_name" value="{{ _form.get('donor_name', '') }}" required id="input_donor_name" aria-label="donor name" minlength="2" maxlength="100">
+          {% if vault.paypal_business_email %}
+          <div class="az-pay-details">
+            <div class="az-pay-title"><i class="fab fa-paypal" aria-hidden="true"></i> PayPal</div>
+            <div class="az-pay-row">
+              <span class="az-pay-label">Email</span>
+              <span class="az-pay-value az-pay-code" dir="ltr" id="copy-paypal">{{ vault.paypal_business_email }}</span>
+              <button type="button" class="az-copy-btn" data-copy-target="copy-paypal" data-copied-label="{{ t('Copied') }}">
+                <i class="far fa-copy" aria-hidden="true"></i><span class="az-copy-text">{{ t('Copy') }}</span>
+              </button>
+            </div>
           </div>
-          <div class="az-field">
-            <label for="input_donor_email">Email</label>
-            <input type="email" name="donor_email" value="{{ _form.get('donor_email', '') }}" dir="ltr" id="input_donor_email" aria-label="donor email">
-          </div>
-          <div class="az-field">
-            <label for="f_donor_message">{{ t('Message_Optional') }}</label>
-            <textarea name="donor_message" rows="3" aria-label="donor message" id="f_donor_message">{{ _form.get('donor_message', '') }}</textarea>
-          </div>
-
-          <button type="submit" class="az-btn">
-            <i class="fas fa-seedling" aria-hidden="true"></i> {{ t('Support_Azad') }}
-          </button>
-        </form>
+          {% endif %}
+        </aside>
       </div>
 
       <p class="az-footer">
@@ -228,7 +319,7 @@
     <div class="az-tatreez-top"></div>
   </div>
   <script nonce="{{ csp_nonce() }}">
-    document.querySelectorAll('.az-copy-btn').forEach(function (btn) {
+    document.querySelectorAll('.az-copy-btn[data-copy-target]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var target = document.getElementById(btn.dataset.copyTarget || '');
         if (!target) { return; }
@@ -261,6 +352,26 @@
         }
       });
     });
+
+    (function () {
+      var amount = document.getElementById('input_amount');
+      var chips = document.querySelectorAll('.az-chip[data-amount]');
+      if (!amount || !chips.length) { return; }
+      function sync() {
+        chips.forEach(function (chip) {
+          chip.classList.toggle('is-active', String(chip.dataset.amount) === String(amount.value));
+        });
+      }
+      chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          amount.value = chip.dataset.amount;
+          amount.dispatchEvent(new Event('input', { bubbles: true }));
+          sync();
+        });
+      });
+      amount.addEventListener('input', sync);
+      sync();
+    })();
   </script>
 </body>
 </html>

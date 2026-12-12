@@ -8578,6 +8578,16 @@ TRANSLATIONS = {
         "en": "Chat with us to arrange the donation and share the transfer reference.",
     },
     "Donation inquiry": {"ar": "استفسار عن تبرع", "en": "Donation inquiry"},
+    "Choose an amount or type your own.": {
+        "ar": "اختر مبلغاً سريعاً أو اكتب مبلغك.",
+        "en": "Choose an amount or type your own.",
+    },
+    "Your details stay with us.": {
+        "ar": "بياناتك تبقى عندنا فقط ولا تُشارك مع أحد.",
+        "en": "Your details stay with us.",
+    },
+    "Payment details": {"ar": "تفاصيل الدفع", "en": "Payment details"},
+    "Transfer to this account": {"ar": "حوّل إلى هذا الحساب", "en": "Transfer to this account"},
     "Email Us": {"ar": "راسلنا", "en": "Email Us"},
     "Full cloud ERP — accounting, warehouses, AI, POS, e-commerce, HR & payroll.": {
         "ar": "منصة ERP سحابية متكاملة — محاسبة، مخازن، AI، نقاط بيع، متجر إلكتروني، موظفين ورواتب.",
