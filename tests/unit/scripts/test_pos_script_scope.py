@@ -31,7 +31,4 @@ def test_cashier_logic_exports_are_browser_safe() -> None:
     assert guard < export
 
 
-def test_seed_provides_default_pos_order_types() -> None:
-    source = (ROOT / "scripts" / "ops" / "seed_clean_isolation_db.py").read_text(encoding="utf-8")
-    assert "DEFAULT_POS_ORDER_TYPES" in source
-    assert '"pos_order_types"' in source
+

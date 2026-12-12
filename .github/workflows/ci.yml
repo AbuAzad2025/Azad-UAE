@@ -414,7 +414,7 @@ jobs:
       # Arabic (the target language) and the checker flags them as unwrapped.
       # Keep the command honest about its real scope.
       - name: Strict i18n lint (templates & routes)
-        run: python scripts/check_strict_i18n.py templates routes
+        run: python scripts/lint/check_strict_i18n.py templates routes
 
       # i18n regression gates. check_strict_i18n proves every string is *wrapped*
       # in a translation call; these two prove the call actually resolves.

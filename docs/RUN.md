@@ -13,11 +13,12 @@ minimum set of env vars that prevent the embarrassing regressions
 | DB      | Created: `Azad-Finance` (schema migrated to HEAD, system_init run) |
 | Owner user | `username=owner`, password = `OWNER_PASSWORD` env (see below) |
 
-## Quick start (one liner)
+## Quick start
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\ops\start_azad_finance.ps1
-```
+The dedicated Azad-Finance launchers (`start/stop/verify_azad_finance.ps1`)
+were removed in the 2026-12 cleanup. For local development use
+`scripts/ops/first_run_dev.py` then `flask run`; for the production-shaped
+local server use `C:\ProgramData\Azad\start_production.ps1` (port 8443).
 
 This:
 1. Locates the real python interpreter (skips the WindowsApps stub).
@@ -89,7 +90,7 @@ This:
 ## Smoke test
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\ops\verify_azad_finance.ps1
+curl.exe -sk -o NUL -w "%{http_code}" https://127.0.0.1:8443/api/health
 ```
 
 Walks `/`, `/auth/login`, `/owner/*`, `/payment-vault/*` and prints a
@@ -98,7 +99,7 @@ checkmark per status code. Anything ≥ 400 is labelled.
 ## Stop
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\ops\stop_azad_finance.ps1
+powershell -File C:\ProgramData\Azad\stop_production.ps1
 ```
 
 Reads `app.pid`, kills the process, frees port 5000.

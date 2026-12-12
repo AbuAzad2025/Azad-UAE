@@ -6,8 +6,8 @@ that is NOT wrapped in a translation call (``{{ _("...") }}``, ``{% trans %}``,
 or ``gettext()``).  Fails with exit code 1 if any un-translated text is found.
 
 Usage:
-    python scripts/check_strict_i18n.py
-    python scripts/check_strict_i18n.py --fix          # auto-wrap simple strings
+    python scripts/lint/check_strict_i18n.py
+    python scripts/lint/check_strict_i18n.py --fix          # auto-wrap simple strings
 """
 
 import argparse

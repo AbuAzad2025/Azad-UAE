@@ -478,7 +478,7 @@ tenant-scoped / branch-scoped / tenant-store-scoped / platform-owner-scoped / pu
   --max-inline-scripts 174` · `check_utility_reachability.py` ·
   `check_css_class_collisions.py` · `check_font_assets.py` · `check_api_docs.py` ·
   `cspell` over templates + static JS.
-  (`check_strict_i18n.py` lives in `scripts/`, not `scripts/lint/`.)
+  (`check_strict_i18n.py` lives in `scripts/lint/` with the other gates.)
 - **The last three are the ones that get forgotten.** They live past the point
   where the log stops naming them, `check_api_docs.py` compares
   `docs/API_REFERENCE.md` against the live url_map — so *changing a permission

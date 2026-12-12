@@ -88,11 +88,10 @@ class TestRunRepoPythonScript:
 
     def test_runs_existing_script_under_repo(self, mocker, tmp_path):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-        # Both verify_backup.py and check_dbs.py were named here at various points;
-        # verify_backup.py is not in the repo, so this skipped. The behaviour under
-        # test is the repo-relative path resolution, so it points at a script that
-        # exists - and asserts, rather than skips, so a future deletion fails loudly.
-        script_rel = "scripts/check_dbs.py"
+        # The behaviour under test is the repo-relative path resolution, so it
+        # points at a script that exists - and asserts, rather than skips, so a
+        # future deletion fails loudly. (check_dbs.py was removed in cleanup.)
+        script_rel = "scripts/ops/verify_live_schema_guard.py"
         script_abs = os.path.join(root, script_rel.replace("/", os.sep))
         assert os.path.isfile(script_abs), f"fixture script missing from the repo: {script_rel}"
 

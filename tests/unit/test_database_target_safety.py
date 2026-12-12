@@ -1,10 +1,5 @@
 """The real Full and Lite databases must never be used as test scratch space."""
 
-import os
-import re
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -53,27 +48,6 @@ def test_explicit_test_database_accepts_separate_test_name(monkeypatch):
     url = "postgresql://user@localhost/separate_test"
     monkeypatch.setenv("TEST_DATABASE_URL", url)
     assert _resolve_test_database_url() == url
-
-
-@pytest.mark.parametrize("name", ["ERP-full", "ERP-lite"])
-def test_demo_seed_refuses_live_database_before_connecting(name):
-    root = Path(__file__).resolve().parents[2]
-    script = root / "scripts" / "ops" / "ensure_demo_tenant.py"
-    env = os.environ.copy()
-    env["DATABASE_URL"] = f"postgresql://placeholder@localhost/{name}"
-    env["PYTHONPATH"] = str(root)
-    result = subprocess.run(
-        [sys.executable, str(script)], cwd=root, env=env, capture_output=True, text=True, check=False, timeout=30
-    )
-    assert result.returncode != 0
-    assert "demo data is not allowed" in result.stderr.lower()
-
-
-def test_windows_launcher_uses_configured_database_and_credentials():
-    root = Path(__file__).resolve().parents[2]
-    launcher = (root / "scripts" / "ops" / "run8000.bat").read_text(encoding="utf-8")
-    for name in ("DATABASE_URL", "OWNER_PASSWORD", "AZAD_MASTER_DAILY_SEED"):
-        assert not re.search(rf'^\s*set\s+"?{name}=', launcher, re.IGNORECASE | re.MULTILINE)
 
 
 def test_drop_refuses_canonical_audit_database_before_connecting(monkeypatch):
