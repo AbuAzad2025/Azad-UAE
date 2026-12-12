@@ -23,8 +23,8 @@ class Employee(db.Model):
     # Employment Details
     employment_type = db.Column(db.String(20), default="salary")  # salary (monthly), daily (miyawama)
     contract_type = db.Column(db.String(20), default="limited")  # limited, unlimited
-    basic_salary = db.Column(db.Numeric(10, 2), default=0)  # Monthly salary or Daily rate
-    allowances = db.Column(db.Numeric(10, 2), default=0)  # Monthly allowances
+    basic_salary = db.Column(db.Numeric(15, 3), default=0)  # Monthly salary or Daily rate
+    allowances = db.Column(db.Numeric(15, 3), default=0)  # Monthly allowances
     currency = db.Column(db.String(3), default=context_aware_default_currency)
 
     # Statutory eligibility — drives whether pension/social insurance applies
@@ -95,10 +95,10 @@ class SalaryAdvance(db.Model):
         index=True,
     )
     employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True)
-    amount = db.Column(db.Numeric(10, 2), nullable=False)
-    total_amount = db.Column(db.Numeric(10, 2), default=0)  # إجمالي السلفة (للسلف الجزئية)
-    deducted_amount = db.Column(db.Numeric(10, 2), default=0)  # المبلغ المخصوم
-    remaining_amount = db.Column(db.Numeric(10, 2), default=0)  # المبلغ المتبقي
+    amount = db.Column(db.Numeric(15, 3), nullable=False)
+    total_amount = db.Column(db.Numeric(15, 3), default=0)  # إجمالي السلفة (للسلف الجزئية)
+    deducted_amount = db.Column(db.Numeric(15, 3), default=0)  # المبلغ المخصوم
+    remaining_amount = db.Column(db.Numeric(15, 3), default=0)  # المبلغ المتبقي
     date = db.Column(db.Date, default=datetime.now)
     description = db.Column(db.String(255))
 
